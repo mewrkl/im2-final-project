@@ -2,6 +2,7 @@ import 'dotenv/config';
 import pool from './db/pool.js';
 import config from './config.js';
 import app from './app.js';
+import sessionStore from './shared/sessionStore.js';
 
 async function main() {
   try {
@@ -17,6 +18,7 @@ async function main() {
   });
 
   const shutdown = async () => {
+    await sessionStore.close();
     await pool.end();
     process.exit(0);
   };

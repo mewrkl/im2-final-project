@@ -1,6 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import 'dotenv/config';
+import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
 import app from '../src/app.js';
+import pool from '../src/db/pool.js';
+import sessionStore from '../src/shared/sessionStore.js';
 
 // Literal copy of the 11 enum arrays (NOT imported from shared/enums.js) —
 // intentional duplication so this test pins the byte-exact wire values.
@@ -19,8 +22,23 @@ const EXPECTED_ENUMS = {
 };
 
 describe('GET /api/enums', () => {
-  it('returns 200 with the exact ENUMS object', async () => {
+  afterAll(async () => {
+    await sessionStore.close();
+    await pool.end();
+  });
+
+  it('requires auth: 401 with no session', async () => {
     const res = await request(app).get('/api/enums');
+    expect(res.status).toBe(401);
+  });
+
+  it('returns 200 with the exact ENUMS object for a logged-in agent', async () => {
+    const agent = request.agent(app);
+    await agent
+      .post('/api/auth/login')
+      .send({ username: 'admin', password: 'admin123' });
+
+    const res = await agent.get('/api/enums');
     expect(res.status).toBe(200);
     expect(res.body).toEqual(EXPECTED_ENUMS);
   });
