@@ -1,8 +1,9 @@
 # Data Dictionary — Photography Equipment Rental Management System
 
-Source of truth: `db/schema.sql`. 11 tables total — 10 graded 3NF domain tables plus
-1 supplemental `Settings` config table (explicitly outside the graded domain set,
-per PRD §5.11 / Appendix D3). Order below matches `schema.sql` creation order.
+Source of truth: `db/schema.sql`. 12 tables total — 10 graded 3NF domain tables plus
+2 supplemental tables (`Settings` config, `sessions` session store), both explicitly
+outside the graded domain set (PRD §5.11 / Appendix D3; ADR-0003). Order below
+matches `schema.sql` creation order.
 
 Conventions: money = `DECIMAL(10,2)`; every table has an `AUTO_INCREMENT`
 surrogate PK named `<entity>_id`; enumerated states are constrained with `ENUM`;
@@ -172,7 +173,7 @@ Attaches to a rental that was returned late (1:1 with the rental).
 |---|---|---|---|---|---|
 | penalty_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
 | rental_id | INT | NO | — | FK → Rentals, `ON DELETE RESTRICT`; UNIQUE (`uq_penalty_rental`) | 1:1 with rental, parallels `Deposits`; RESTRICT protects a financial record |
-| days_overdue | INT | NO | — | CHECK >= 0 | **Snapshot at assessment time**, frozen from the rental's dates — not recomputed later even if disputed |
+| days_overdue | INT | NO | — | CHECK >= 1 | **Snapshot at assessment time**, frozen from the rental's dates — not recomputed later even if disputed. Minimum 1: a penalty row only exists for a genuinely late return |
 | daily_penalty_rate | DECIMAL(10,2) | NO | — | CHECK >= 0 | Rate snapshot copied from `Settings.daily_penalty_rate` at assessment time |
 | penalty_amount | DECIMAL(10,2) | — | — | **GENERATED ALWAYS AS (`days_overdue * daily_penalty_rate`) STORED** | Derived column, not redundant data — keeps the dependency declared instead of duplicated. **Never name this column in an INSERT/UPDATE; MySQL computes it.** |
 | status | ENUM('Pending','Resolved','Waived') | NO | 'Pending' | — | Penalty lifecycle |
@@ -201,6 +202,21 @@ sits outside the graded 3NF domain set).
 
 ---
 
+## 12. sessions *(supplemental — not part of the graded 10-table domain set)*
+Storage for `express-session` via `express-mysql-session` (ADR-0003). Defined in
+`schema.sql` — the library is configured `createDatabaseTable: false` so that
+**all** DDL comes from the committed .sql files, never from application code.
+Table/column names deliberately match the library's defaults (hence lowercase),
+so no `tableName`/`columnNames` override is needed.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| session_id | VARCHAR(128) `utf8mb4_bin` | NO | — | PK | Session ID from the httpOnly cookie |
+| expires | INT UNSIGNED | NO | — | — | Unix-epoch expiry (library-managed) |
+| data | MEDIUMTEXT `utf8mb4_bin` | YES | NULL | — | Serialized session payload (staff_id, role) |
+
+---
+
 ## Cross-cutting notes for graders
 
 - **FK `ON DELETE` policy**, applied consistently:
@@ -208,7 +224,7 @@ sits outside the graded 3NF domain set).
     has no meaning without its header).
   - **RESTRICT** — every relationship touching a financial or accountability
     record: `Rentals` → `Customers`/`Staff_Users`; `Rental_Items` →
-    `Inventory`; `Deposits`/`Late_Penalties`/`Damage_Assessments` → `Rentals`;
+    `Inventory`; `Deposits`/`Late_Penalties` → `Rentals`;
     `Damage_Assessments` → `Rental_Items`/`Staff_Users`; `Maintenance_Logs` →
     `Inventory`; `Inventory` → `Equipment_Categories`. Nothing financial can
     silently vanish via a parent delete.
@@ -224,3 +240,6 @@ sits outside the graded 3NF domain set).
   the DB does not enforce this itself (a business rule, not a constraint),
   since blocking it at the DB layer would require a trigger, which the schema
   deliberately avoids for simplicity.
+- **Secondary indexes** (`idx_*` at the end of `schema.sql`) on status, date,
+  name, and phone columns are performance aids for the report queries and the
+  customer-lookup workflow (PRD §5.1) — they carry no integrity semantics.

@@ -4,9 +4,10 @@
 --
 --  Idempotent & re-runnable: drops all objects in FK-safe order, then
 --  recreates them. 10 domain tables, all in 3NF, every child table carries
---  explicit FK constraints, plus 1 supplemental Settings config table (not
---  part of the graded 10). Money = DECIMAL(10,2). Surrogate PKs named
---  <entity>_id. Enumerated states constrained with ENUM.
+--  explicit FK constraints, plus 2 supplemental tables (Settings config,
+--  sessions store) that are NOT part of the graded 10. Money =
+--  DECIMAL(10,2). Surrogate PKs named <entity>_id. Enumerated states
+--  constrained with ENUM.
 --
 --  Requires MySQL >= 8.0.16 so CHECK constraints are enforced.
 --
@@ -16,6 +17,7 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS sessions;
 DROP TABLE IF EXISTS Settings;
 DROP TABLE IF EXISTS Late_Penalties;
 DROP TABLE IF EXISTS Maintenance_Logs;
@@ -242,7 +244,9 @@ CREATE TABLE Late_Penalties (
       REFERENCES Rentals (rental_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record
   CONSTRAINT uq_penalty_rental  UNIQUE (rental_id),  -- 1:1 with rental (parallels Deposits)
-  CONSTRAINT chk_penalty_days   CHECK (days_overdue >= 0),
+  -- >= 1: a penalty row only exists for a genuinely late return, so
+  -- penalty_amount is guaranteed > 0 whenever the rate is > 0.
+  CONSTRAINT chk_penalty_days   CHECK (days_overdue >= 1),
   CONSTRAINT chk_penalty_rate   CHECK (daily_penalty_rate >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -261,6 +265,20 @@ CREATE TABLE Settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
+-- 12. sessions  --  supplemental express-session store (ADR-0003).
+--     NOT part of the graded 10-table 3NF domain set. Owned here (not
+--     auto-created by the app) so ALL schema comes from committed .sql
+--     files; express-mysql-session is configured createDatabaseTable:false.
+--     Name/columns match that library's defaults exactly, so no
+--     tableName/columnNames override is needed in code.
+-- ---------------------------------------------------------------------
+CREATE TABLE sessions (
+  session_id VARCHAR(128) COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+  expires    INT UNSIGNED NOT NULL,
+  data       MEDIUMTEXT   COLLATE utf8mb4_bin
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
 -- Secondary indexes on frequently-filtered FK / status columns
 -- (FK columns are auto-indexed by InnoDB; these aid report queries)
 -- ---------------------------------------------------------------------
@@ -269,3 +287,4 @@ CREATE INDEX idx_rentals_status         ON Rentals (status);
 CREATE INDEX idx_rentals_dates          ON Rentals (rental_date, expected_return_date);
 CREATE INDEX idx_maint_status           ON Maintenance_Logs (status);
 CREATE INDEX idx_customers_name         ON Customers (last_name, first_name);
+CREATE INDEX idx_customers_phone        ON Customers (phone);

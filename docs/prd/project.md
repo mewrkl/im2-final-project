@@ -1,9 +1,9 @@
 # PRD — Photography Equipment Rental Management System (IM2 / CIS1204)
 
 **Source:** IM1 proposal `CIS1204 FINALS.pdf` (44 pp.), reconciled with the project stack spec.
-**Status:** Draft for review. Schema is live (11 tables — 10 graded domain + supplemental
-`Settings`, 0 rows); the D2/D3 schema deltas (§5.9, §5.11) are **applied**; backend/frontend
-not yet built.
+**Status:** Draft for review. Schema is live (12 tables — 10 graded domain + 2 supplemental:
+`Settings`, `sessions`); schema deltas #1–#10 are **applied**; architecture is documented in
+`docs/architecture/structure.md` + `docs/adr/`; backend/frontend not yet built.
 
 > **How to read this doc.** Everything not tagged is taken directly from the proposal.
 > Inferences are tagged **[Assumption]**. Points the proposal left open that were
@@ -80,8 +80,8 @@ Ordered as in the proposal's Main + Specific Objectives.
    penalty resolution.
 9. **RBAC & security.** Role-based access; enforce business rules server-side.
 10. **3NF + referential integrity.** All 10 domain tables in 3NF (the supplemental `Settings`
-    table sits outside the graded domain set), no partial/transitive dependencies, FK
-    constraints across every child table, unique non-null serials.
+    and `sessions` tables sit outside the graded domain set), no partial/transitive
+    dependencies, FK constraints across every child table, unique non-null serials.
 11. **Structured reporting.** Produce the 5 named operational reports (§6.9) within one
     system cycle.
 
@@ -233,6 +233,9 @@ requirement (FR table) or objective.
 - **Authentication** — session-based login; passwords bcrypt-hashed (cost ≥10). **[Assumption]**
   httpOnly + sameSite session cookie; `secure` in prod; no account-lockout policy in v1
   (not specified by the proposal).
+- **Session storage** — sessions persist in the supplemental `sessions` table (non-graded,
+  alongside `Settings`), defined in `db/schema.sql` rather than auto-created by the store
+  library (ADR-0003).
 - **RBAC enforcement** — staff are restricted from admin reports, user management, and
   configuration, enforced server-side.
 
@@ -241,8 +244,9 @@ requirement (FR table) or objective.
   configurable values). Chosen because the proposal explicitly ties configuration to the
   Administrator role ("penalty per day would be configurable").
 - **Schema delta APPLIED:** the minimal `Settings` table (single-row/key-value) is live in
-  `db/schema.sql`. **Note:** this is an **11th, supplemental** table beyond the 10 graded
-  domain tables — kept intentionally minimal and outside the 3NF-graded domain set.
+  `db/schema.sql`. **Note:** this is a **supplemental** table beyond the 10 graded domain
+  tables (as is the `sessions` store table, ADR-0003) — kept intentionally minimal and
+  outside the 3NF-graded domain set.
 
 ### 5.12 Reporting & Administration (admin-only)
 The 5 named reports (kept as SQL query files in `/db/queries/`):
@@ -371,6 +375,13 @@ Written as verifiable checks. **DB criteria are the graded core.**
    *(D7 consistency — enumerated fields must be constrained)*
 6. **APPLIED.** Added `UNIQUE(rental_id, inventory_id)` on `Rental_Items` (`uq_items_rental_unit`)
    — the same physical unit cannot appear twice on one rental. *(D6/D8 consistency)*
-7. **APPLIED.** `fk_damage_item` (`Damage_Assessments` → `Rental_Items`/`Rentals`) changed from
+7. **APPLIED.** `fk_damage_item` (`Damage_Assessments` → `Rental_Items`) changed from
    `CASCADE` to `ON DELETE RESTRICT`, consistent with `Deposits` and `Late_Penalties` — damage
-   charges are financial records and must not be silently deleted with the parent rental.
+   charges are financial records and must not be silently deleted with the parent rental
+   (whose delete would otherwise cascade through its lines).
+8. **APPLIED.** Added the supplemental `sessions` table (2nd non-graded table, alongside
+   `Settings`) for the MySQL-backed session store; owned by `schema.sql` with the store
+   library's auto-creation disabled. *(ADR-0003)*
+9. **APPLIED.** Tightened `chk_penalty_days` to `days_overdue >= 1` — a penalty row exists
+   only for a genuinely late return, so `penalty_amount` is guaranteed positive. *(ADR-0007)*
+10. **APPLIED.** Added `idx_customers_phone` — backs the §5.1 phone-lookup workflow.
