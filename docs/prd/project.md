@@ -1,0 +1,376 @@
+# PRD — Photography Equipment Rental Management System (IM2 / CIS1204)
+
+**Source:** IM1 proposal `CIS1204 FINALS.pdf` (44 pp.), reconciled with the project stack spec.
+**Status:** Draft for review. Schema is live (11 tables — 10 graded domain + supplemental
+`Settings`, 0 rows); the D2/D3 schema deltas (§5.9, §5.11) are **applied**; backend/frontend
+not yet built.
+
+> **How to read this doc.** Everything not tagged is taken directly from the proposal.
+> Inferences are tagged **[Assumption]**. Points the proposal left open that were
+> decided by the product owner are tagged **[Decided]**. A consolidated register of
+> both is in the Appendix.
+
+---
+
+## 1. Problem
+
+Philippine photography-equipment rental shops (single-location SMEs) still run on
+handwritten logbooks, paper contracts, and unstructured spreadsheets. This causes:
+
+- **Entry errors and lost records** — no single source of truth for transactions.
+- **Double-booking of serialized units** — no reliable per-unit availability, so two
+  customers can be promised the same physical body/lens.
+- **Deposit disputes** — security deposits (held to cover damage or late return) are
+  tracked informally, causing disagreements over refund eligibility and amounts.
+- **No asset lifecycle history** — impossible to tell which individual unit was damaged,
+  how often a unit has rented, or its maintenance/repair history.
+
+Commercial rental software (e.g. Current RMS, EZRentOut) solves this but is
+subscription-based, expensive, closed/vendor-controlled, and inaccessible at the
+schema level — impractical for small PH shops. The gap: **no accessible, locally
+deployable, transparently normalized relational system** exists for this domain.
+
+**This system** closes that gap with a locally deployable, referential-integrity-enforced,
+3NF relational database (the graded core) plus a thin web application that automates the
+rental lifecycle, deposit resolution, damage, maintenance, penalties, and reporting — with
+no ongoing license cost.
+
+---
+
+## 2. Users
+
+Three roles. Two are authenticated system users; one is an indirect data subject.
+
+| Role | Access | Responsibilities |
+|---|---|---|
+| **Rental Shop Staff** (`Staff`) | Operational modules only. **Cannot** access admin reports, user management, or system configuration. | Customer registration/lookup/updates; equipment checkout (multi-item); return processing + condition inspection; deposit recording & resolution; damage assessment; late-penalty logging; maintenance logging. |
+| **Shop Owner / Administrator** (`Administrator`) | Full access — all staff functions **plus** admin-only. | Everything staff can do, **plus**: generate all reports, monitor outstanding deposits, review utilization, manage staff accounts, edit system configuration (e.g. penalty rate). |
+| **Photography Customers** (indirect) | **No login.** Data subjects only. | Their profiles, rental histories, and deposit statuses are stored/managed by staff. A customer-facing portal is explicitly a *future* release. |
+
+**[Assumption]** RBAC roles map to `Staff_Users.role ENUM('Staff','Administrator')` — the
+proposal names exactly these two login roles.
+
+---
+
+## 3. Goals
+
+Ordered as in the proposal's Main + Specific Objectives.
+
+1. **Serialized inventory.** Track every individual equipment unit by a unique serial
+   number, with brand, model, category, daily rate, deposit amount (per-unit security
+   deposit) **[Decided, D7]**, condition, and availability status. Staff can verify any
+   specific asset at any time.
+2. **Categorized catalog.** Organize/browse rentable equipment by category (Camera
+   Bodies, Lenses, Lighting, Tripods, Accessories).
+3. **Verified customers.** Maintain accountable customer profiles (name, contact, gov-ID
+   type, account status) with unique IDs to prevent duplicates. **[Decided, D10]** Account
+   status is backed by `Customers.is_active`.
+4. **Rental lifecycle automation.** Header + line-item model supporting multi-item orders;
+   capture checkout/expected/actual return dates and processing staff; auto-flag overdue
+   rentals; compute rental duration and totals.
+5. **Structured deposit accountability.** Record security deposit per rental; resolve to
+   Held / Full Refund / Partial Refund / Forfeited with refund amount, resolution date,
+   and notes.
+6. **Damage assessment.** Document damage on return (severity, description, repair cost,
+   deposit deduction), and allow a damage record to spawn a maintenance log.
+7. **Maintenance tracking.** Log preventive/corrective/cleaning/calibration events with
+   type, cost, dates, status; automatically flip unit availability to *Under Maintenance*
+   on log creation and revert on completion.
+8. **Late-penalty management.** Compute `days_overdue × configurable daily rate`; track
+   penalty resolution.
+9. **RBAC & security.** Role-based access; enforce business rules server-side.
+10. **3NF + referential integrity.** All 10 domain tables in 3NF (the supplemental `Settings`
+    table sits outside the graded domain set), no partial/transitive dependencies, FK
+    constraints across every child table, unique non-null serials.
+11. **Structured reporting.** Produce the 5 named operational reports (§6.9) within one
+    system cycle.
+
+---
+
+## 4. Non-Goals
+
+Explicitly out of scope for the **initial release** (from the proposal's Subsequent
+Releases + Limitations & Exclusions):
+
+- **Customer-facing portal** — customers cannot self-serve, reserve, or view status.
+- **Online scheduling or payment** — no live financial transactions; deposit and rental-fee
+  records are **ledger entries only**, not real money movement.
+- **Automated overdue SMS/email alerts.**
+- **Multi-branch / multi-location** inventory or inter-branch transfers — single location only.
+- **Third-party payment-gateway integration.**
+- **Predictive-maintenance analytics.**
+- **Barcode-scanner staff app** (native mobile app for scanning).
+- **Computer-vision / automated condition diagnostics** — inspection is manual only.
+- **Offline operation / offline sync** — continuous internet is required.
+- **Integration with external e-commerce, accounting software, or social-media booking channels.**
+- **[Decided]** **Receipt / rental-agreement printing** — not a v1 feature. Browser print of a
+  page is the only fallback; no printer integration. (Appears in the proposal's hardware
+  section but is absent from the functional requirements.)
+- **[Decided, D6]** **Partial returns** — not a v1 feature. A rental's items are returned
+  together, in one transaction; per-line `returned_at` gets the same timestamp, though per-line
+  condition is still recorded individually.
+
+**Reservation workflow is not in v1.** **[Assumption]** The `Rentals.status` enum currently
+includes `Reserved` and `Cancelled`; these remain inert values with no supporting workflow
+until a future release.
+
+---
+
+## 5. Full Feature List
+
+Organized by the 10 domain modules. Each feature traces to a proposal functional
+requirement (FR table) or objective.
+
+### 5.1 Customer Management (`Customers`)
+- **Registration** — create a customer profile: full name, contact number, email,
+  government-ID **type**, and masked government-ID (last 4 only — see [Decided] below).
+  System assigns a unique `customer_id`.
+- **Profile retrieval** — search existing customers by name, contact number, or gov-ID
+  reference to verify identity before any rental.
+- **Profile updates** — authorized staff update contact/identification details when changes
+  are reported, keeping records current.
+- **Account status** — `is_active` flag (default active); staff can deactivate a customer
+  profile. **[Decided, D10]** Inactive customers are blocked from checkout.
+- **[Decided] Gov-ID storage = masked (last 4).** Store `gov_id_type` + last 4 digits only;
+  never persist the full number. Chosen for RA 10173 data-minimization. This is a deliberate
+  deviation from the proposal's "store the number, encrypted at rest" wording — documented so
+  it is a defensible privacy design choice, not an omission.
+
+### 5.2 Equipment Categories (`Equipment_Categories`)
+- Create/manage categories (Camera Bodies, Lenses, Lighting Equipment, Tripods,
+  Accessories); each may carry a default daily rate. Items browsable by category.
+
+### 5.3 Inventory (`Inventory`)
+- **Serialized tracking** — each physical unit has a unique, non-null serial number; record
+  brand, model, category, daily rate, deposit amount, condition notes, acquired date.
+  **[Decided, D7]** `deposit_amount` is the per-unit security deposit — there is no separate
+  "replacement value" column; Lost/Total-Loss charges are staff-entered in
+  `Damage_Assessments.charge_to_customer`.
+- **Availability status** — `Available / Rented Out / Under Maintenance / Retired`. System
+  **auto-sets** to *Rented Out* on checkout and reverts to *Available* on confirmed return.
+  Staff can manually flag *Under Maintenance* or *Retired*.
+- **Condition logging** — record physical condition at checkout and return; condition
+  changes update the unit's stored condition.
+
+### 5.4 Rentals — header (`Rentals`)
+- **Checkout processing** — create a rental capturing `customer_id`, `staff_id`, checkout
+  date, expected return date; one or more line items attached.
+- **Business rule:** block checkout of units not *Available* (i.e. *Rented Out*, *Under
+  Maintenance*, or *Retired*).
+- **[Decided, D10]** **Business rule:** block checkout for an inactive customer
+  (`Customers.is_active = 0`).
+- **[Decided, D5]** **Overdue semantics.** `Overdue` is a *while-out* state: the rental is
+  still out (not yet returned) and past `expected_return_date` — the system flips a rental to
+  `Overdue` on read/daily check, not at return time. **On return, the status always becomes
+  `Returned`, regardless of lateness**; lateness itself is permanently recorded via a
+  `Late_Penalties` row, not by leaving the rental in an `Overdue` terminal state.
+- **Return processing** — record actual return date; system computes rental duration per
+  line; status becomes `Returned`.
+- **Overdue view** — list all rentals where expected return has passed but actual return is
+  still NULL, for staff follow-up.
+- **[Decided, D8]** **Billing rule.** Charges are based on **expected duration** —
+  `rental_date` → `expected_return_date`, minimum 1 day — so each line's subtotal and the
+  rental total are fully known and stored **at checkout**, not at return. Late days are never
+  double-charged into the rental total; they are monetized exclusively through the late
+  penalty (§5.9).
+- **Rental history queries** — retrieve full rental history for any customer or any unit
+  (all dates, statuses, deposits).
+- **Multi-step-writes** wrapped in a single transaction (rental + items + deposit).
+
+### 5.5 Rental Items — lines (`Rental_Items`)
+- **Multi-item support** — a single rental holds multiple units, each a separate line with
+  its own inventory link, checkout/return condition, daily-rate snapshot, and line subtotal.
+- **[Decided, D9]** **Checkout condition snapshot** — each line records `checkout_condition`
+  at checkout time (schema column live), in addition to condition recorded at return.
+- **[Decided, D8]** `line_subtotal` = expected-duration days (`rental_date` →
+  `expected_return_date`, minimum 1 day) × the line's snapshot `daily_rate`, **set at
+  checkout**, not at return.
+- **One unit per rental** — the same inventory unit cannot appear twice on one rental
+  (enforced by a `UNIQUE(rental_id, inventory_id)` DB constraint).
+
+### 5.6 Deposits (`Deposits`) — 1:1 with a rental
+- **Recording** — create a deposit linked to the rental at checkout, status defaulted to
+  *Held*.
+- **[Decided, D7]** **Deposit amount rule** — auto-computed as the sum of the rented units'
+  `deposit_amount`s, **staff-overridable at checkout**.
+- **Resolution** — on return, set to *Full Refund* (on-time, original condition), *Partial
+  Refund* (minor damage or late), or *Forfeited* (significant damage or non-return); record
+  refund amount, resolution date, resolution notes.
+- **[Assumption, A7]** `refund_amount` is **staff-entered**, with a server-computed
+  *suggestion* of `deposit.amount − penalty − damage charges` shown alongside it.
+- **Method** — constrained to **Cash / GCash** (`ENUM`).
+- **Held/unresolved-deposit report** — list all deposits still *Held* so the admin can
+  monitor current financial liability.
+
+### 5.7 Damage Assessments (`Damage_Assessments`) — attaches to a returned line
+- **Documentation** — on identifying damage during return inspection, create an assessment:
+  severity, description, estimated repair cost, deposit-deduction amount, assessing staff.
+- **Damage → maintenance linkage** — an assessment may trigger creation of a corresponding
+  maintenance log for the damaged unit.
+
+### 5.8 Maintenance Logs (`Maintenance_Logs`) — on an inventory unit
+- **Log creation** — record maintenance for any unit: type (Preventive / Corrective /
+  Cleaning / Calibration), description, dates, cost, status. May be spawned by a damage
+  assessment (nullable link).
+- **Status tracking** — from *Scheduled* through *Completed*; creating a log **auto-sets** the
+  unit to *Under Maintenance*; completion reverts it to *Available*.
+
+### 5.9 Late Penalties (`Late_Penalties`) — attaches to an overdue rental
+- **Calculation** — on late return, compute `days_overdue × configurable daily penalty
+  rate = total penalty`. (`penalty_amount` is a stored generated column.)
+- **[Decided] Resolution model = `status` + `resolution_method`.**
+  - `status` lifecycle: **Pending → Resolved / Waived**.
+  - `resolution_method` (nullable): **Deposit Deduction** or **Separate Payment**.
+  - This normalizes the proposal's flat list ("Deducted from Deposit / Paid Separately /
+    Waived") into a clean lifecycle + method split (keeps 3NF, the graded core).
+  - **Schema delta APPLIED:** `Late_Penalties.status ENUM('Pending','Resolved','Waived')` and
+    `resolution_method ENUM('Deposit Deduction','Separate Payment') NULL` are live in
+    `db/schema.sql`.
+
+### 5.10 Staff Users & Auth (`Staff_Users`)
+- **Accounts & RBAC** — admin creates/updates/deactivates staff accounts and assigns roles
+  (`Staff` / `Administrator`).
+- **Authentication** — session-based login; passwords bcrypt-hashed (cost ≥10). **[Assumption]**
+  httpOnly + sameSite session cookie; `secure` in prod; no account-lockout policy in v1
+  (not specified by the proposal).
+- **RBAC enforcement** — staff are restricted from admin reports, user management, and
+  configuration, enforced server-side.
+
+### 5.11 System Configuration (`Settings`) — **[Decided]** new table
+- **Admin-editable configuration** holding the **daily penalty rate** (and a home for future
+  configurable values). Chosen because the proposal explicitly ties configuration to the
+  Administrator role ("penalty per day would be configurable").
+- **Schema delta APPLIED:** the minimal `Settings` table (single-row/key-value) is live in
+  `db/schema.sql`. **Note:** this is an **11th, supplemental** table beyond the 10 graded
+  domain tables — kept intentionally minimal and outside the 3NF-graded domain set.
+
+### 5.12 Reporting & Administration (admin-only)
+The 5 named reports (kept as SQL query files in `/db/queries/`):
+1. **Rental History Report** — all rentals in a date range, filterable by category / unit /
+   customer; shows duration, return status, associated deposit resolution.
+2. **Equipment Utilization Report** — rental frequency per unit and per category.
+3. **Deposit Summary Report** — financial summary of held / refunded / forfeited deposits
+   in a period.
+4. **Maintenance Cost Report** — cumulative maintenance cost per unit repaired and per
+   category in a period.
+5. **Penalty Collection Report** — penalties assessed / deducted / paid / waived in a period.
+
+Plus **User Account Management** (admin) and the two operational views (overdue rentals §5.4,
+held deposits §5.6).
+
+---
+
+## 6. Acceptance Criteria
+
+Written as verifiable checks. **DB criteria are the graded core.**
+
+### Database (must-pass)
+- [ ] All 10 domain tables exist and are in **3NF** — no partial or transitive dependencies.
+- [ ] **Every** child table has explicit FK constraints; `ON DELETE`/`ON UPDATE` chosen
+      deliberately (composition → `CASCADE`; financial records → `RESTRICT`; optional links →
+      `SET NULL`).
+- [ ] `Inventory.serial_number` is **UNIQUE, NOT NULL**.
+- [ ] Enumerated fields constrained by `ENUM`/`CHECK`: deposit status, availability,
+      maintenance type, damage severity, penalty status + resolution method.
+- [ ] All money = `DECIMAL(10,2)`; dates = `DATE`/`DATETIME`; each table has an
+      `AUTO_INCREMENT <entity>_id` surrogate PK.
+- [ ] Schema in `/db/schema.sql` is idempotent/re-runnable; documented in
+      `/db/data-dictionary.md`.
+- [x] **Schema deltas applied** (from §5.9, §5.11): `Late_Penalties` status/resolution_method
+      change; `Settings` table added.
+- [ ] Inserting a `Rentals` row with a non-existent `customer_id` or a `Rental_Items` row with
+      a non-existent `inventory_id` **fails**. A `Deposits` row cannot exist without a valid
+      `rental_id`.
+- [ ] Each of the 5 report queries returns sane results against seed data.
+
+### Business logic (server-side, must-pass)
+- [ ] Checkout of a unit not *Available* is **blocked**.
+- [ ] On checkout, unit availability flips to *Rented Out*; on confirmed return, back to
+      *Available*.
+- [ ] **[D5]** `Overdue` is a while-out state (system-flipped when still out past
+      `expected_return_date`); on return the status always becomes **Returned**, and lateness
+      is recorded via `Late_Penalties`, not by staying in `Overdue`.
+- [ ] Creating a maintenance log flips the unit to *Under Maintenance*; completing it reverts
+      to *Available*.
+- [ ] Late penalty = `days_overdue × daily_penalty_rate`, with the rate read from the
+      Settings table (admin-editable).
+- [ ] A rental + its items + its deposit are written in a **single transaction** (all-or-nothing).
+- [ ] Deposit resolves to exactly one of Held / Full Refund / Partial Refund / Forfeited.
+- [ ] A damage assessment can spawn a linked maintenance log.
+- [ ] **[D10]** Checkout is blocked for an inactive customer (`Customers.is_active = 0`).
+- [ ] **[D8]** `line_subtotal` and the rental total are computed **at checkout**, from expected
+      duration (`rental_date` → `expected_return_date`, minimum 1 day) — not at return.
+- [ ] **[D7]** Deposit amount is auto-summed from the rented units' `deposit_amount`s and is
+      staff-overridable at checkout.
+- [ ] **[D6]** A rental's items are returned together, in one transaction — no partial returns.
+
+### Security & privacy (must-pass)
+- [ ] Passwords bcrypt-hashed (cost ≥10); never stored or logged in plaintext.
+- [ ] RBAC blocks `Staff` from admin reports, user management, and configuration routes.
+- [ ] Government-ID stored **masked** (type + last 4); full number never persisted or logged.
+- [ ] API returns proper HTTP status + JSON `{ error }`; no SQL/stack traces leaked; gov-ID
+      numbers and password hashes never logged.
+- [ ] All SQL parameterized (`?` placeholders); no user input concatenated into SQL.
+
+### UX (should-pass)
+- [ ] Core workflows (checkout, return, deposit resolution) complete in **≤5 steps**.
+- [ ] English throughout; consistent Tailwind token set across the 10 modules.
+
+### Non-functional (targets — documented, not all v1-verifiable)
+- [ ] **[Assumption]** Search (customer / availability / rental) returns < 3 s under normal
+      load; reports < 10 s for datasets up to ~5 years.
+- [ ] **[Assumption/documented only]** 99.5% uptime and automated daily backups are stated
+      targets; realistically out of scope to implement/verify for a local single-machine
+      coursework deploy — noted, not built, unless the course requires otherwise.
+
+---
+
+## Appendix — Assumptions & Decisions Register
+
+### Resolved decisions (product owner)
+| # | Decision | Choice | Rationale |
+|---|---|---|---|
+| D1 | Gov-ID storage | **Masked (last 4)** | RA 10173 data-minimization; documented deviation from proposal's "encrypt full number." |
+| D2 | Late-penalty model | **`status` + `resolution_method`** | Normalizes proposal's flat list; preserves 3NF. Schema delta **applied**. |
+| D3 | Penalty-rate config | **Settings table (admin-editable)** | Proposal ties config to the admin role. Adds an 11th, supplemental table beyond the 10 graded domain tables. Schema delta **applied**. |
+| D4 | Receipt/agreement printing | **Deferred (non-goal)** | Absent from functional requirements; browser print is the fallback. |
+| D5 | `Rentals.status = 'Overdue'` meaning | **While-out state** | Overdue = still out past `expected_return_date` (system-flipped). On return, status always becomes `Returned`; lateness is recorded via `Late_Penalties`. |
+| D6 | Partial returns | **Not in v1** | A rental's items are returned together, in one transaction; per-line `returned_at` shares a timestamp, per-line condition still recorded individually. |
+| D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. No separate `replacement_value` column; Lost/Total-Loss charges are staff-entered in `Damage_Assessments.charge_to_customer`. |
+| D8 | Billing day count | **Expected duration, minimum 1 day** | `line_subtotal` = (`rental_date` → `expected_return_date`, min 1 day) × snapshot `daily_rate`, set **at checkout**. Late days monetized only via the late penalty — no double-charging. |
+| D9 | Per-line checkout condition | **Add `Rental_Items.checkout_condition`** | Schema delta **applied** — each line snapshots the condition it left in, for dispute evidence. |
+| D10 | Customer account status | **Add `Customers.is_active` (default 1)** | Schema delta **applied**, plus business rule: block checkout for inactive customers. |
+
+### Assumptions (proceeding unless corrected)
+- **A1 — Stack.** Follow the project stack spec (Node.js + Express + `mysql2/promise` + React/Vite/Tailwind,
+  `express-session` + bcrypt), which is declared authoritative and **overrides** the proposal's
+  PHP 8.3 / MySQLi-PDO / MVC / plain-HTML+Tailwind stack.
+- **A2 — Reservation states.** `Rentals.status` keeps `Reserved`/`Cancelled` as inert enum
+  values; no reservation/cancellation workflow in v1.
+- **A3 — Barcode/QR scanner.** Treated as a plain keyboard-wedge into serial-number text
+  inputs; no dedicated scanner code (hardware optional).
+- **A4 — Auth hardening.** bcrypt cost ≥10, httpOnly + sameSite session, `secure` in prod; no
+  lockout/2FA in v1 (unspecified by the proposal).
+- **A5 — Backups/uptime NFRs.** Documented as targets only; not implemented/verified for a
+  local coursework deployment.
+- **A6 — Minimum billing day.** Same-day expected returns (rental_date = expected_return_date)
+  bill a minimum of 1 day, per D8.
+- **A7 — Refund amount entry.** `refund_amount` is staff-entered; the server shows a computed
+  *suggestion* of `deposit.amount − penalty − damage charges` alongside it, keeping a human
+  accountable while the math stays visible.
+
+### Schema deltas — applied history
+1. **APPLIED.** `Late_Penalties.status` → `ENUM('Pending','Resolved','Waived')`; added
+   `resolution_method ENUM('Deposit Deduction','Separate Payment') NULL`. *(D2)*
+2. **APPLIED.** Added minimal admin-editable `Settings` table for the daily penalty rate.
+   *(D3)*
+3. **APPLIED.** Added `Rental_Items.checkout_condition`, per-line snapshot of condition at
+   checkout. *(D9)*
+4. **APPLIED.** Added `Customers.is_active TINYINT(1) NOT NULL DEFAULT 1`. *(D10)*
+5. **APPLIED.** `Deposits.method` changed from free-text `VARCHAR` to `ENUM('Cash','GCash')`.
+   *(D7 consistency — enumerated fields must be constrained)*
+6. **APPLIED.** Added `UNIQUE(rental_id, inventory_id)` on `Rental_Items` (`uq_items_rental_unit`)
+   — the same physical unit cannot appear twice on one rental. *(D6/D8 consistency)*
+7. **APPLIED.** `fk_damage_item` (`Damage_Assessments` → `Rental_Items`/`Rentals`) changed from
+   `CASCADE` to `ON DELETE RESTRICT`, consistent with `Deposits` and `Late_Penalties` — damage
+   charges are financial records and must not be silently deleted with the parent rental.

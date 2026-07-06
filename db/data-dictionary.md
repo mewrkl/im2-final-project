@@ -1,0 +1,226 @@
+# Data Dictionary — Photography Equipment Rental Management System
+
+Source of truth: `db/schema.sql`. 11 tables total — 10 graded 3NF domain tables plus
+1 supplemental `Settings` config table (explicitly outside the graded domain set,
+per PRD §5.11 / Appendix D3). Order below matches `schema.sql` creation order.
+
+Conventions: money = `DECIMAL(10,2)`; every table has an `AUTO_INCREMENT`
+surrogate PK named `<entity>_id`; enumerated states are constrained with `ENUM`;
+numeric business fields carry a `CHECK (... >= 0)` guard.
+
+---
+
+## 1. Equipment_Categories
+Lookup of the 5 equipment types (Camera Bodies, Lenses, Lighting Equipment,
+Tripods, Accessories).
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| category_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| name | VARCHAR(100) | NO | — | UNIQUE (`uq_category_name`) | Category label |
+| description | VARCHAR(255) | YES | NULL | — | Free-text description |
+| default_daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Suggested rate for new units in this category |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
+
+---
+
+## 2. Inventory
+One row per physical, serialized equipment unit — the core asset ledger.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| inventory_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| category_id | INT | NO | — | FK → Equipment_Categories, `ON DELETE RESTRICT ON UPDATE CASCADE` | A category cannot be deleted while units reference it |
+| serial_number | VARCHAR(100) | NO | — | UNIQUE (`uq_inventory_serial`), NOT NULL | Physical serial; prevents double-tracking the same unit |
+| model | VARCHAR(150) | NO | — | — | Model name |
+| brand | VARCHAR(100) | YES | NULL | — | Manufacturer |
+| daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Per-day rental rate for this specific unit |
+| deposit_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Per-unit security deposit (D7 — no separate "replacement value" column) |
+| availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules |
+| condition_notes | VARCHAR(255) | YES | NULL | — | Current stored condition summary |
+| acquired_date | DATE | YES | NULL | — | Date unit entered inventory |
+| created_at / updated_at | DATETIME | NO | CURRENT_TIMESTAMP | `updated_at` auto-updates | Audit timestamps |
+
+**FK rationale:** `ON DELETE RESTRICT` — deleting a category while units still
+reference it would orphan financial/rental history; an admin must reassign or
+retire units first.
+
+---
+
+## 3. Customers
+Rental customer profiles. Gov-ID stored **masked** per Decision D1 / RA 10173.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| customer_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| first_name / last_name | VARCHAR(100) | NO | — | — | Name |
+| phone | VARCHAR(30) | YES | NULL | — | Contact number |
+| email | VARCHAR(150) | YES | NULL | — | Contact email |
+| address | VARCHAR(255) | YES | NULL | — | Mailing/home address |
+| gov_id_type | VARCHAR(40) | YES | NULL | — | e.g. "Driver's License", "Passport" |
+| gov_id_last4 | CHAR(4) | YES | NULL | — | **Masked** ID — only the last 4 characters are ever persisted; the full number is never stored or logged (D1, RA 10173 data minimization) |
+| is_active | TINYINT(1) | NO | 1 | — | D10: `is_active = 0` blocks new checkouts for this customer (enforced server-side) |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
+
+---
+
+## 4. Staff_Users
+Authenticated system users (RBAC: Staff / Administrator).
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| staff_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| username | VARCHAR(50) | NO | — | UNIQUE (`uq_staff_username`) | Login identifier |
+| password_hash | VARCHAR(255) | NO | — | — | bcrypt hash, cost ≥10; **never** plaintext, never logged |
+| full_name | VARCHAR(150) | NO | — | — | Display name |
+| role | ENUM('Staff','Administrator') | NO | 'Staff' | — | Drives RBAC gating on admin-only routes |
+| is_active | TINYINT(1) | NO | 1 | — | Deactivated accounts cannot log in |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
+
+---
+
+## 5. Rentals
+Header row — one customer, one processing staff member, one or more line items.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| rental_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| customer_id | INT | NO | — | FK → Customers, `ON DELETE RESTRICT` | Preserves rental history if a customer record is contested |
+| staff_id | INT | NO | — | FK → Staff_Users, `ON DELETE RESTRICT` | Preserves accountability trail for who processed the rental |
+| rental_date | DATETIME | NO | CURRENT_TIMESTAMP | — | Checkout timestamp |
+| expected_return_date | DATE | NO | — | CHECK >= DATE(rental_date) | Agreed return date; basis for billing (D8) and overdue detection (D5) |
+| actual_return_date | DATETIME | YES | NULL | CHECK NULL or >= rental_date | Set when the rental is returned; NULL while still out |
+| status | ENUM('Reserved','Active','Returned','Overdue','Cancelled') | NO | 'Active' | — | `Reserved`/`Cancelled` are inert v1 enum values (A2, no workflow yet). `Overdue` is a **while-out** state (D5): system-flipped when still out past `expected_return_date`; on return status always becomes `Returned` regardless of lateness — lateness is recorded via `Late_Penalties`, not by staying `Overdue`. |
+| total_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | **Frozen snapshot**: sum of `Rental_Items.line_subtotal`, computed and stored at checkout (D8) — never recomputed at return, so late days are never double-charged into the bill |
+| notes | VARCHAR(255) | YES | NULL | — | Free-text notes |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
+
+---
+
+## 6. Rental_Items
+Line items — one serialized unit per line; composition child of Rentals.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| rental_item_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| rental_id | INT | NO | — | FK → Rentals, `ON DELETE CASCADE` | Lines are pure composition of the header — deleting a rental deletes its lines |
+| inventory_id | INT | NO | — | FK → Inventory, `ON DELETE RESTRICT` | Preserves rental history against an inventory record |
+| daily_rate | DECIMAL(10,2) | NO | — | CHECK >= 0 | **Rate snapshot** at checkout, independent of later `Inventory.daily_rate` changes |
+| checkout_condition | VARCHAR(255) | YES | NULL | — | D9: condition snapshot recorded at checkout (dispute evidence) |
+| returned_at | DATETIME | YES | NULL | — | D6: all lines on a rental share the same `returned_at` (no partial returns) |
+| return_condition | ENUM('Good','Damaged','Lost') | YES | NULL | — | Condition recorded at return inspection |
+| line_subtotal | DECIMAL(10,2) | NO | — | CHECK >= 0 | **Frozen snapshot** (D8): expected-duration days (`rental_date`→`expected_return_date`, minimum 1) × this line's `daily_rate`, computed and stored at checkout — deliberately not live-derived. NOT NULL enforces that every line is priced at checkout |
+| — | — | — | — | UNIQUE (`uq_items_rental_unit` on `rental_id, inventory_id`) | The same physical unit cannot appear twice on one rental |
+
+---
+
+## 7. Deposits
+Security deposit, 1:1 with a rental.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| deposit_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| rental_id | INT | NO | — | FK → Rentals, `ON DELETE RESTRICT`; UNIQUE (`uq_deposit_rental`) | 1:1 with the rental; RESTRICT protects a financial record from disappearing with its parent |
+| amount | DECIMAL(10,2) | NO | — | CHECK >= 0 | D7: auto-computed as the sum of the rented units' `deposit_amount`s, staff-overridable at checkout |
+| status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state on return |
+| refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it |
+| method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected/refunded |
+| resolved_at | DATETIME | YES | NULL | — | Timestamp of resolution |
+| notes | VARCHAR(255) | YES | NULL | — | Resolution notes, e.g. override rationale |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
+
+---
+
+## 8. Damage_Assessments
+Attaches to a returned rental line; may spawn a maintenance log.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| assessment_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| rental_item_id | INT | NO | — | FK → Rental_Items, `ON DELETE RESTRICT` | Protects the financial record (`repair_cost`/`charge_to_customer`) from disappearing if the parent rental is removed |
+| assessed_by | INT | NO | — | FK → Staff_Users, `ON DELETE RESTRICT` | Staff member who performed the assessment |
+| severity | ENUM('Minor','Moderate','Severe','Total Loss') | NO | — | — | Damage severity |
+| description | VARCHAR(500) | NO | — | — | What was found |
+| repair_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Estimated/actual repair cost |
+| charge_to_customer | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Amount charged to the customer (deducted from deposit) |
+| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
+
+---
+
+## 9. Maintenance_Logs
+Maintenance events on an inventory unit; may be spawned by a damage assessment.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| maintenance_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| inventory_id | INT | NO | — | FK → Inventory, `ON DELETE RESTRICT` | Unit under maintenance |
+| assessment_id | INT | YES | NULL | FK → Damage_Assessments, `ON DELETE SET NULL` | Optional link — not all maintenance is damage-driven; if the assessment is ever removed the log survives with the link cleared |
+| maintenance_type | ENUM('Preventive','Corrective','Cleaning','Calibration') | NO | — | — | Type of work |
+| status | ENUM('Scheduled','In Progress','Completed') | NO | 'Scheduled' | — | Creating a log flips the unit to *Under Maintenance*; completing it reverts to *Available* |
+| description | VARCHAR(500) | YES | NULL | — | Work description |
+| cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Cost of the maintenance |
+| performed_by | VARCHAR(150) | YES | NULL | — | Free-text technician/vendor name (not an FK — may be an outside shop) |
+| started_at / completed_at | DATETIME | YES | NULL | — | Work timeline |
+| created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp (used to bucket the Maintenance Cost report by period) |
+
+---
+
+## 10. Late_Penalties
+Attaches to a rental that was returned late (1:1 with the rental).
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| penalty_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| rental_id | INT | NO | — | FK → Rentals, `ON DELETE RESTRICT`; UNIQUE (`uq_penalty_rental`) | 1:1 with rental, parallels `Deposits`; RESTRICT protects a financial record |
+| days_overdue | INT | NO | — | CHECK >= 0 | **Snapshot at assessment time**, frozen from the rental's dates — not recomputed later even if disputed |
+| daily_penalty_rate | DECIMAL(10,2) | NO | — | CHECK >= 0 | Rate snapshot copied from `Settings.daily_penalty_rate` at assessment time |
+| penalty_amount | DECIMAL(10,2) | — | — | **GENERATED ALWAYS AS (`days_overdue * daily_penalty_rate`) STORED** | Derived column, not redundant data — keeps the dependency declared instead of duplicated. **Never name this column in an INSERT/UPDATE; MySQL computes it.** |
+| status | ENUM('Pending','Resolved','Waived') | NO | 'Pending' | — | Penalty lifecycle |
+| resolution_method | ENUM('Deposit Deduction','Separate Payment') | YES | NULL | — | Set only when `status = 'Resolved'`; NULL while Pending or Waived |
+| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
+
+**No penalty row for a currently-out `Overdue` rental** — a penalty is only
+assessed once the rental is actually returned late; while still out and overdue
+there is nothing to resolve yet.
+
+---
+
+## 11. Settings *(supplemental — not part of the graded 10-table domain set)*
+Single-row admin-editable configuration.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| setting_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| daily_penalty_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Rate used by the late-penalty calculation; admin-editable |
+| updated_at | DATETIME | NO | CURRENT_TIMESTAMP | auto-updates | Last change timestamp |
+
+**Singleton by convention**: the application always reads/updates the single
+row seeded by `db/seed.sql` (no DB-level constraint enforces exactly one row —
+this is an app-layer convention, kept deliberately minimal since `Settings`
+sits outside the graded 3NF domain set).
+
+---
+
+## Cross-cutting notes for graders
+
+- **FK `ON DELETE` policy**, applied consistently:
+  - **CASCADE** — pure composition only: `Rental_Items` → `Rentals` (a line
+    has no meaning without its header).
+  - **RESTRICT** — every relationship touching a financial or accountability
+    record: `Rentals` → `Customers`/`Staff_Users`; `Rental_Items` →
+    `Inventory`; `Deposits`/`Late_Penalties`/`Damage_Assessments` → `Rentals`;
+    `Damage_Assessments` → `Rental_Items`/`Staff_Users`; `Maintenance_Logs` →
+    `Inventory`; `Inventory` → `Equipment_Categories`. Nothing financial can
+    silently vanish via a parent delete.
+  - **SET NULL** — the one genuinely optional link: `Maintenance_Logs.assessment_id`
+    → `Damage_Assessments` (most maintenance is not damage-driven).
+- **`uq_items_rental_unit`** (`UNIQUE(rental_id, inventory_id)` on
+  `Rental_Items`) enforces "one unit per rental" at the DB level, not just in
+  application code.
+- **`gov_id_last4` masking** (D1) is a deliberate, documented deviation from
+  the original proposal's "store the full number, encrypted" — chosen for
+  RA 10173 data-minimization; the full ID number is never captured at all.
+- **`is_active` on `Customers`** (D10) is checked server-side before checkout;
+  the DB does not enforce this itself (a business rule, not a constraint),
+  since blocking it at the DB layer would require a trigger, which the schema
+  deliberately avoids for simplicity.

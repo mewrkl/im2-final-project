@@ -1,0 +1,271 @@
+-- =====================================================================
+--  Photography Equipment Rental Management System  (IM2 / CIS1204)
+--  schema.sql  --  MySQL 8.x  --  InnoDB / utf8mb4
+--
+--  Idempotent & re-runnable: drops all objects in FK-safe order, then
+--  recreates them. 10 domain tables, all in 3NF, every child table carries
+--  explicit FK constraints, plus 1 supplemental Settings config table (not
+--  part of the graded 10). Money = DECIMAL(10,2). Surrogate PKs named
+--  <entity>_id. Enumerated states constrained with ENUM.
+--
+--  Requires MySQL >= 8.0.16 so CHECK constraints are enforced.
+--
+--  Run:  mysql -u root -p photo_rental < db/schema.sql
+-- =====================================================================
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+DROP TABLE IF EXISTS Settings;
+DROP TABLE IF EXISTS Late_Penalties;
+DROP TABLE IF EXISTS Maintenance_Logs;
+DROP TABLE IF EXISTS Damage_Assessments;
+DROP TABLE IF EXISTS Deposits;
+DROP TABLE IF EXISTS Rental_Items;
+DROP TABLE IF EXISTS Rentals;
+DROP TABLE IF EXISTS Inventory;
+DROP TABLE IF EXISTS Equipment_Categories;
+DROP TABLE IF EXISTS Customers;
+DROP TABLE IF EXISTS Staff_Users;
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- ---------------------------------------------------------------------
+-- 1. Equipment_Categories  --  lookup of equipment types (Camera, Lens…)
+-- ---------------------------------------------------------------------
+CREATE TABLE Equipment_Categories (
+  category_id        INT AUTO_INCREMENT PRIMARY KEY,
+  name               VARCHAR(100)  NOT NULL,
+  description        VARCHAR(255)  NULL,
+  default_daily_rate DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  created_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_category_name UNIQUE (name),
+  CONSTRAINT chk_category_rate CHECK (default_daily_rate >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 2. Inventory  --  one physical, serialized unit per row
+-- ---------------------------------------------------------------------
+CREATE TABLE Inventory (
+  inventory_id     INT AUTO_INCREMENT PRIMARY KEY,
+  category_id      INT           NOT NULL,
+  serial_number    VARCHAR(100)  NOT NULL,
+  model            VARCHAR(150)  NOT NULL,
+  brand            VARCHAR(100)  NULL,
+  daily_rate       DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  deposit_amount   DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  availability     ENUM('Available','Rented Out','Under Maintenance','Retired')
+                                 NOT NULL DEFAULT 'Available',
+  condition_notes  VARCHAR(255)  NULL,
+  acquired_date    DATE          NULL,
+  created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+                                 ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT uq_inventory_serial UNIQUE (serial_number),
+  CONSTRAINT fk_inventory_category FOREIGN KEY (category_id)
+      REFERENCES Equipment_Categories (category_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT chk_inventory_rate    CHECK (daily_rate >= 0),
+  CONSTRAINT chk_inventory_deposit CHECK (deposit_amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 3. Customers  --  gov-ID stored MASKED (type + last 4) per RA 10173
+-- ---------------------------------------------------------------------
+CREATE TABLE Customers (
+  customer_id    INT AUTO_INCREMENT PRIMARY KEY,
+  first_name     VARCHAR(100)  NOT NULL,
+  last_name      VARCHAR(100)  NOT NULL,
+  phone          VARCHAR(30)   NULL,
+  email          VARCHAR(150)  NULL,
+  address        VARCHAR(255)  NULL,
+  gov_id_type    VARCHAR(40)   NULL,   -- e.g. 'Driver''s License', 'Passport'
+  gov_id_last4   CHAR(4)       NULL,   -- masked: only last 4 digits retained
+  is_active      TINYINT(1)    NOT NULL DEFAULT 1,   -- inactive customers are blocked from checkout
+  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 4. Staff_Users  --  auth + RBAC (bcrypt hash, Staff / Administrator)
+-- ---------------------------------------------------------------------
+CREATE TABLE Staff_Users (
+  staff_id       INT AUTO_INCREMENT PRIMARY KEY,
+  username       VARCHAR(50)   NOT NULL,
+  password_hash  VARCHAR(255)  NOT NULL,   -- bcrypt, never plaintext
+  full_name      VARCHAR(150)  NOT NULL,
+  role           ENUM('Staff','Administrator') NOT NULL DEFAULT 'Staff',
+  is_active      TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_staff_username UNIQUE (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 5. Rentals  --  header; 1 customer, processed by 1 staff member
+-- ---------------------------------------------------------------------
+CREATE TABLE Rentals (
+  rental_id            INT AUTO_INCREMENT PRIMARY KEY,
+  customer_id          INT           NOT NULL,
+  staff_id             INT           NOT NULL,
+  rental_date          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expected_return_date DATE          NOT NULL,
+  actual_return_date   DATETIME      NULL,
+  status               ENUM('Reserved','Active','Returned','Overdue','Cancelled')
+                                     NOT NULL DEFAULT 'Active',
+  total_amount         DECIMAL(10,2) NOT NULL DEFAULT 0.00,   -- frozen bill snapshot: sum of line_subtotals, set at checkout
+  notes                VARCHAR(255)  NULL,
+  created_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rentals_customer FOREIGN KEY (customer_id)
+      REFERENCES Customers (customer_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_rentals_staff FOREIGN KEY (staff_id)
+      REFERENCES Staff_Users (staff_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT chk_rentals_total CHECK (total_amount >= 0),
+  CONSTRAINT chk_rentals_expected CHECK (expected_return_date >= DATE(rental_date)),
+  CONSTRAINT chk_rentals_actual   CHECK (actual_return_date IS NULL OR
+                                         actual_return_date >= rental_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 6. Rental_Items  --  lines; one serialized unit per line
+--     Deleting a rental header cascades its lines (composition).
+-- ---------------------------------------------------------------------
+CREATE TABLE Rental_Items (
+  rental_item_id     INT AUTO_INCREMENT PRIMARY KEY,
+  rental_id          INT           NOT NULL,
+  inventory_id       INT           NOT NULL,
+  daily_rate         DECIMAL(10,2) NOT NULL,   -- rate snapshot at checkout
+  checkout_condition VARCHAR(255)  NULL,       -- condition snapshot at checkout (dispute evidence)
+  returned_at        DATETIME      NULL,
+  return_condition   ENUM('Good','Damaged','Lost') NULL,
+  line_subtotal      DECIMAL(10,2) NOT NULL,   -- expected-duration days * daily_rate, set at CHECKOUT;
+                                                -- frozen bill snapshot (deliberately stored, not live-derived)
+  CONSTRAINT uq_items_rental_unit UNIQUE (rental_id, inventory_id),   -- a serialized unit appears at most once per rental
+  CONSTRAINT fk_items_rental FOREIGN KEY (rental_id)
+      REFERENCES Rentals (rental_id)
+      ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_items_inventory FOREIGN KEY (inventory_id)
+      REFERENCES Inventory (inventory_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT chk_items_rate     CHECK (daily_rate >= 0),
+  CONSTRAINT chk_items_subtotal CHECK (line_subtotal >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 7. Deposits  --  1:1 with a rental (UNIQUE rental_id)
+-- ---------------------------------------------------------------------
+CREATE TABLE Deposits (
+  deposit_id     INT AUTO_INCREMENT PRIMARY KEY,
+  rental_id      INT           NOT NULL,
+  amount         DECIMAL(10,2) NOT NULL,
+  status         ENUM('Held','Full Refund','Partial Refund','Forfeited')
+                               NOT NULL DEFAULT 'Held',
+  refund_amount  DECIMAL(10,2) NULL,
+  method         ENUM('Cash','GCash') NULL,
+  resolved_at    DATETIME      NULL,
+  notes          VARCHAR(255)  NULL,
+  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_deposit_rental UNIQUE (rental_id),
+  CONSTRAINT fk_deposit_rental FOREIGN KEY (rental_id)
+      REFERENCES Rentals (rental_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record
+  CONSTRAINT chk_deposit_amount CHECK (amount >= 0),
+  CONSTRAINT chk_deposit_refund CHECK (refund_amount IS NULL OR
+                                       (refund_amount >= 0 AND refund_amount <= amount))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 8. Damage_Assessments  --  attaches to a returned rental_item
+-- ---------------------------------------------------------------------
+CREATE TABLE Damage_Assessments (
+  assessment_id      INT AUTO_INCREMENT PRIMARY KEY,
+  rental_item_id     INT           NOT NULL,
+  assessed_by        INT           NOT NULL,   -- Staff_Users.staff_id
+  severity           ENUM('Minor','Moderate','Severe','Total Loss') NOT NULL,
+  description        VARCHAR(500)  NOT NULL,
+  repair_cost        DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  charge_to_customer DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  assessed_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_damage_item FOREIGN KEY (rental_item_id)
+      REFERENCES Rental_Items (rental_item_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record (repair_cost / charge_to_customer)
+  CONSTRAINT fk_damage_staff FOREIGN KEY (assessed_by)
+      REFERENCES Staff_Users (staff_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT chk_damage_repair CHECK (repair_cost >= 0),
+  CONSTRAINT chk_damage_charge CHECK (charge_to_customer >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 9. Maintenance_Logs  --  on an Inventory unit; may be spawned by a
+--     Damage_Assessment. Completing a log reverts availability.
+-- ---------------------------------------------------------------------
+CREATE TABLE Maintenance_Logs (
+  maintenance_id   INT AUTO_INCREMENT PRIMARY KEY,
+  inventory_id     INT           NOT NULL,
+  assessment_id    INT           NULL,   -- nullable: not all maintenance is damage-driven
+  maintenance_type ENUM('Preventive','Corrective','Cleaning','Calibration') NOT NULL,
+  status           ENUM('Scheduled','In Progress','Completed')
+                                 NOT NULL DEFAULT 'Scheduled',
+  description      VARCHAR(500)  NULL,
+  cost             DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  performed_by     VARCHAR(150)  NULL,
+  started_at       DATETIME      NULL,
+  completed_at     DATETIME      NULL,
+  created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_maint_inventory FOREIGN KEY (inventory_id)
+      REFERENCES Inventory (inventory_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_maint_assessment FOREIGN KEY (assessment_id)
+      REFERENCES Damage_Assessments (assessment_id)
+      ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT chk_maint_cost CHECK (cost >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 10. Late_Penalties  --  attaches to an overdue rental
+--      penalty_amount = days_overdue * daily_penalty_rate
+-- ---------------------------------------------------------------------
+CREATE TABLE Late_Penalties (
+  penalty_id         INT AUTO_INCREMENT PRIMARY KEY,
+  rental_id          INT           NOT NULL,
+  days_overdue       INT           NOT NULL,   -- snapshot at assessment time (frozen from the rental's dates)
+  daily_penalty_rate DECIMAL(10,2) NOT NULL,
+  -- Derived via a declared STORED generated column (never written by app code);
+  -- the declared dependency keeps 3NF intact.
+  penalty_amount     DECIMAL(10,2) AS (days_overdue * daily_penalty_rate) STORED,
+  status             ENUM('Pending','Resolved','Waived') NOT NULL DEFAULT 'Pending',
+  -- How a Resolved penalty was settled; NULL while Pending/Waived.
+  resolution_method  ENUM('Deposit Deduction','Separate Payment') NULL,
+  assessed_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_penalty_rental FOREIGN KEY (rental_id)
+      REFERENCES Rentals (rental_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record
+  CONSTRAINT uq_penalty_rental  UNIQUE (rental_id),  -- 1:1 with rental (parallels Deposits)
+  CONSTRAINT chk_penalty_days   CHECK (days_overdue >= 0),
+  CONSTRAINT chk_penalty_rate   CHECK (daily_penalty_rate >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 11. Settings  --  supplemental single-row config (admin-editable).
+--     NOT part of the graded 10-table 3NF domain set. Holds the
+--     configurable daily penalty rate. Seed exactly one row via seed.sql;
+--     the app reads/updates that single row (singleton by convention).
+-- ---------------------------------------------------------------------
+CREATE TABLE Settings (
+  setting_id         INT AUTO_INCREMENT PRIMARY KEY,
+  daily_penalty_rate DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  updated_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+                                   ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT chk_settings_penalty CHECK (daily_penalty_rate >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- Secondary indexes on frequently-filtered FK / status columns
+-- (FK columns are auto-indexed by InnoDB; these aid report queries)
+-- ---------------------------------------------------------------------
+CREATE INDEX idx_inventory_availability ON Inventory (availability);
+CREATE INDEX idx_rentals_status         ON Rentals (status);
+CREATE INDEX idx_rentals_dates          ON Rentals (rental_date, expected_return_date);
+CREATE INDEX idx_maint_status           ON Maintenance_Logs (status);
+CREATE INDEX idx_customers_name         ON Customers (last_name, first_name);
