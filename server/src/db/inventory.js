@@ -134,4 +134,41 @@ export async function setAvailability(executor, id, availability) {
 // query ships with the rentals module, so the service layer stubs []
 // directly instead of calling into this module.
 
-export default { list, getById, findBySerial, create, update, setAvailability };
+/**
+ * Row-locks the requested units inside a transaction (checkout, ADR-0005/0008).
+ * `ids` MUST already be sorted ascending by the caller — InnoDB's PK scan
+ * locks in ascending index order, so a consistent sort across concurrent
+ * checkouts gives every transaction the same global lock order and turns
+ * would-be deadlocks into ordinary lock waits. The IN-list is built as
+ * generated `?` placeholders — still fully parameterized, just not a single
+ * bound array (mysql2's array-expansion is not relied upon here).
+ * Returns only the rows that exist; missing ids are the caller's job to
+ * detect by diffing against the requested id list.
+ */
+export async function lockByIds(executor, ids) {
+  const placeholders = ids.map(() => '?').join(', ');
+  const [rows] = await executor.query(
+    `SELECT inventory_id, serial_number, daily_rate, deposit_amount, availability
+       FROM Inventory
+      WHERE inventory_id IN (${placeholders})
+      FOR UPDATE`,
+    ids
+  );
+  return rows;
+}
+
+/**
+ * Flips the given (already-locked) units to 'Rented Out' inside the checkout
+ * transaction. Returns affectedRows so the caller can assert every requested
+ * unit was actually updated (belt-and-braces — see rentals.service.checkout).
+ */
+export async function markRentedOut(executor, ids) {
+  const placeholders = ids.map(() => '?').join(', ');
+  const [result] = await executor.query(
+    `UPDATE Inventory SET availability = 'Rented Out' WHERE inventory_id IN (${placeholders})`,
+    ids
+  );
+  return result.affectedRows;
+}
+
+export default { list, getById, findBySerial, create, update, setAvailability, lockByIds, markRentedOut };

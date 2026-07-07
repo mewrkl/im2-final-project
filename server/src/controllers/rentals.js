@@ -1,5 +1,21 @@
 import * as rentalsService from '../services/rentals.service.js';
-import { positiveInt } from '../shared/validate.js';
+import { AppError } from '../shared/AppError.js';
+import { ENUMS } from '../shared/enums.js';
+import { date, enumOf, money, positiveInt, string } from '../shared/validate.js';
+
+const MAX_TEXT_LENGTH = 255;
+
+/** Trims and length-caps an optional (may be absent/empty) string field; returns null when absent. */
+function optionalString(value, field) {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  const trimmed = string(value, field).trim();
+  if (trimmed.length > MAX_TEXT_LENGTH) {
+    throw new AppError(400, `${field} must be at most ${MAX_TEXT_LENGTH} characters`);
+  }
+  return trimmed;
+}
 
 export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
@@ -20,4 +36,55 @@ export async function getById(req, res) {
   res.status(200).json(row);
 }
 
-export default { list, overdue, getById };
+/**
+ * POST /api/rentals — checkout (structure.md §2). Validates the whole
+ * body before calling the service; every failure throws AppError(400).
+ * `items` is one array of `{ inventory_id, checkout_condition? }` objects
+ * (owner decision 8.3) — no index-paired parallel arrays.
+ */
+export async function create(req, res) {
+  const body = req.body ?? {};
+
+  const customerId = positiveInt(body.customer_id, 'customer_id');
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    throw new AppError(400, 'items must be a non-empty array');
+  }
+
+  const seenInventoryIds = new Set();
+  const items = body.items.map((item, index) => {
+    const inventoryId = positiveInt(item?.inventory_id, `items[${index}].inventory_id`);
+    if (seenInventoryIds.has(inventoryId)) {
+      throw new AppError(400, `Duplicate inventory_id in items: ${inventoryId}`);
+    }
+    seenInventoryIds.add(inventoryId);
+
+    return {
+      inventory_id: inventoryId,
+      checkout_condition: optionalString(item?.checkout_condition, `items[${index}].checkout_condition`),
+    };
+  });
+
+  const expectedReturnDate = date(body.expected_return_date, 'expected_return_date');
+  const depositMethod = enumOf(body.deposit_method, ENUMS.depositMethod, 'deposit_method');
+
+  const depositOverride =
+    body.deposit_override !== undefined && body.deposit_override !== null
+      ? money(body.deposit_override, 'deposit_override')
+      : null;
+
+  const notes = optionalString(body.notes, 'notes');
+
+  const result = await rentalsService.checkout(req.session.user, {
+    customer_id: customerId,
+    items,
+    expected_return_date: expectedReturnDate,
+    deposit_method: depositMethod,
+    deposit_override: depositOverride,
+    notes,
+  });
+
+  res.status(201).json(result);
+}
+
+export default { list, overdue, getById, create };

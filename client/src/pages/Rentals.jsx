@@ -6,6 +6,7 @@ import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
+import Button from '../components/Button.jsx';
 import Field from '../components/form/Field.jsx';
 import Select from '../components/form/Select.jsx';
 
@@ -83,6 +84,9 @@ export default function Rentals() {
           <h1 className="text-lg font-semibold text-gray-900">Rentals</h1>
           <p className="mt-0.5 text-sm text-gray-500">Every rental transaction, from checkout to return.</p>
         </div>
+        <Button variant="primary" onClick={() => navigate('/rentals/new')}>
+          New Rental
+        </Button>
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">

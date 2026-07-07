@@ -19,7 +19,33 @@ beforeAll(async () => {
 // backdated well into the past.
 const insertedRentalIds = [];
 
+// Checkout (F8) writes real Rentals/Rental_Items/Deposits rows and flips
+// Inventory.availability — tracked here so afterAll can undo both without
+// requiring a reseed between test files.
+const checkoutRentalIds = [];
+const consumedUnitIds = [];
+
+// Formats today + `offsetDays` as YYYY-MM-DD without ever doing day math on
+// dateStrings from the API (this is test-only request-payload construction,
+// not app code — ADR-0006 governs the server, not test fixtures).
+function isoDate(offsetDays) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
 afterAll(async () => {
+  if (checkoutRentalIds.length > 0) {
+    // Deposits carries ON DELETE RESTRICT (protects the financial record) —
+    // it must be deleted before its Rentals row.
+    await pool.query('DELETE FROM Deposits WHERE rental_id IN (?)', [checkoutRentalIds]);
+    await pool.query('DELETE FROM Rentals WHERE rental_id IN (?)', [checkoutRentalIds]);
+  }
+  if (consumedUnitIds.length > 0) {
+    await pool.query("UPDATE Inventory SET availability = 'Available' WHERE inventory_id IN (?)", [
+      consumedUnitIds,
+    ]);
+  }
   if (insertedRentalIds.length > 0) {
     await pool.query('DELETE FROM Rentals WHERE rental_id IN (?)', [insertedRentalIds]);
   }
@@ -40,6 +66,13 @@ describe('rentals endpoints require auth', () => {
     for (const res of results) {
       expect(res.status).toBe(401);
     }
+  });
+
+  it('POST /api/rentals -> 401 without a session', async () => {
+    const res = await request(app)
+      .post('/api/rentals')
+      .send({ customer_id: 1, items: [{ inventory_id: 3 }], expected_return_date: isoDate(3), deposit_method: 'Cash' });
+    expect(res.status).toBe(401);
   });
 });
 
@@ -162,5 +195,242 @@ describe('GET /api/inventory/:id/history', () => {
 
     const notFound = await agent.get('/api/inventory/9999/history');
     expect(notFound.status).toBe(404);
+  });
+});
+
+describe('POST /api/rentals (checkout)', () => {
+  it('happy path, multi-item -> 201 with rental_id/total_amount/deposit_id/deposit_amount; DB matches D7/D8', async () => {
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 1,
+      items: [{ inventory_id: 3, checkout_condition: 'Good' }, { inventory_id: 4 }],
+      expected_return_date: isoDate(3),
+      deposit_method: 'Cash',
+    });
+
+    expect(res.status).toBe(201);
+    checkoutRentalIds.push(res.body.rental_id);
+    consumedUnitIds.push(3, 4);
+
+    expect(res.body.rental_id).toBeTruthy();
+    expect(res.body.status).toBe('Active');
+    expect(res.body.total_amount).toBe('5100.00'); // (1000*3) + (700*3)
+    expect(res.body.deposit_id).toBeTruthy();
+    expect(res.body.deposit_amount).toBe('21000.00'); // 13000 + 8000
+
+    const [rentalRows] = await pool.query('SELECT * FROM Rentals WHERE rental_id = ?', [res.body.rental_id]);
+    expect(rentalRows[0].status).toBe('Active');
+    expect(rentalRows[0].staff_id).toBe(1); // admin, the logged-in session user
+
+    const [itemRows] = await pool.query(
+      'SELECT * FROM Rental_Items WHERE rental_id = ? ORDER BY inventory_id',
+      [res.body.rental_id]
+    );
+    expect(itemRows).toHaveLength(2);
+    expect(itemRows[0].daily_rate).toBe('1000.00');
+    expect(itemRows[0].line_subtotal).toBe('3000.00');
+    expect(itemRows[1].daily_rate).toBe('700.00');
+    expect(itemRows[1].line_subtotal).toBe('2100.00');
+
+    const [depositRows] = await pool.query('SELECT * FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
+    expect(depositRows[0].status).toBe('Held');
+    expect(depositRows[0].method).toBe('Cash');
+    expect(depositRows[0].amount).toBe('21000.00');
+
+    const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (3, 4)');
+    expect(unitRows.every((r) => r.availability === 'Rented Out')).toBe(true);
+  });
+
+  it('same-day minimum (A6): expected_return_date = today -> 201, line_subtotal = 1 x daily_rate', async () => {
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 1,
+      items: [{ inventory_id: 6 }],
+      expected_return_date: isoDate(0),
+      deposit_method: 'GCash',
+    });
+
+    expect(res.status).toBe(201);
+    checkoutRentalIds.push(res.body.rental_id);
+    consumedUnitIds.push(6);
+
+    const [itemRows] = await pool.query('SELECT * FROM Rental_Items WHERE rental_id = ?', [res.body.rental_id]);
+    expect(itemRows[0].daily_rate).toBe('450.00');
+    expect(itemRows[0].line_subtotal).toBe('450.00');
+  });
+
+  it('deposit override (D7): override amount (!= computed sum) is what lands in Deposits.amount', async () => {
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 1,
+      items: [{ inventory_id: 7 }],
+      expected_return_date: isoDate(2),
+      deposit_method: 'Cash',
+      deposit_override: 9999.0,
+    });
+
+    expect(res.status).toBe(201);
+    checkoutRentalIds.push(res.body.rental_id);
+    consumedUnitIds.push(7);
+    expect(res.body.deposit_amount).toBe('9999.00');
+
+    const [depositRows] = await pool.query('SELECT amount FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
+    expect(depositRows[0].amount).toBe('9999.00');
+  });
+
+  it('override of 0 -> deposit amount is exactly 0.00, not the computed sum', async () => {
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 1,
+      items: [{ inventory_id: 12 }],
+      expected_return_date: isoDate(1),
+      deposit_method: 'Cash',
+      deposit_override: 0,
+    });
+
+    expect(res.status).toBe(201);
+    checkoutRentalIds.push(res.body.rental_id);
+    consumedUnitIds.push(12);
+    expect(res.body.deposit_amount).toBe('0.00');
+  });
+
+  it('double-booking, sequential: seeded Rented Out unit -> 409, nothing written', async () => {
+    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 1,
+      items: [{ inventory_id: 1 }], // seeded Rented Out (rental 1)
+      expected_return_date: isoDate(3),
+      deposit_method: 'Cash',
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/CN-R6M2-001/);
+
+    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    expect(after.n).toBe(before.n);
+
+    const [unitRows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = 1');
+    expect(unitRows[0].availability).toBe('Rented Out');
+  });
+
+  it('double-booking, concurrent: two simultaneous checkouts of the same Available unit -> exactly one 201 and one 409', async () => {
+    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+
+    const payload = {
+      customer_id: 1,
+      items: [{ inventory_id: 8 }],
+      expected_return_date: isoDate(2),
+      deposit_method: 'Cash',
+    };
+
+    const [resA, resB] = await Promise.all([
+      agent.post('/api/rentals').send(payload),
+      agent.post('/api/rentals').send(payload),
+    ]);
+
+    const winner = resA.status === 201 ? resA : resB;
+    if (winner.body?.rental_id) {
+      checkoutRentalIds.push(winner.body.rental_id);
+    }
+    consumedUnitIds.push(8);
+
+    const statuses = [resA.status, resB.status].sort();
+    expect(statuses).toEqual([201, 409]);
+
+    const [itemRows] = await pool.query('SELECT rental_id FROM Rental_Items WHERE inventory_id = 8');
+    expect(itemRows).toHaveLength(1);
+    expect(itemRows[0].rental_id).toBe(winner.body.rental_id);
+
+    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    expect(after.n).toBe(before.n + 1); // only the winner wrote a rental
+
+    const [depositRows] = await pool.query('SELECT deposit_id FROM Deposits WHERE rental_id = ?', [
+      winner.body.rental_id,
+    ]);
+    expect(depositRows).toHaveLength(1); // the loser wrote no orphan deposit either
+  });
+
+  it('inactive customer (D10) -> 422, nothing written', async () => {
+    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+
+    const res = await agent.post('/api/rentals').send({
+      customer_id: 6, // seeded inactive (Ramon Aquino)
+      items: [{ inventory_id: 10 }],
+      expected_return_date: isoDate(2),
+      deposit_method: 'Cash',
+    });
+
+    expect(res.status).toBe(422);
+
+    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    expect(after.n).toBe(before.n);
+
+    const [unitRows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = 10');
+    expect(unitRows[0].availability).toBe('Available');
+  });
+
+  describe('validation -> 400 (and 404/422 for unknown ids)', () => {
+    const basePayload = () => ({
+      customer_id: 1,
+      items: [{ inventory_id: 14 }],
+      expected_return_date: isoDate(3),
+      deposit_method: 'Cash',
+    });
+
+    it('empty items array -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), items: [] });
+      expect(res.status).toBe(400);
+    });
+
+    it('duplicate inventory_ids -> 400', async () => {
+      const res = await agent
+        .post('/api/rentals')
+        .send({ ...basePayload(), items: [{ inventory_id: 14 }, { inventory_id: 14 }] });
+      expect(res.status).toBe(400);
+    });
+
+    it('missing date -> 400', async () => {
+      const { expected_return_date, ...rest } = basePayload();
+      const res = await agent.post('/api/rentals').send(rest);
+      expect(res.status).toBe(400);
+    });
+
+    it('bad date format -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), expected_return_date: '07/10/2026' });
+      expect(res.status).toBe(400);
+    });
+
+    it('past date -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), expected_return_date: isoDate(-1) });
+      expect(res.status).toBe(400);
+    });
+
+    it('date more than 1 year out -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), expected_return_date: isoDate(400) });
+      expect(res.status).toBe(400);
+    });
+
+    it('missing deposit_method -> 400', async () => {
+      const { deposit_method, ...rest } = basePayload();
+      const res = await agent.post('/api/rentals').send(rest);
+      expect(res.status).toBe(400);
+    });
+
+    it('invalid deposit_method -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), deposit_method: 'Bitcoin' });
+      expect(res.status).toBe(400);
+    });
+
+    it('negative deposit_override -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), deposit_override: -1 });
+      expect(res.status).toBe(400);
+    });
+
+    it('unknown inventory_id -> 404', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), items: [{ inventory_id: 999999 }] });
+      expect(res.status).toBe(404);
+    });
+
+    it('unknown customer_id -> 422', async () => {
+      const res = await agent.post('/api/rentals').send({ ...basePayload(), customer_id: 999999 });
+      expect(res.status).toBe(422);
+    });
   });
 });

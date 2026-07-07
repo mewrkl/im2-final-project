@@ -1,8 +1,18 @@
 import pool from '../db/pool.js';
 import * as rentalsDb from '../db/rentals.js';
+import * as inventoryDb from '../db/inventory.js';
+import * as customersDb from '../db/customers.js';
+import * as depositsDb from '../db/deposits.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf, positiveInt } from '../shared/validate.js';
+
+// Bounded retry ceiling for the checkout transaction (consult finding #3):
+// each attempt is a fresh getConnection -> transaction cycle. Only
+// ER_LOCK_DEADLOCK (1213) / ER_LOCK_WAIT_TIMEOUT (1205) are retried —
+// AppErrors (validation/business rejections) are never retried.
+const CHECKOUT_MAX_ATTEMPTS = 3;
+const RETRYABLE_ERRNOS = new Set([1213, 1205]);
 
 // Read-only module — every read below runs on the pool. markOverdue is
 // always called immediately before the SELECT of every consumer that
@@ -46,4 +56,129 @@ export async function getById(id) {
 // db/rentals.js's listForCustomer/listForInventory directly (see those
 // files), since each already owns its own 404 guard before the flip + read.
 
-export default { list, overdue, getById };
+/**
+ * Checkout — the one transaction the system exists for (structure.md §2,
+ * ADR-0005). `sessionUser` is the trusted req.session.user
+ * payload (never the request body) so staff_id can't be spoofed.
+ *
+ * Date-range precheck runs on the pool, BEFORE the transaction opens
+ * (ADR-0006 — no JS date math): rejects past dates and far-future dates
+ * whose DATEDIFF x daily_rate could overflow DECIMAL(10,2) (errno 1264,
+ * backstopped below anyway).
+ *
+ * The transaction body is the ADR-0005 template verbatim, wrapped in a
+ * bounded retry: every statement goes through a db function receiving
+ * `conn` — the pool never appears between beginTransaction and commit.
+ * markOverdue is deliberately never called here (ADR-0009 — pool-only).
+ */
+export async function checkout(sessionUser, payload) {
+  const { customer_id, items, expected_return_date, deposit_method, deposit_override, notes } = payload;
+
+  const [[dateCheck]] = await pool.query(
+    `SELECT (? >= CURDATE() AND ? <= DATE_ADD(CURDATE(), INTERVAL 1 YEAR)) AS ok`,
+    [expected_return_date, expected_return_date]
+  );
+  if (!dateCheck.ok) {
+    throw new AppError(400, 'expected_return_date must be between today and one year from today');
+  }
+
+  // Sort ascending app-side (consult finding #3) — InnoDB's PK scan locks in
+  // ascending index order, so every concurrent checkout acquires unit locks
+  // in the same global order regardless of request arrival order.
+  const ids = [...new Set(items.map((item) => item.inventory_id))].sort((a, b) => a - b);
+
+  for (let attempt = 1; attempt <= CHECKOUT_MAX_ATTEMPTS; attempt += 1) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const lockedRows = await inventoryDb.lockByIds(conn, ids);
+      const lockedById = new Map(lockedRows.map((row) => [row.inventory_id, row]));
+
+      const missingIds = ids.filter((id) => !lockedById.has(id));
+      if (missingIds.length > 0) {
+        throw new AppError(404, `Unit(s) not found: ${missingIds.join(', ')}`);
+      }
+
+      const unavailable = lockedRows.filter((row) => row.availability !== 'Available');
+      if (unavailable.length > 0) {
+        throw new AppError(
+          409,
+          `Unit(s) not Available: ${unavailable.map((row) => row.serial_number).join(', ')}`
+        );
+      }
+
+      const customer = await customersDb.getById(conn, customer_id);
+      if (!customer || !customer.is_active) {
+        throw new AppError(422, 'Customer is missing or inactive');
+      }
+
+      const rentalId = await rentalsDb.create(conn, {
+        customer_id,
+        staff_id: sessionUser.staff_id,
+        expected_return_date,
+        notes: notes ?? null,
+      });
+
+      for (const item of items) {
+        await rentalsDb.insertItem(conn, {
+          rentalId,
+          inventoryId: item.inventory_id,
+          checkoutCondition: item.checkout_condition ?? null,
+        });
+      }
+
+      await rentalsDb.setTotal(conn, rentalId);
+
+      const depositId = await depositsDb.create(conn, {
+        rentalId,
+        method: deposit_method,
+        // Presence-tested, never truthiness — an override of exactly 0 must
+        // win over the computed sum (consult finding #6).
+        depositOverride: deposit_override ?? null,
+        inventoryIds: ids,
+      });
+
+      const affectedRows = await inventoryDb.markRentedOut(conn, ids);
+      if (affectedRows !== ids.length) {
+        throw new Error('Checkout failed to flip every unit to Rented Out');
+      }
+
+      const rentalSnapshot = await rentalsDb.getCheckoutResult(conn, rentalId);
+      const deposit = await rentalsDb.getDeposit(conn, rentalId);
+
+      await conn.commit();
+
+      return {
+        rental_id: rentalSnapshot.rental_id,
+        status: rentalSnapshot.status,
+        total_amount: rentalSnapshot.total_amount,
+        deposit_id: deposit.deposit_id,
+        deposit_amount: deposit.amount,
+      };
+    } catch (err) {
+      await conn.rollback();
+
+      if (err instanceof AppError) {
+        throw err;
+      }
+      if (RETRYABLE_ERRNOS.has(err.errno) && attempt < CHECKOUT_MAX_ATTEMPTS) {
+        continue;
+      }
+      // errno 3819 (CHECK constraint violated) — midnight TOCTOU backstop:
+      // the CURDATE precheck passed on day D but rental_date stamped D+1.
+      // errno 1264 (DECIMAL out of range) — backstop behind the 1-year cap.
+      if (err.errno === 3819 || err.errno === 1264) {
+        throw new AppError(400, 'expected_return_date is invalid for this rental');
+      }
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  // Unreachable: the loop above always either returns or throws.
+  throw new Error('Checkout exhausted retry attempts without resolving');
+}
+
+export default { list, overdue, getById, checkout };

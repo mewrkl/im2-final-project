@@ -12,6 +12,7 @@ router.use(requireAuth);
 // matches the literal string "overdue" as the :id param.
 router.get('/overdue', asyncHandler(rentalsController.overdue));
 router.get('/', asyncHandler(rentalsController.list));
+router.post('/', asyncHandler(rentalsController.create));
 router.get('/:id', asyncHandler(rentalsController.getById));
 
 export default router;

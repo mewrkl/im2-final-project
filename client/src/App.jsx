@@ -11,6 +11,7 @@ import Customers from './pages/Customers.jsx';
 import Categories from './pages/Categories.jsx';
 import Inventory from './pages/Inventory.jsx';
 import Rentals from './pages/Rentals.jsx';
+import NewRental from './pages/NewRental.jsx';
 import RentalDetail from './pages/RentalDetail.jsx';
 import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
@@ -52,6 +53,7 @@ function AppRoutes() {
         <Route path="categories" element={<Categories />} />
         <Route path="inventory" element={<Inventory />} />
         <Route path="rentals" element={<Rentals />} />
+        <Route path="rentals/new" element={<NewRental />} />
         <Route path="rentals/:id" element={<RentalDetail />} />
         <Route
           path="staff"

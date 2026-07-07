@@ -15,3 +15,7 @@ export function listOverdueRentals() {
 export function getRental(id) {
   return apiFetch(`/rentals/${id}`);
 }
+
+export function createRental(payload) {
+  return apiFetch('/rentals', { method: 'POST', body: payload });
+}

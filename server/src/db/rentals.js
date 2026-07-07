@@ -168,6 +168,64 @@ export async function listForInventory(executor, inventoryId) {
   return rows;
 }
 
+/**
+ * Checkout step 4 (ADR-0005 transaction, structure.md §2): inserts the
+ * Rentals header. `rental_date` and `status` come from column defaults
+ * ('Active') — never set from JS. `staff_id` must be the session user's id,
+ * never a body value (enforced by the caller). Returns insertId.
+ */
+export async function create(executor, { customer_id, staff_id, expected_return_date, notes }) {
+  const [result] = await executor.query(
+    `INSERT INTO Rentals (customer_id, staff_id, expected_return_date, notes)
+     VALUES (?, ?, ?, ?)`,
+    [customer_id, staff_id, expected_return_date, notes]
+  );
+  return result.insertId;
+}
+
+/**
+ * Checkout step 5: inserts one Rental_Items line, snapshotting `daily_rate`
+ * off the just-locked Inventory row and computing `line_subtotal` entirely in
+ * SQL (D8/A6, ADR-0006/0007) — GREATEST(..., 1) enforces the same-day
+ * minimum-1-day charge. No JS arithmetic ever touches a rate or subtotal.
+ */
+export async function insertItem(executor, { rentalId, inventoryId, checkoutCondition }) {
+  await executor.query(
+    `INSERT INTO Rental_Items
+       (rental_id, inventory_id, daily_rate, checkout_condition, line_subtotal)
+     SELECT r.rental_id, i.inventory_id, i.daily_rate, ?,
+            GREATEST(DATEDIFF(r.expected_return_date, DATE(r.rental_date)), 1)
+              * i.daily_rate
+       FROM Rentals r
+       JOIN Inventory i ON i.inventory_id = ?
+      WHERE r.rental_id = ?`,
+    [checkoutCondition, inventoryId, rentalId]
+  );
+}
+
+/** Checkout step 6: freezes Rentals.total_amount as the sum of its lines' subtotals. */
+export async function setTotal(executor, rentalId) {
+  await executor.query(
+    `UPDATE Rentals
+        SET total_amount = (SELECT COALESCE(SUM(line_subtotal), 0) FROM Rental_Items WHERE rental_id = ?)
+      WHERE rental_id = ?`,
+    [rentalId, rentalId]
+  );
+}
+
+/**
+ * Checkout step 9: reads back the committed rental_id/status/total_amount
+ * inside the same transaction, before commit — the response is built from
+ * DB truth, never recomputed in JS.
+ */
+export async function getCheckoutResult(executor, rentalId) {
+  const [rows] = await executor.query(
+    `SELECT rental_id, status, total_amount FROM Rentals WHERE rental_id = ?`,
+    [rentalId]
+  );
+  return rows[0];
+}
+
 export default {
   markOverdue,
   list,
@@ -178,4 +236,8 @@ export default {
   getPenalty,
   listForCustomer,
   listForInventory,
+  create,
+  insertItem,
+  setTotal,
+  getCheckoutResult,
 };
