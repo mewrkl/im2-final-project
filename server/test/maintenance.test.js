@@ -1,0 +1,207 @@
+import 'dotenv/config';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import app from '../src/app.js';
+import pool from '../src/db/pool.js';
+import sessionStore from '../src/shared/sessionStore.js';
+
+let agent;
+
+// Dedicated Available units, inserted directly (not via the seed) so this
+// file never touches the units rentals.test.js checks out — vitest runs
+// test files in parallel against the same live DB, so sharing a seeded
+// Available unit with another file's checkout tests would race.
+const UNIT_IDS = {};
+
+beforeAll(async () => {
+  agent = request.agent(app);
+  const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
+  expect(res.status).toBe(200);
+
+  const names = ['create', 'progress', 'overlapA', 'overlapB', 'invalidCreate'];
+  for (const name of names) {
+    const [result] = await pool.query(
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
+       VALUES (5, ?, 'Maintenance Test Unit', 'Test Brand', 100.00, 500.00, '2026-01-01')`,
+      [`MAINT-TEST-${name}-${Date.now()}`]
+    );
+    UNIT_IDS[name] = result.insertId;
+  }
+});
+
+afterAll(async () => {
+  await pool.query('DELETE FROM Maintenance_Logs WHERE inventory_id IN (?)', [Object.values(UNIT_IDS)]);
+  await pool.query('DELETE FROM Inventory WHERE inventory_id IN (?)', [Object.values(UNIT_IDS)]);
+  await sessionStore.close();
+  await pool.end();
+});
+
+async function deleteLog(id) {
+  if (!id) return;
+  await pool.query('DELETE FROM Maintenance_Logs WHERE maintenance_id = ?', [id]);
+}
+
+async function unitAvailability(inventoryId) {
+  const [rows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = ?', [inventoryId]);
+  return rows[0]?.availability;
+}
+
+describe('maintenance endpoints require auth', () => {
+  it('401 without a session on all four endpoint shapes', async () => {
+    const noSession = request(app);
+    const results = await Promise.all([
+      noSession.get('/api/maintenance'),
+      noSession.get('/api/maintenance/1'),
+      noSession.post('/api/maintenance').send({ inventory_id: 1, maintenance_type: 'Preventive' }),
+      noSession.patch('/api/maintenance/1/status').send({ status: 'Completed' }),
+    ]);
+    for (const res of results) {
+      expect(res.status).toBe(401);
+    }
+  });
+});
+
+describe('POST /api/maintenance', () => {
+  it('Available unit -> 201, log Scheduled, unit flips to Under Maintenance', async () => {
+    const id = UNIT_IDS.create;
+    const res = await agent.post('/api/maintenance').send({ inventory_id: id, maintenance_type: 'Preventive' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('Scheduled');
+    expect(res.body.started_at).toBeFalsy();
+    expect(await unitAvailability(id)).toBe('Under Maintenance');
+
+    await deleteLog(res.body.maintenance_id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', id]);
+  });
+
+  it('Rented Out unit -> 409, no row written (unit is out with a customer)', async () => {
+    // Seeded Rented Out unit (rental 1).
+    const [before] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs');
+    const res = await agent.post('/api/maintenance').send({ inventory_id: 1, maintenance_type: 'Corrective' });
+    expect(res.status).toBe(409);
+    const [after] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs');
+    expect(after[0].n).toBe(before[0].n);
+    expect(await unitAvailability(1)).toBe('Rented Out');
+  });
+
+  it('Retired unit -> 409', async () => {
+    // Seeded Retired unit.
+    const res = await agent.post('/api/maintenance').send({ inventory_id: 13, maintenance_type: 'Corrective' });
+    expect(res.status).toBe(409);
+    expect(await unitAvailability(13)).toBe('Retired');
+  });
+
+  it("status: 'Completed' at creation -> 422", async () => {
+    const id = UNIT_IDS.invalidCreate;
+    const res = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: id, maintenance_type: 'Cleaning', status: 'Completed' });
+    expect(res.status).toBe(422);
+    expect(await unitAvailability(id)).toBe('Available');
+  });
+
+  it('Under Maintenance unit -> 201 (frees manually-flagged units; flip is a no-op)', async () => {
+    // Unit 9 is seeded Under Maintenance with an open log (2, In Progress).
+    const res = await agent.post('/api/maintenance').send({ inventory_id: 9, maintenance_type: 'Cleaning' });
+    expect(res.status).toBe(201);
+    expect(await unitAvailability(9)).toBe('Under Maintenance');
+
+    await deleteLog(res.body.maintenance_id);
+  });
+});
+
+describe('PATCH /api/maintenance/:id/status', () => {
+  it('Scheduled -> In Progress -> 200, started_at set, unit stays Under Maintenance; then -> Completed frees the unit', async () => {
+    const unitId = UNIT_IDS.progress;
+    const created = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Cleaning' });
+    expect(created.status).toBe(201);
+    const id = created.body.maintenance_id;
+
+    const inProgress = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'In Progress' });
+    expect(inProgress.status).toBe(200);
+    expect(inProgress.body.status).toBe('In Progress');
+    expect(inProgress.body.started_at).toBeTruthy();
+    expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+
+    const completed = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Completed', cost: 250 });
+    expect(completed.status).toBe(200);
+    expect(completed.body.status).toBe('Completed');
+    expect(completed.body.completed_at).toBeTruthy();
+    expect(completed.body.cost).toBe('250.00');
+    expect(await unitAvailability(unitId)).toBe('Available');
+
+    await deleteLog(id);
+  });
+
+  it('overlapping logs on one unit: completing the first leaves it Under Maintenance; completing the second frees it', async () => {
+    const unitA = UNIT_IDS.overlapA;
+    const first = await agent.post('/api/maintenance').send({ inventory_id: unitA, maintenance_type: 'Preventive' });
+    const second = await agent.post('/api/maintenance').send({ inventory_id: unitA, maintenance_type: 'Cleaning' });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(await unitAvailability(unitA)).toBe('Under Maintenance');
+
+    const completeFirst = await agent
+      .patch(`/api/maintenance/${first.body.maintenance_id}/status`)
+      .send({ status: 'Completed' });
+    expect(completeFirst.status).toBe(200);
+    expect(await unitAvailability(unitA)).toBe('Under Maintenance');
+
+    const completeSecond = await agent
+      .patch(`/api/maintenance/${second.body.maintenance_id}/status`)
+      .send({ status: 'Completed' });
+    expect(completeSecond.status).toBe(200);
+    expect(await unitAvailability(unitA)).toBe('Available');
+
+    await deleteLog(first.body.maintenance_id);
+    await deleteLog(second.body.maintenance_id);
+  });
+
+  it('a Completed log is terminal -> 409; unknown id -> 404; an illegal target -> 422', async () => {
+    // Seed log 3 (unit 3) is Completed.
+    const onCompleted = await agent.patch('/api/maintenance/3/status').send({ status: 'In Progress' });
+    expect(onCompleted.status).toBe(409);
+
+    const unknown = await agent.patch('/api/maintenance/999999/status').send({ status: 'Completed' });
+    expect(unknown.status).toBe(404);
+
+    const illegalTarget = await agent.patch('/api/maintenance/3/status').send({ status: 'Scheduled' });
+    expect(illegalTarget.status).toBe(422);
+  });
+});
+
+describe('GET /api/maintenance', () => {
+  it('lists logs and honors the inventory filter', async () => {
+    const res = await agent.get('/api/maintenance?inventory=9');
+    expect(res.status).toBe(200);
+    expect(res.body.every((row) => row.inventory_id === 9)).toBe(true);
+    expect(res.body.some((row) => row.maintenance_id === 2)).toBe(true);
+  });
+
+  it('junk status filter -> 422', async () => {
+    const res = await agent.get('/api/maintenance?status=Bogus');
+    expect(res.status).toBe(422);
+  });
+});
+
+describe('GET /api/maintenance/:id — seed integrity', () => {
+  it('log 1 exposes the damage-spawned assessment summary (assessment_id 1)', async () => {
+    const res = await agent.get('/api/maintenance/1');
+    expect(res.status).toBe(200);
+    expect(res.body.assessment_id).toBe(1);
+    expect(res.body.assessment_severity).toBe('Moderate');
+    expect(res.body.assessment_description).toBeTruthy();
+  });
+
+  it('log 2 (standalone) exposes no assessment fields', async () => {
+    const res = await agent.get('/api/maintenance/2');
+    expect(res.status).toBe(200);
+    expect(res.body.assessment_id).toBeNull();
+    expect(res.body.assessment_severity).toBeNull();
+  });
+
+  it('unknown id -> 404', async () => {
+    const res = await agent.get('/api/maintenance/999999');
+    expect(res.status).toBe(404);
+  });
+});

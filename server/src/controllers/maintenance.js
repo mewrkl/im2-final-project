@@ -1,0 +1,32 @@
+import * as maintenanceService from '../services/maintenance.service.js';
+import { positiveInt } from '../shared/validate.js';
+
+export async function list(req, res) {
+  const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
+  const inventoryId =
+    typeof req.query.inventory === 'string' && req.query.inventory !== '' ? req.query.inventory : undefined;
+  const rows = await maintenanceService.list({ status, inventoryId });
+  res.status(200).json(rows);
+}
+
+export async function create(req, res) {
+  const body = req.body ?? {};
+  const row = await maintenanceService.create(body);
+  res.status(201).json(row);
+}
+
+export async function getById(req, res) {
+  const id = positiveInt(req.params.id, 'id');
+  const row = await maintenanceService.getById(id);
+  res.status(200).json(row);
+}
+
+/** PATCH /api/maintenance/:id/status — body validation lives in the service (it depends on the log's current state). */
+export async function updateStatus(req, res) {
+  const id = positiveInt(req.params.id, 'id');
+  const body = req.body ?? {};
+  const row = await maintenanceService.updateStatus(id, body);
+  res.status(200).json(row);
+}
+
+export default { list, create, getById, updateStatus };

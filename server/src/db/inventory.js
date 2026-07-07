@@ -205,6 +205,49 @@ export async function markReturnedUnits(executor, allIdsAsc, lostIdsAsc) {
   return result.affectedRows;
 }
 
+/**
+ * Flips a single already-locked unit to 'Under Maintenance' inside the
+ * maintenance-log POST transaction. Eligibility (not Rented Out/Retired) is
+ * already verified against the FOR-UPDATE-locked row before this call, so an
+ * unconditional SET is correct here — same reasoning as markRentedOut. A
+ * unit already 'Under Maintenance' is left unchanged (still returns
+ * affectedRows = 1 for a matching row; MySQL only reports 0 for a no-op SET
+ * when CLIENT_FOUND_ROWS isn't set — the caller doesn't rely on the count
+ * distinguishing that case). Returns affectedRows.
+ */
+export async function markUnderMaintenance(executor, id) {
+  const [result] = await executor.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', [
+    'Under Maintenance',
+    id,
+  ]);
+  return result.affectedRows;
+}
+
+/**
+ * Guarded revert for a maintenance log's Completed transition: only frees a
+ * unit that is still 'Under Maintenance' AND has no other open (non-Completed)
+ * log. Must run after the log's own status UPDATE in the same transaction,
+ * so the just-completed log no longer counts as open. The two guards make
+ * this safe by construction — a unit manually flipped to 'Retired' mid-log
+ * stays 'Retired', and a unit with another open log stays
+ * 'Under Maintenance'. `affectedRows = 0` is a legitimate outcome, not an
+ * error. Returns affectedRows.
+ */
+export async function revertFromMaintenance(executor, id) {
+  const [result] = await executor.query(
+    `UPDATE Inventory
+        SET availability = 'Available'
+      WHERE inventory_id = ?
+        AND availability = 'Under Maintenance'
+        AND NOT EXISTS (
+              SELECT 1 FROM Maintenance_Logs m
+               WHERE m.inventory_id = ? AND m.status <> 'Completed'
+            )`,
+    [id, id]
+  );
+  return result.affectedRows;
+}
+
 export default {
   list,
   getById,
@@ -215,4 +258,6 @@ export default {
   lockByIds,
   markRentedOut,
   markReturnedUnits,
+  markUnderMaintenance,
+  revertFromMaintenance,
 };

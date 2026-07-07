@@ -1,0 +1,184 @@
+import { useEffect, useState } from 'react';
+import { listInventory } from '../api/inventory.js';
+import { createMaintenance } from '../api/maintenance.js';
+import { ApiError } from '../api/client.js';
+import Modal from './Modal.jsx';
+import Spinner from './Spinner.jsx';
+import Field from './form/Field.jsx';
+import Select from './form/Select.jsx';
+import TextInput from './form/TextInput.jsx';
+import TextArea from './form/TextArea.jsx';
+import MoneyInput from './form/MoneyInput.jsx';
+import FormActions from './form/FormActions.jsx';
+import { useEnums } from '../context/EnumsContext.jsx';
+
+// A unit already `Under Maintenance` is a legal POST target — it's the only
+// way to free a unit that was manually flagged Under Maintenance, so the
+// picker offers both states; `Rented Out` and `Retired` units are excluded
+// entirely rather than shown-then-rejected.
+const ELIGIBLE_AVAILABILITY = ['Available', 'Under Maintenance'];
+
+const EMPTY_FORM = {
+  inventory_id: '',
+  maintenance_type: '',
+  status: 'Scheduled',
+  description: '',
+  cost: '',
+  performed_by: '',
+};
+
+export default function MaintenanceLogModal({ open, onClose, onCreated }) {
+  const enums = useEnums();
+  // maintenanceStatus ENUM minus 'Completed' — creating directly as
+  // Completed is rejected server-side (422); historical work is entered as
+  // create-then-complete.
+  const createStatuses = (enums?.maintenanceStatus ?? []).filter((value) => value !== 'Completed');
+
+  const [units, setUnits] = useState([]);
+  const [unitsLoading, setUnitsLoading] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    setForm(EMPTY_FORM);
+    setFormError('');
+    setUnitsLoading(true);
+
+    let cancelled = false;
+    listInventory()
+      .then((rows) => {
+        if (cancelled) return;
+        setUnits(rows.filter((row) => ELIGIBLE_AVAILABILITY.includes(row.availability)));
+      })
+      .catch(() => {
+        if (!cancelled) setUnits([]);
+      })
+      .finally(() => {
+        if (!cancelled) setUnitsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  function updateField(key, value) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  const unitOptions = units.map((unit) => ({
+    value: String(unit.inventory_id),
+    label: `${unit.serial_number} — ${unit.brand ? `${unit.brand} ` : ''}${unit.model} (${unit.availability})`,
+  }));
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFormError('');
+
+    if (!form.inventory_id || !form.maintenance_type) {
+      setFormError('Unit and type are required.');
+      return;
+    }
+
+    const body = {
+      inventory_id: Number(form.inventory_id),
+      maintenance_type: form.maintenance_type,
+      status: form.status,
+    };
+    if (form.description.trim()) body.description = form.description.trim();
+    if (form.cost !== '') body.cost = Number(form.cost);
+    if (form.performed_by.trim()) body.performed_by = form.performed_by.trim();
+
+    setSubmitting(true);
+    try {
+      await createMaintenance(body);
+      onCreated?.();
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Could not create the maintenance log. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="New Maintenance Log">
+      {unitsLoading ? (
+        <div className="flex justify-center py-10">
+          <Spinner size="lg" />
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+          {formError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {formError}
+            </div>
+          )}
+
+          <Field label="Unit" required>
+            <Select
+              options={unitOptions}
+              placeholder={unitOptions.length === 0 ? 'No eligible units' : 'Select a unit'}
+              value={form.inventory_id}
+              onChange={(e) => updateField('inventory_id', e.target.value)}
+              disabled={submitting || unitOptions.length === 0}
+              required
+            />
+          </Field>
+
+          <Field label="Type" required>
+            <Select
+              enumKey="maintenanceType"
+              placeholder="Select a type"
+              value={form.maintenance_type}
+              onChange={(e) => updateField('maintenance_type', e.target.value)}
+              disabled={submitting}
+              required
+            />
+          </Field>
+
+          <Field label="Initial status">
+            <Select
+              options={createStatuses}
+              value={form.status}
+              onChange={(e) => updateField('status', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+
+          <Field label="Description">
+            <TextArea
+              value={form.description}
+              onChange={(e) => updateField('description', e.target.value)}
+              placeholder="Optional"
+              disabled={submitting}
+            />
+          </Field>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Cost">
+              <MoneyInput
+                value={form.cost}
+                onChange={(e) => updateField('cost', e.target.value)}
+                placeholder="0.00"
+                disabled={submitting}
+              />
+            </Field>
+            <Field label="Performed by">
+              <TextInput
+                value={form.performed_by}
+                onChange={(e) => updateField('performed_by', e.target.value)}
+                placeholder="Optional"
+                disabled={submitting}
+              />
+            </Field>
+          </div>
+
+          <FormActions onCancel={onClose} pending={submitting} submitLabel="Create log" />
+        </form>
+      )}
+    </Modal>
+  );
+}
