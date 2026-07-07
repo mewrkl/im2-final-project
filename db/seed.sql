@@ -7,8 +7,9 @@
 --  Safe to re-run any number of times against a schema already created
 --  by db/schema.sql. Does NOT drop/recreate tables (schema.sql owns that).
 --
---  Run (PowerShell, `<` is not supported by mysql.exe on PowerShell):
---    Get-Content db/seed.sql | & "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -h 127.0.0.1 -u root -p photo_rental
+--  Run from cmd.exe or Git Bash (NOT a PowerShell pipe -- it re-encodes the
+--  file and corrupts non-ASCII data even with --default-character-set set):
+--    mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root -p photo_rental < db/seed.sql
 --
 --  Dev login passwords (plaintext, for local testing only -- see README):
 --    admin   / admin123   (Administrator)
