@@ -19,3 +19,7 @@ export function getRental(id) {
 export function createRental(payload) {
   return apiFetch('/rentals', { method: 'POST', body: payload });
 }
+
+export function returnRental(id, payload) {
+  return apiFetch(`/rentals/${id}/return`, { method: 'POST', body: payload });
+}

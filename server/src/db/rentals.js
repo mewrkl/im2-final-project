@@ -226,6 +226,79 @@ export async function getCheckoutResult(executor, rentalId) {
   return rows[0];
 }
 
+/**
+ * Return step 1 (structure.md §3.1, F9): locks the header row so the status
+ * gate below is evaluated on committed data, never a pool pre-read (consult
+ * finding #9 — the loser of a concurrent double-submit must see the
+ * committed `Returned` row and 409, not restamp timestamps). Returns
+ * undefined when no such rental exists.
+ */
+export async function loadForReturn(executor, id) {
+  const [rows] = await executor.query(
+    `SELECT rental_id, status, actual_return_date, expected_return_date
+       FROM Rentals
+      WHERE rental_id = ?
+      FOR UPDATE`,
+    [id]
+  );
+  return rows[0];
+}
+
+/**
+ * Return step 4: flips the header to Returned and stamps the shared
+ * timestamp once. Always `Returned`, never left `Overdue` (D5) — the
+ * gate above already confirmed the row was Active/Overdue and not yet
+ * returned.
+ */
+export async function markReturned(executor, id) {
+  await executor.query(
+    `UPDATE Rentals
+        SET actual_return_date = NOW(), status = 'Returned'
+      WHERE rental_id = ?`,
+    [id]
+  );
+}
+
+/**
+ * Return step 5: copies the header's just-persisted `actual_return_date`
+ * onto one line via a JOIN, instead of a second `NOW()` (consult BLOCKER
+ * #1 — two separate NOW() calls can straddle a second boundary on
+ * DATETIME(0) columns and silently violate D6's "one shared timestamp"
+ * rule). One call per line, called by the caller in a loop.
+ */
+export async function stampLineReturn(executor, rentalItemId, condition) {
+  await executor.query(
+    `UPDATE Rental_Items ri
+       JOIN Rentals r ON r.rental_id = ri.rental_id
+        SET ri.returned_at = r.actual_return_date, ri.return_condition = ?
+      WHERE ri.rental_item_id = ?`,
+    [condition, rentalItemId]
+  );
+}
+
+/**
+ * Return step 7: conditional `INSERT ... SELECT` — zero rows on an
+ * on-time/same-day return by construction (the `DATEDIFF >= 1` filter),
+ * so `chk_penalty_days` can never fire and roll the return back (consult
+ * finding #3). The rate is read via the same singleton `ORDER BY
+ * setting_id LIMIT 1` scalar subquery as db/settings.js, so a mis-seeded
+ * two-row Settings table can't double-insert via a bare CROSS JOIN.
+ * `penalty_amount` is a STORED generated column — never named here
+ * (ADR-0007, errno 3105 if it ever is).
+ */
+export async function insertLatePenalty(executor, rentalId) {
+  await executor.query(
+    `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate)
+     SELECT r.rental_id,
+            DATEDIFF(DATE(r.actual_return_date), r.expected_return_date),
+            (SELECT s.daily_penalty_rate FROM Settings s ORDER BY s.setting_id LIMIT 1)
+       FROM Rentals r
+      WHERE r.rental_id = ?
+        AND DATEDIFF(DATE(r.actual_return_date), r.expected_return_date) >= 1`,
+    [rentalId]
+  );
+}
+
 export default {
   markOverdue,
   list,
@@ -240,4 +313,8 @@ export default {
   insertItem,
   setTotal,
   getCheckoutResult,
+  loadForReturn,
+  markReturned,
+  stampLineReturn,
+  insertLatePenalty,
 };

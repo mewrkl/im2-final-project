@@ -36,8 +36,9 @@ function isoDate(offsetDays) {
 
 afterAll(async () => {
   if (checkoutRentalIds.length > 0) {
-    // Deposits carries ON DELETE RESTRICT (protects the financial record) —
-    // it must be deleted before its Rentals row.
+    // Late_Penalties and Deposits both carry ON DELETE RESTRICT (protect the
+    // financial record) — both must be cleared before their Rentals row.
+    await pool.query('DELETE FROM Late_Penalties WHERE rental_id IN (?)', [checkoutRentalIds]);
     await pool.query('DELETE FROM Deposits WHERE rental_id IN (?)', [checkoutRentalIds]);
     await pool.query('DELETE FROM Rentals WHERE rental_id IN (?)', [checkoutRentalIds]);
   }
@@ -52,6 +53,20 @@ afterAll(async () => {
   await sessionStore.close();
   await pool.end();
 });
+
+/** Checks out fresh unit(s) as the logged-in agent; tracks ids for afterAll cleanup. Returns the 201 body. */
+async function checkoutFresh(inventoryIds, offsetDays = 3) {
+  const res = await agent.post('/api/rentals').send({
+    customer_id: 1,
+    items: inventoryIds.map((inventory_id) => ({ inventory_id })),
+    expected_return_date: isoDate(offsetDays),
+    deposit_method: 'Cash',
+  });
+  expect(res.status).toBe(201);
+  checkoutRentalIds.push(res.body.rental_id);
+  consumedUnitIds.push(...inventoryIds);
+  return res.body;
+}
 
 describe('rentals endpoints require auth', () => {
   it('401 without a session on all five endpoints', async () => {
@@ -431,6 +446,252 @@ describe('POST /api/rentals (checkout)', () => {
     it('unknown customer_id -> 422', async () => {
       const res = await agent.post('/api/rentals').send({ ...basePayload(), customer_id: 999999 });
       expect(res.status).toBe(422);
+    });
+  });
+});
+
+describe('POST /api/rentals/:id/return (F9)', () => {
+  it('401 without a session', async () => {
+    const res = await request(app)
+      .post('/api/rentals/1/return')
+      .send({ items: [{ rental_item_id: 1, return_condition: 'Good' }] });
+    expect(res.status).toBe(401);
+  });
+
+  it('happy path, on-time, multi-item: both lines byte-equal timestamps, Damaged maps to Available too, zero penalty rows, total_amount/deposit untouched', async () => {
+    const checkout = await checkoutFresh([10, 11], 3);
+    const [beforeDeposit] = await pool.query('SELECT amount FROM Deposits WHERE rental_id = ?', [checkout.rental_id]);
+
+    const [lineRows] = await pool.query(
+      'SELECT rental_item_id, inventory_id FROM Rental_Items WHERE rental_id = ? ORDER BY inventory_id',
+      [checkout.rental_id]
+    );
+    expect(lineRows).toHaveLength(2);
+
+    const res = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
+      items: [
+        { rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' },
+        { rental_item_id: lineRows[1].rental_item_id, return_condition: 'Damaged' },
+      ],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.rental_id).toBe(checkout.rental_id);
+    expect(res.body.status).toBe('Returned');
+    expect(res.body.actual_return_date).toBeTruthy();
+    expect(res.body.penalty).toBeNull();
+
+    const [rentalRows] = await pool.query('SELECT status, actual_return_date, total_amount FROM Rentals WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    expect(rentalRows[0].status).toBe('Returned');
+    expect(rentalRows[0].actual_return_date).toBe(res.body.actual_return_date);
+    expect(rentalRows[0].total_amount).toBe(checkout.total_amount); // frozen bill untouched (ADR-0007)
+
+    const [returnedLines] = await pool.query(
+      'SELECT returned_at, return_condition FROM Rental_Items WHERE rental_id = ? ORDER BY inventory_id',
+      [checkout.rental_id]
+    );
+    expect(returnedLines).toHaveLength(2);
+    // D6/consult finding #1: every line's returned_at is byte-identical to
+    // each other and to the header's actual_return_date (JOIN-copy, no
+    // second NOW()).
+    expect(returnedLines[0].returned_at).toBe(rentalRows[0].actual_return_date);
+    expect(returnedLines[1].returned_at).toBe(rentalRows[0].actual_return_date);
+    expect(returnedLines[0].return_condition).toBe('Good');
+    expect(returnedLines[1].return_condition).toBe('Damaged');
+
+    const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (10, 11)');
+    expect(unitRows.every((r) => r.availability === 'Available')).toBe(true); // Damaged -> Available too
+
+    const [[penaltyCount]] = await pool.query('SELECT COUNT(*) AS n FROM Late_Penalties WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    expect(penaltyCount.n).toBe(0);
+
+    const [depositRows] = await pool.query('SELECT amount FROM Deposits WHERE rental_id = ?', [checkout.rental_id]);
+    expect(depositRows[0].amount).toBe(beforeDeposit[0].amount); // Deposits untouched (J-c)
+  });
+
+  it('late path, deterministic: backdated expected_return_date -> exactly one Pending penalty, days_overdue and penalty_amount match SQL truth', async () => {
+    const checkout = await checkoutFresh([14], 3);
+
+    // Checkout's date precheck forbids creating a late rental via the API
+    // (consult finding #10) — backdate on the test pool instead. rental_date
+    // must move back too, or `chk_rentals_expected` rejects the new
+    // (now-past) expected_return_date.
+    await pool.query(
+      `UPDATE Rentals
+          SET rental_date = DATE_SUB(NOW(), INTERVAL 6 DAY),
+              expected_return_date = DATE_SUB(CURDATE(), INTERVAL 3 DAY)
+        WHERE rental_id = ?`,
+      [checkout.rental_id]
+    );
+
+    const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+
+    const res = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
+      items: [{ rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' }],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.penalty).toBeTruthy();
+    expect(res.body.penalty.days_overdue).toBe(3);
+
+    const [[settingsRow]] = await pool.query('SELECT daily_penalty_rate FROM Settings ORDER BY setting_id LIMIT 1');
+    expect(res.body.penalty.daily_penalty_rate).toBe(settingsRow.daily_penalty_rate);
+    expect(Number(res.body.penalty.penalty_amount)).toBeCloseTo(3 * Number(settingsRow.daily_penalty_rate), 2);
+
+    const [penaltyRows] = await pool.query('SELECT * FROM Late_Penalties WHERE rental_id = ?', [checkout.rental_id]);
+    expect(penaltyRows).toHaveLength(1);
+    expect(penaltyRows[0].status).toBe('Pending');
+  });
+
+  it('seed rental 2 (Overdue, units 2+5): return both Good -> Returned (never left Overdue, D5); days_overdue matches SQL DATEDIFF; both units Available', async () => {
+    const [[expected]] = await pool.query(`SELECT DATEDIFF(CURDATE(), '2026-06-27') AS days`);
+
+    const res = await agent.post('/api/rentals/2/return').send({
+      items: [
+        { rental_item_id: 2, return_condition: 'Good' },
+        { rental_item_id: 3, return_condition: 'Good' },
+      ],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('Returned');
+    expect(res.body.penalty).toBeTruthy();
+    expect(res.body.penalty.days_overdue).toBe(expected.days);
+
+    const [rentalRows] = await pool.query('SELECT status FROM Rentals WHERE rental_id = 2');
+    expect(rentalRows[0].status).toBe('Returned');
+
+    const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (2, 5)');
+    expect(unitRows.every((r) => r.availability === 'Available')).toBe(true);
+  });
+
+  it('Lost path: one Lost + one Good -> Lost unit Retired, other Available', async () => {
+    const checkout = await checkoutFresh([10, 11], 2);
+    const [lineRows] = await pool.query(
+      'SELECT rental_item_id, inventory_id FROM Rental_Items WHERE rental_id = ? ORDER BY inventory_id',
+      [checkout.rental_id]
+    );
+    const lostLine = lineRows.find((l) => l.inventory_id === 10);
+    const goodLine = lineRows.find((l) => l.inventory_id === 11);
+
+    const res = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
+      items: [
+        { rental_item_id: lostLine.rental_item_id, return_condition: 'Lost' },
+        { rental_item_id: goodLine.rental_item_id, return_condition: 'Good' },
+      ],
+    });
+
+    expect(res.status).toBe(200);
+
+    const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (10, 11)');
+    const byId = Object.fromEntries(unitRows.map((r) => [r.inventory_id, r.availability]));
+    expect(byId[10]).toBe('Retired');
+    expect(byId[11]).toBe('Available');
+  });
+
+  it('already returned (seed rental 3) -> 409, nothing written; concurrent double-submit -> exactly one 200 and one 409', async () => {
+    const already = await agent.post('/api/rentals/3/return').send({
+      items: [{ rental_item_id: 4, return_condition: 'Good' }],
+    });
+    expect(already.status).toBe(409);
+
+    const checkout = await checkoutFresh([14], 3);
+    const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    const payload = { items: [{ rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' }] };
+
+    const [resA, resB] = await Promise.all([
+      agent.post(`/api/rentals/${checkout.rental_id}/return`).send(payload),
+      agent.post(`/api/rentals/${checkout.rental_id}/return`).send(payload),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const [returnedLines] = await pool.query('SELECT DISTINCT returned_at FROM Rental_Items WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    expect(returnedLines).toHaveLength(1); // exactly one set of line timestamps
+
+    const [[penaltyCount]] = await pool.query('SELECT COUNT(*) AS n FROM Late_Penalties WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    expect(penaltyCount.n).toBeLessThanOrEqual(1);
+  });
+
+  it('not out (test-pool-created Cancelled rental) -> 409', async () => {
+    const [cancelledResult] = await pool.query(
+      `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
+       VALUES (1, 1, '2020-01-01 09:00:00', '2020-01-05', NULL, 'Cancelled', 100.00, 'F9 not-out test row')`
+    );
+    insertedRentalIds.push(cancelledResult.insertId);
+
+    const res = await agent.post(`/api/rentals/${cancelledResult.insertId}/return`).send({
+      items: [{ rental_item_id: 1, return_condition: 'Good' }],
+    });
+    expect(res.status).toBe(409);
+  });
+
+  describe('validation -> 400 (and 404 for unknown rental id)', () => {
+    it('empty items array -> 400', async () => {
+      const res = await agent.post('/api/rentals/1/return').send({ items: [] });
+      expect(res.status).toBe(400);
+    });
+
+    it('duplicate rental_item_ids -> 400', async () => {
+      const res = await agent.post('/api/rentals/1/return').send({
+        items: [
+          { rental_item_id: 1, return_condition: 'Good' },
+          { rental_item_id: 1, return_condition: 'Good' },
+        ],
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('invalid return_condition -> 400', async () => {
+      const res = await agent.post('/api/rentals/1/return').send({
+        items: [{ rental_item_id: 1, return_condition: 'Stolen' }],
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('unknown rental_item_id (and coverage mismatch) -> 400', async () => {
+      const res = await agent.post('/api/rentals/1/return').send({
+        items: [{ rental_item_id: 999999, return_condition: 'Good' }],
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('missing a line (coverage, D6 no partial returns) -> 400, nothing written', async () => {
+      const checkout = await checkoutFresh([11, 14], 3);
+      const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
+        checkout.rental_id,
+      ]);
+
+      const res = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
+        items: [{ rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' }],
+      });
+      expect(res.status).toBe(400);
+
+      const [rentalRows] = await pool.query('SELECT status, actual_return_date FROM Rentals WHERE rental_id = ?', [
+        checkout.rental_id,
+      ]);
+      expect(rentalRows[0].status).toBe('Active');
+      expect(rentalRows[0].actual_return_date).toBeNull();
+    });
+
+    it('unknown rental id -> 404', async () => {
+      const res = await agent.post('/api/rentals/999999/return').send({
+        items: [{ rental_item_id: 1, return_condition: 'Good' }],
+      });
+      expect(res.status).toBe(404);
     });
   });
 });

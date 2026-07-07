@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { getRental } from '../api/rentals.js';
+import { getRental, returnRental } from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
+import Modal from '../components/Modal.jsx';
+import Button from '../components/Button.jsx';
+import Select from '../components/form/Select.jsx';
+import FormActions from '../components/form/FormActions.jsx';
+
+// Rentals still out are the only ones eligible for the return dialog (F9,
+// structure.md §3.1) — the server re-checks this on the locked row anyway,
+// this just keeps the button from appearing on rows that can never submit.
+const RETURNABLE_STATUSES = ['Active', 'Overdue'];
 
 function Card({ title, children, className = '' }) {
   return (
@@ -32,6 +41,15 @@ export default function RentalDetail() {
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState('');
 
+  // Return dialog (F9) — one Select per line, keyed by rental_item_id;
+  // defaults to 'Good' whenever the dialog is (re)opened.
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
+  const [returnConditions, setReturnConditions] = useState({});
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
+  const [returnError, setReturnError] = useState('');
+  const [returnErrorStatus, setReturnErrorStatus] = useState(null);
+  const [returnNote, setReturnNote] = useState('');
+
   const load = useCallback(async () => {
     setLoading(true);
     setNotFound(false);
@@ -53,6 +71,55 @@ export default function RentalDetail() {
   useEffect(() => {
     load();
   }, [load]);
+
+  function openReturnModal() {
+    setReturnError('');
+    setReturnErrorStatus(null);
+    setReturnConditions(Object.fromEntries(rental.items.map((item) => [item.rental_item_id, 'Good'])));
+    setReturnModalOpen(true);
+  }
+
+  function closeReturnModal() {
+    setReturnModalOpen(false);
+    // A 409 means the server's view of this rental has moved on (already
+    // returned by someone else) — refetch so the page reflects reality.
+    if (returnErrorStatus === 409) {
+      load();
+    }
+  }
+
+  function setLineCondition(rentalItemId, condition) {
+    setReturnConditions((prev) => ({ ...prev, [rentalItemId]: condition }));
+  }
+
+  async function submitReturn(event) {
+    event.preventDefault();
+    setReturnError('');
+    setReturnErrorStatus(null);
+    setReturnSubmitting(true);
+    try {
+      const payload = {
+        items: rental.items.map((item) => ({
+          rental_item_id: item.rental_item_id,
+          return_condition: returnConditions[item.rental_item_id] ?? 'Good',
+        })),
+      };
+      const result = await returnRental(rental.rental_id, payload);
+      setReturnModalOpen(false);
+      setReturnNote(
+        result.penalty
+          ? `Return processed — ${result.penalty.days_overdue} day${result.penalty.days_overdue === 1 ? '' : 's'} overdue, ${formatMoney(result.penalty.penalty_amount)} penalty recorded.`
+          : 'Return processed — no penalty due.',
+      );
+      await load();
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Could not process the return. Please try again.';
+      setReturnError(message);
+      setReturnErrorStatus(err instanceof ApiError ? err.status : null);
+    } finally {
+      setReturnSubmitting(false);
+    }
+  }
 
   const itemColumns = [
     { key: 'serial_number', header: 'Serial', render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
@@ -96,6 +163,12 @@ export default function RentalDetail() {
         </div>
       )}
 
+      {returnNote && (
+        <div role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 ring-1 ring-inset ring-green-600/20">
+          {returnNote}
+        </div>
+      )}
+
       {loading ? (
         <div className="flex justify-center py-16">
           <Spinner size="lg" />
@@ -117,9 +190,16 @@ export default function RentalDetail() {
                   </div>
                   <p className="mt-1 text-sm text-gray-500">Handled by {rental.staff_name}</p>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Total</p>
-                  <p className="text-xl font-semibold text-gray-900">{formatMoney(rental.total_amount)}</p>
+                <div className="flex flex-col items-end gap-3">
+                  <div className="text-right">
+                    <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Total</p>
+                    <p className="text-xl font-semibold text-gray-900">{formatMoney(rental.total_amount)}</p>
+                  </div>
+                  {RETURNABLE_STATUSES.includes(rental.status) && (
+                    <Button variant="primary" onClick={openReturnModal}>
+                      Process return
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -196,6 +276,56 @@ export default function RentalDetail() {
             </div>
           </div>
         )
+      )}
+
+      {rental && (
+        <Modal
+          open={returnModalOpen}
+          onClose={closeReturnModal}
+          title={`Process return — Rental #${rental.rental_id}`}
+        >
+          <form onSubmit={submitReturn} noValidate className="flex flex-col gap-4">
+            {rental.status === 'Overdue' && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 ring-1 ring-inset ring-amber-600/20">
+                This rental is past its expected return date — a late penalty will be recorded automatically.
+              </p>
+            )}
+
+            {returnError && (
+              <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                {returnError}
+              </div>
+            )}
+
+            <div className="flex flex-col divide-y divide-gray-100 rounded-md border border-gray-200">
+              {rental.items.map((item) => (
+                <div key={item.rental_item_id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">{item.serial_number}</p>
+                    <p className="text-xs text-gray-500">
+                      {item.brand ? `${item.brand} ` : ''}
+                      {item.model}
+                      {item.checkout_condition ? ` · out as: ${item.checkout_condition}` : ''}
+                    </p>
+                  </div>
+                  <div className="sm:w-44">
+                    <Select
+                      enumKey="returnCondition"
+                      aria-label={`Return condition for ${item.serial_number}`}
+                      value={returnConditions[item.rental_item_id] ?? 'Good'}
+                      onChange={(e) => setLineCondition(item.rental_item_id, e.target.value)}
+                    />
+                    {returnConditions[item.rental_item_id] === 'Lost' && (
+                      <p className="mt-1 text-xs font-medium text-red-600">Unit will be retired.</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <FormActions onCancel={closeReturnModal} pending={returnSubmitting} submitLabel="Confirm return" />
+          </form>
+        </Modal>
       )}
     </div>
   );

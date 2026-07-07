@@ -1,15 +1,22 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import RentalDetail from './RentalDetail.jsx';
 import * as rentalsApi from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
+import { EnumsContext } from '../context/EnumsContext.jsx';
 
 vi.mock('../api/rentals.js', () => ({
   listRentals: vi.fn(),
   listOverdueRentals: vi.fn(),
   getRental: vi.fn(),
+  returnRental: vi.fn(),
 }));
+
+const MOCK_ENUMS = {
+  returnCondition: ['Good', 'Damaged', 'Lost'],
+};
 
 const RETURNED_LATE_RENTAL = {
   rental_id: 4,
@@ -68,12 +75,64 @@ const RETURNED_LATE_RENTAL = {
 function renderDetail(id = '4') {
   return render(
     <MemoryRouter initialEntries={[`/rentals/${id}`]}>
-      <Routes>
-        <Route path="/rentals/:id" element={<RentalDetail />} />
-      </Routes>
+      <EnumsContext.Provider value={MOCK_ENUMS}>
+        <Routes>
+          <Route path="/rentals/:id" element={<RentalDetail />} />
+        </Routes>
+      </EnumsContext.Provider>
     </MemoryRouter>,
   );
 }
+
+// An Active rental with two open lines — used for the return-dialog tests.
+const ACTIVE_RENTAL = {
+  rental_id: 1,
+  customer_id: 1,
+  staff_id: 2,
+  rental_date: '2026-07-05 09:00:00',
+  expected_return_date: '2026-07-10',
+  actual_return_date: null,
+  status: 'Active',
+  total_amount: '6000.00',
+  notes: null,
+  customer_first_name: 'Ana',
+  customer_last_name: 'Reyes',
+  customer_phone: '09171234501',
+  customer_gov_id_type: "Driver's License",
+  customer_gov_id_last4: '4821',
+  customer_is_active: 1,
+  staff_name: 'Maria Santos',
+  items: [
+    {
+      rental_item_id: 1,
+      inventory_id: 1,
+      serial_number: 'CN-R6M2-001',
+      brand: 'Canon',
+      model: 'EOS R6 Mark II',
+      category_name: 'Camera Bodies',
+      daily_rate: '1200.00',
+      line_subtotal: '6000.00',
+      checkout_condition: 'Excellent - no visible wear',
+      returned_at: null,
+      return_condition: null,
+    },
+    {
+      rental_item_id: 2,
+      inventory_id: 2,
+      serial_number: 'SY-A7M4-002',
+      brand: 'Sony',
+      model: 'Alpha A7 IV',
+      category_name: 'Camera Bodies',
+      daily_rate: '1100.00',
+      line_subtotal: '5500.00',
+      checkout_condition: 'Good condition',
+      returned_at: null,
+      return_condition: null,
+    },
+  ],
+  deposit: { deposit_id: 1, rental_id: 1, amount: '15000.00', status: 'Held', refund_amount: null, method: 'Cash', resolved_at: null, notes: null },
+  penalty: null,
+};
 
 describe('RentalDetail page', () => {
   beforeEach(() => {
@@ -104,5 +163,109 @@ describe('RentalDetail page', () => {
     renderDetail('999999');
 
     expect(await screen.findByText('Rental not found')).toBeInTheDocument();
+  });
+});
+
+describe('RentalDetail — return dialog (F9)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows "Process return" for an Active rental, absent for a Returned one', async () => {
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
+    renderDetail('1');
+
+    expect(await screen.findByText('Rental #1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Process return' })).toBeInTheDocument();
+  });
+
+  it('is absent for a Returned rental', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_LATE_RENTAL);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Process return' })).not.toBeInTheDocument();
+  });
+
+  it('dialog lists every line with a condition Select defaulting to Good; Lost shows the retire warning', async () => {
+    const user = userEvent.setup();
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
+    renderDetail('1');
+
+    await user.click(await screen.findByRole('button', { name: 'Process return' }));
+
+    const dialog = screen.getByRole('dialog');
+    const selects = within(dialog).getAllByRole('combobox');
+    expect(selects).toHaveLength(2);
+    expect(selects[0]).toHaveValue('Good');
+    expect(selects[1]).toHaveValue('Good');
+
+    expect(within(dialog).queryByText('Unit will be retired.')).not.toBeInTheDocument();
+
+    await user.selectOptions(selects[0], 'Lost');
+    expect(within(dialog).getByText('Unit will be retired.')).toBeInTheDocument();
+  });
+
+  it('submits the exact request payload; success closes the dialog, refetches, and surfaces the penalty', async () => {
+    const user = userEvent.setup();
+    rentalsApi.getRental.mockResolvedValueOnce(ACTIVE_RENTAL).mockResolvedValueOnce({
+      ...ACTIVE_RENTAL,
+      status: 'Returned',
+      actual_return_date: '2026-07-13 10:00:00',
+      penalty: { penalty_id: 9, rental_id: 1, days_overdue: 3, daily_penalty_rate: '150.00', penalty_amount: '450.00', status: 'Pending', resolution_method: null },
+      items: ACTIVE_RENTAL.items.map((item) => ({ ...item, returned_at: '2026-07-13 10:00:00', return_condition: 'Good' })),
+    });
+    rentalsApi.returnRental.mockResolvedValue({
+      rental_id: 1,
+      status: 'Returned',
+      actual_return_date: '2026-07-13 10:00:00',
+      penalty: { penalty_id: 9, rental_id: 1, days_overdue: 3, daily_penalty_rate: '150.00', penalty_amount: '450.00', status: 'Pending', resolution_method: null },
+    });
+
+    renderDetail('1');
+    await user.click(await screen.findByRole('button', { name: 'Process return' }));
+
+    const dialog = screen.getByRole('dialog');
+    const selects = within(dialog).getAllByRole('combobox');
+    await user.selectOptions(selects[1], 'Damaged');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm return' }));
+
+    await waitFor(() =>
+      expect(rentalsApi.returnRental).toHaveBeenCalledWith(1, {
+        items: [
+          { rental_item_id: 1, return_condition: 'Good' },
+          { rental_item_id: 2, return_condition: 'Damaged' },
+        ],
+      }),
+    );
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByText(/3 days overdue/)).toBeInTheDocument();
+    expect(rentalsApi.getRental).toHaveBeenCalledTimes(2); // initial load + post-return refetch
+  });
+
+  it('a 409 from the server renders inline in the dialog; submit is disabled while in flight', async () => {
+    const user = userEvent.setup();
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
+    let resolveReturn;
+    rentalsApi.returnRental.mockReturnValue(
+      new Promise((resolve, reject) => {
+        resolveReturn = () => reject(new ApiError(409, 'Rental is not currently out (already returned, or never checked out)'));
+      }),
+    );
+
+    renderDetail('1');
+    await user.click(await screen.findByRole('button', { name: 'Process return' }));
+
+    const dialog = screen.getByRole('dialog');
+    const submitButton = within(dialog).getByRole('button', { name: 'Confirm return' });
+    await user.click(submitButton);
+
+    expect(submitButton).toBeDisabled();
+    resolveReturn();
+
+    expect(await within(dialog).findByText('Rental is not currently out (already returned, or never checked out)')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument(); // stays open so staff can see the error
   });
 });

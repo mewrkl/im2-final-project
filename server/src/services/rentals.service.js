@@ -14,6 +14,11 @@ import { enumOf, positiveInt } from '../shared/validate.js';
 const CHECKOUT_MAX_ATTEMPTS = 3;
 const RETRYABLE_ERRNOS = new Set([1213, 1205]);
 
+// Same bounded-retry ceiling for the return transaction (F9, mirrors the
+// checkout template above verbatim — kept as its own constant rather than
+// reusing CHECKOUT_MAX_ATTEMPTS so each flow's ceiling can move independently).
+const RETURN_MAX_ATTEMPTS = 3;
+
 // Read-only module — every read below runs on the pool. markOverdue is
 // always called immediately before the SELECT of every consumer that
 // displays rental status (ADR-0009 — including the customer/unit history
@@ -181,4 +186,123 @@ export async function checkout(sessionUser, payload) {
   throw new Error('Checkout exhausted retry attempts without resolving');
 }
 
-export default { list, overdue, getById, checkout };
+/**
+ * Return — F9 (structure.md §3.1, the densest business-rule cluster in the
+ * project: shared timestamp, availability mapping, automatic late penalty).
+ * `items` is `[{ rental_item_id, return_condition }]`, already shape- and
+ * enum-validated by the controller. Coverage (exact set-equality against
+ * this rental's lines, D6 — no partial returns) is checked here, inside the
+ * transaction, against the FOR-UPDATE-locked line set — never against a
+ * pool pre-read (consult finding #9).
+ *
+ * Mirrors the checkout transaction/retry template verbatim: every statement
+ * between beginTransaction and commit goes through an executor-first db
+ * function receiving `conn` — the pool never appears inside the
+ * transaction. markOverdue is deliberately never called here (ADR-0009 —
+ * pool-only) — the status gate is evaluated on the locked row
+ * itself, and the penalty's day count is date-based (DATEDIFF), not
+ * status-based, so the lazy flip is unnecessary on this path.
+ */
+export async function returnRental(rentalId, items) {
+  for (let attempt = 1; attempt <= RETURN_MAX_ATTEMPTS; attempt += 1) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const header = await rentalsDb.loadForReturn(conn, rentalId);
+      if (!header) {
+        throw new AppError(404, 'Rental not found');
+      }
+
+      // Gate evaluated on the locked row (consult finding #9): Reserved and
+      // Cancelled rentals were never checked out ("not out"); an
+      // already-returned row (actual_return_date set) is "already returned".
+      const isOut = ['Active', 'Overdue'].includes(header.status) && header.actual_return_date === null;
+      if (!isOut) {
+        throw new AppError(409, 'Rental is not currently out (already returned, or never checked out)');
+      }
+
+      // The header X-lock fences the lines — no separate line locks needed.
+      const lines = await rentalsDb.listItems(conn, rentalId);
+      const lineIds = new Set(lines.map((line) => line.rental_item_id));
+      const bodyIds = new Set(items.map((item) => item.rental_item_id));
+
+      const missingIds = [...lineIds].filter((id) => !bodyIds.has(id));
+      const unknownIds = [...bodyIds].filter((id) => !lineIds.has(id));
+      if (missingIds.length > 0 || unknownIds.length > 0) {
+        const parts = [];
+        if (missingIds.length > 0) parts.push(`missing line(s): ${missingIds.join(', ')}`);
+        if (unknownIds.length > 0) parts.push(`unknown line(s): ${unknownIds.join(', ')}`);
+        throw new AppError(400, `items must cover exactly this rental's lines — ${parts.join('; ')}`);
+      }
+
+      await rentalsDb.markReturned(conn, rentalId);
+
+      // Stamp every line with the header's persisted timestamp (consult
+      // BLOCKER #1) — one UPDATE per line, no second NOW().
+      const inventoryIdByLine = new Map(lines.map((line) => [line.rental_item_id, line.inventory_id]));
+      const lostInventoryIds = [];
+      for (const item of items) {
+        await rentalsDb.stampLineReturn(conn, item.rental_item_id, item.return_condition);
+        if (item.return_condition === 'Lost') {
+          lostInventoryIds.push(inventoryIdByLine.get(item.rental_item_id));
+        }
+      }
+
+      // Ascending inventory_id order (consult BLOCKER #2) — checkout locks
+      // Inventory ascending, so a return touching the same units in any
+      // other order creates a real deadlock cycle against a concurrent
+      // checkout of them.
+      const allInventoryIdsAsc = [...inventoryIdByLine.values()].sort((a, b) => a - b);
+      lostInventoryIds.sort((a, b) => a - b);
+
+      const affectedRows = await inventoryDb.markReturnedUnits(conn, allInventoryIdsAsc, lostInventoryIds);
+      if (affectedRows !== lines.length) {
+        throw new Error('Return failed to flip every unit availability');
+      }
+
+      // Conditional INSERT...SELECT — zero rows on an on-time/same-day
+      // return, by construction (consult finding #3).
+      await rentalsDb.insertLatePenalty(conn, rentalId);
+
+      // Read back inside the txn, before commit (mirrors checkout).
+      const returnedHeader = await rentalsDb.loadForReturn(conn, rentalId);
+      const penalty = await rentalsDb.getPenalty(conn, rentalId);
+
+      await conn.commit();
+
+      return {
+        rental_id: returnedHeader.rental_id,
+        status: returnedHeader.status,
+        actual_return_date: returnedHeader.actual_return_date,
+        penalty: penalty ?? null,
+      };
+    } catch (err) {
+      await conn.rollback();
+
+      if (err instanceof AppError) {
+        throw err;
+      }
+      if (RETRYABLE_ERRNOS.has(err.errno) && attempt < RETURN_MAX_ATTEMPTS) {
+        continue;
+      }
+      // errno 1062 (uq_penalty_rental) — unreachable behind the in-txn gate
+      // above, but cheap insurance against a double-submit racing it
+      // (consult finding #9).
+      if (err.errno === 1062) {
+        throw new AppError(409, 'Rental was already returned');
+      }
+      // errno 3105 (writing the generated penalty_amount column) is
+      // deliberately left as a generic 500 — a builder bug, not a runtime
+      // case; mapping it would hide the defect.
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  // Unreachable: the loop above always either returns or throws.
+  throw new Error('Return exhausted retry attempts without resolving');
+}
+
+export default { list, overdue, getById, checkout, returnRental };

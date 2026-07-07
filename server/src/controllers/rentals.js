@@ -87,4 +87,36 @@ export async function create(req, res) {
   res.status(201).json(result);
 }
 
-export default { list, overdue, getById, create };
+/**
+ * POST /api/rentals/:id/return — F9. Validates shape only; coverage
+ * (exact set-equality against the rental's lines, D6) is checked in the
+ * service, inside the transaction, against the locked line set — never
+ * here against a pool pre-read.
+ */
+export async function returnRental(req, res) {
+  const id = positiveInt(req.params.id, 'id');
+  const body = req.body ?? {};
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    throw new AppError(400, 'items must be a non-empty array');
+  }
+
+  const seenRentalItemIds = new Set();
+  const items = body.items.map((item, index) => {
+    const rentalItemId = positiveInt(item?.rental_item_id, `items[${index}].rental_item_id`);
+    if (seenRentalItemIds.has(rentalItemId)) {
+      throw new AppError(400, `Duplicate rental_item_id in items: ${rentalItemId}`);
+    }
+    seenRentalItemIds.add(rentalItemId);
+
+    return {
+      rental_item_id: rentalItemId,
+      return_condition: enumOf(item?.return_condition, ENUMS.returnCondition, `items[${index}].return_condition`),
+    };
+  });
+
+  const result = await rentalsService.returnRental(id, items);
+  res.status(200).json(result);
+}
+
+export default { list, overdue, getById, create, returnRental };

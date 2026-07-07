@@ -14,5 +14,6 @@ router.get('/overdue', asyncHandler(rentalsController.overdue));
 router.get('/', asyncHandler(rentalsController.list));
 router.post('/', asyncHandler(rentalsController.create));
 router.get('/:id', asyncHandler(rentalsController.getById));
+router.post('/:id/return', asyncHandler(rentalsController.returnRental));
 
 export default router;

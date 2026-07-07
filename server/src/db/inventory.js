@@ -171,4 +171,48 @@ export async function markRentedOut(executor, ids) {
   return result.affectedRows;
 }
 
-export default { list, getById, findBySerial, create, update, setAvailability, lockByIds, markRentedOut };
+/**
+ * Return step 6 (structure.md §3.1, F9): one CASE UPDATE mapping every
+ * returned unit's availability — Lost -> Retired, everything else
+ * (Good/Damaged) -> Available. `allIdsAsc` and `lostIdsAsc` MUST already be
+ * sorted ascending by the caller (consult BLOCKER #2): checkout FOR-UPDATE
+ * locks Inventory ascending, and it locks even `Rented Out` rows before
+ * rejecting them, so an unordered return touching the same units would
+ * deadlock against a concurrent checkout. Same global lock order removes
+ * that cycle. Falls back to a plain unconditional `SET availability =
+ * 'Available'` when no line is Lost — same mapping, simpler SQL. Generated
+ * `?` placeholders, fully parameterized. Returns affectedRows so the caller
+ * can assert every requested unit was actually updated.
+ */
+export async function markReturnedUnits(executor, allIdsAsc, lostIdsAsc) {
+  const allPlaceholders = allIdsAsc.map(() => '?').join(', ');
+
+  if (lostIdsAsc.length === 0) {
+    const [result] = await executor.query(
+      `UPDATE Inventory SET availability = 'Available' WHERE inventory_id IN (${allPlaceholders})`,
+      allIdsAsc
+    );
+    return result.affectedRows;
+  }
+
+  const lostPlaceholders = lostIdsAsc.map(() => '?').join(', ');
+  const [result] = await executor.query(
+    `UPDATE Inventory
+        SET availability = CASE WHEN inventory_id IN (${lostPlaceholders}) THEN 'Retired' ELSE 'Available' END
+      WHERE inventory_id IN (${allPlaceholders})`,
+    [...lostIdsAsc, ...allIdsAsc]
+  );
+  return result.affectedRows;
+}
+
+export default {
+  list,
+  getById,
+  findBySerial,
+  create,
+  update,
+  setAvailability,
+  lockByIds,
+  markRentedOut,
+  markReturnedUnits,
+};
