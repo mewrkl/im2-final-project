@@ -9,7 +9,7 @@ import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
 import Field from './form/Field.jsx';
 import Select from './form/Select.jsx';
-import TextInput from './form/TextInput.jsx';
+import MoneyInput from './form/MoneyInput.jsx';
 import TextArea from './form/TextArea.jsx';
 import FormActions from './form/FormActions.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
@@ -130,7 +130,7 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
       ) : (
         deposit && (
           <div className="flex flex-col gap-5">
-            <dl className="grid grid-cols-2 gap-4">
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Detail label="Rental">
                 <Link to={`/rentals/${deposit.rental_id}`} className="font-medium text-accent-600 hover:text-accent-700">
                   #{deposit.rental_id}
@@ -210,10 +210,7 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
                 </Field>
 
                 <Field label="Refund amount">
-                  <TextInput
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <MoneyInput
                     disabled={status !== 'Partial Refund'}
                     value={status === 'Partial Refund' ? refundAmount : status === 'Forfeited' ? '0.00' : deposit.amount}
                     onChange={(e) => setRefundAmount(e.target.value)}

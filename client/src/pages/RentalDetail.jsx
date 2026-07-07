@@ -249,11 +249,11 @@ export default function RentalDetail() {
               <Table columns={itemColumns} rows={rental.items} rowKey="rental_item_id" emptyMessage="No items on this rental." />
             </Card>
 
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className={`grid grid-cols-1 gap-5 ${rental.penalty ? 'lg:grid-cols-2' : ''}`}>
               <Card title="Deposit">
                 {rental.deposit ? (
                   <div className="flex flex-col gap-4">
-                    <dl className="grid grid-cols-2 gap-4">
+                    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <Detail label="Amount">{formatMoney(rental.deposit.amount)}</Detail>
                       <Detail label="Status">
                         <StatusBadge value={rental.deposit.status} />
@@ -268,7 +268,7 @@ export default function RentalDetail() {
                       {rental.deposit.notes && <Detail label="Notes">{rental.deposit.notes}</Detail>}
                     </dl>
                     {rental.deposit.status === 'Held' && DEPOSIT_RESOLVABLE_RENTAL_STATUSES.includes(rental.status) && (
-                      <Button variant="secondary" onClick={() => setDepositModalOpen(true)}>
+                      <Button variant="secondary" className="self-start" onClick={() => setDepositModalOpen(true)}>
                         Resolve deposit
                       </Button>
                     )}
@@ -281,7 +281,7 @@ export default function RentalDetail() {
               {rental.penalty && (
                 <Card title="Late penalty">
                   <div className="flex flex-col gap-4">
-                    <dl className="grid grid-cols-2 gap-4">
+                    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <Detail label="Days overdue">{rental.penalty.days_overdue}</Detail>
                       <Detail label="Daily rate">{formatMoney(rental.penalty.daily_penalty_rate)}</Detail>
                       <Detail label="Penalty amount">{formatMoney(rental.penalty.penalty_amount)}</Detail>
@@ -293,7 +293,7 @@ export default function RentalDetail() {
                       </Detail>
                     </dl>
                     {rental.penalty.status === 'Pending' && (
-                      <Button variant="secondary" onClick={() => setPenaltyModalOpen(true)}>
+                      <Button variant="secondary" className="self-start" onClick={() => setPenaltyModalOpen(true)}>
                         Resolve penalty
                       </Button>
                     )}

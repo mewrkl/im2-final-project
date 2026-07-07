@@ -4,7 +4,7 @@ import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
-import TextInput from '../components/form/TextInput.jsx';
+import MoneyInput from '../components/form/MoneyInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 
 // Adds a short time to the shared date style ("Jul 7, 2026, 2:14 PM") instead
@@ -107,10 +107,7 @@ export default function Settings() {
               )}
 
               <Field label="Daily penalty rate" required error={fieldError}>
-                <TextInput
-                  type="number"
-                  min="0"
-                  step="0.01"
+                <MoneyInput
                   value={rateInput}
                   onChange={(e) => {
                     setRateInput(e.target.value);

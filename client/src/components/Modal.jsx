@@ -1,10 +1,23 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 // Dependency-free modal: portal + overlay. Closes on Escape and overlay
-// click; focus moves into the panel on open.
+// click; focus moves into the panel on open. Mounts/unmounts exactly with
+// `open` (callers close it the moment an action completes, e.g. right after
+// a return or resolve submits, and that must take effect immediately) — the
+// transition below is a fade/scale-in on open, not a delayed close.
 export default function Modal({ open, onClose, title, footer, children }) {
   const panelRef = useRef(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setVisible(false);
+      return undefined;
+    }
+    const raf = requestAnimationFrame(() => setVisible(true));
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -31,7 +44,9 @@ export default function Modal({ open, onClose, title, footer, children }) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4 transition-opacity duration-150 ease-out motion-reduce:transition-none ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose?.();
       }}
@@ -42,7 +57,9 @@ export default function Modal({ open, onClose, title, footer, children }) {
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="flex max-h-[calc(100vh-2rem)] w-full max-w-lg flex-col rounded-lg bg-white shadow-panel outline-none"
+        className={`flex max-h-[calc(100vh-2rem)] w-full max-w-lg flex-col rounded-lg bg-white shadow-panel outline-none transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1 scale-95 opacity-0'
+        }`}
       >
         {title && (
           <div className="shrink-0 border-b border-gray-100 px-6 py-4">

@@ -99,7 +99,7 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
       ) : (
         penalty && (
           <div className="flex flex-col gap-5">
-            <dl className="grid grid-cols-2 gap-4">
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Detail label="Rental">
                 <Link to={`/rentals/${penalty.rental_id}`} className="font-medium text-accent-600 hover:text-accent-700">
                   #{penalty.rental_id}

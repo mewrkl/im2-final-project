@@ -11,6 +11,7 @@ import Spinner from '../components/Spinner.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import MoneyInput from '../components/form/MoneyInput.jsx';
 import TextArea from '../components/form/TextArea.jsx';
 import Select from '../components/form/Select.jsx';
 import Checkbox from '../components/form/Checkbox.jsx';
@@ -453,10 +454,7 @@ export default function NewRental() {
             </div>
 
             <Field label="Deposit override">
-              <TextInput
-                type="number"
-                min="0"
-                step="0.01"
+              <MoneyInput
                 placeholder={`Computed sum: ${formatMoney(depositSum)} (leave blank to use this)`}
                 value={depositOverride}
                 onChange={(e) => setDepositOverride(e.target.value)}
