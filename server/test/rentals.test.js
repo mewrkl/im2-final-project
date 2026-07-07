@@ -35,6 +35,22 @@ function isoDate(offsetDays) {
 }
 
 afterAll(async () => {
+  // The "seed rental 2" return test (below) mutates a seeded row in place
+  // rather than a test-created one, so it isn't covered by the
+  // checkoutRentalIds/consumedUnitIds tracking above — restore it to its
+  // exact seed.sql state (rental_id 2, lines 2+3, units 2+5) here so the
+  // suite is idempotent run-to-run without a reseed in between.
+  await pool.query('DELETE FROM Late_Penalties WHERE rental_id = 2');
+  await pool.query(
+    `UPDATE Rentals SET status = 'Overdue', actual_return_date = NULL WHERE rental_id = 2`
+  );
+  await pool.query(
+    `UPDATE Rental_Items SET returned_at = NULL, return_condition = NULL WHERE rental_item_id IN (2, 3)`
+  );
+  await pool.query(
+    `UPDATE Inventory SET availability = 'Rented Out' WHERE inventory_id IN (2, 5)`
+  );
+
   if (checkoutRentalIds.length > 0) {
     // Late_Penalties and Deposits both carry ON DELETE RESTRICT (protect the
     // financial record) — both must be cleared before their Rentals row.
