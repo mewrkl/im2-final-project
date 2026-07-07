@@ -1,0 +1,210 @@
+import 'dotenv/config';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import app from '../src/app.js';
+import pool from '../src/db/pool.js';
+import sessionStore from '../src/shared/sessionStore.js';
+
+let agent;
+
+beforeAll(async () => {
+  agent = request.agent(app);
+  const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
+  expect(res.status).toBe(200);
+});
+
+const createdIds = [];
+
+afterAll(async () => {
+  if (createdIds.length > 0) {
+    await pool.query('DELETE FROM Inventory WHERE inventory_id IN (?)', [createdIds]);
+  }
+  await sessionStore.close();
+  await pool.end();
+});
+
+describe('GET /api/inventory', () => {
+  it('401 without a session', async () => {
+    const res = await request(app).get('/api/inventory');
+    expect(res.status).toBe(401);
+  });
+
+  it('200 unfiltered -> all 14 seeded units, each carrying category_name', async () => {
+    const res = await agent.get('/api/inventory');
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBeGreaterThanOrEqual(14);
+    for (const row of res.body) {
+      expect(typeof row.category_name).toBe('string');
+      expect(row.category_name.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('filters against seed: availability, category, search, combined, and a bogus value', async () => {
+    const um = await agent.get('/api/inventory?availability=Under Maintenance');
+    expect(um.status).toBe(200);
+    expect(um.body.length).toBe(1);
+    expect(um.body[0].serial_number).toBe('GDSL60-009');
+
+    const retired = await agent.get('/api/inventory?availability=Retired');
+    expect(retired.status).toBe(200);
+    expect(retired.body.length).toBe(1);
+    expect(retired.body[0].serial_number).toBe('SDCF128-013');
+
+    const byCategory = await agent.get('/api/inventory?category=1');
+    expect(byCategory.status).toBe(200);
+    expect(byCategory.body.length).toBeGreaterThanOrEqual(3);
+    expect(byCategory.body.every((r) => r.category_name === 'Camera Bodies')).toBe(true);
+
+    const bySearch = await agent.get('/api/inventory?search=CN-R6M2');
+    expect(bySearch.status).toBe(200);
+    expect(bySearch.body.some((r) => r.serial_number === 'CN-R6M2-001')).toBe(true);
+
+    const combined = await agent.get('/api/inventory?availability=Available&category=2');
+    expect(combined.status).toBe(200);
+    expect(combined.body.every((r) => r.availability === 'Available' && r.category_name === 'Lenses')).toBe(true);
+
+    const bogus = await agent.get('/api/inventory?availability=Bogus');
+    expect(bogus.status).toBe(400);
+  });
+});
+
+describe('inventory CRUD', () => {
+  const runTag = `${Date.now()}`.slice(-8);
+  const SERIAL = `TST-${runTag}`;
+
+  let createdId;
+
+  it('POST valid unit -> 201; duplicate serial -> 409; unknown category_id -> 422; negative daily_rate -> 400; missing model -> 400', async () => {
+    const res = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: SERIAL,
+      model: 'Test Model',
+      brand: 'Test Brand',
+      daily_rate: 100,
+      deposit_amount: 500,
+      condition_notes: 'Brand new',
+      acquired_date: '2026-01-01',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.serial_number).toBe(SERIAL);
+    expect(res.body.category_name).toBe('Camera Bodies');
+    createdId = res.body.inventory_id;
+    createdIds.push(createdId);
+
+    const dup = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: SERIAL,
+      model: 'Another Model',
+      daily_rate: 50,
+      deposit_amount: 100,
+    });
+    expect(dup.status).toBe(409);
+    expect(dup.body).toEqual({ error: 'A unit with this serial number already exists' });
+
+    const unknownCategory = await agent.post('/api/inventory').send({
+      category_id: 9999,
+      serial_number: `${SERIAL}-B`,
+      model: 'Model B',
+      daily_rate: 50,
+      deposit_amount: 100,
+    });
+    expect(unknownCategory.status).toBe(422);
+
+    const negativeRate = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-C`,
+      model: 'Model C',
+      daily_rate: -5,
+      deposit_amount: 100,
+    });
+    expect(negativeRate.status).toBe(400);
+
+    const missingModel = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-D`,
+      daily_rate: 50,
+      deposit_amount: 100,
+    });
+    expect(missingModel.status).toBe(400);
+  });
+
+  it('PUT updates model/rate -> 200; body with availability is ignored; PUT /9999 -> 404', async () => {
+    const res = await agent.put(`/api/inventory/${createdId}`).send({
+      category_id: 1,
+      serial_number: SERIAL,
+      model: 'Updated Model',
+      brand: 'Test Brand',
+      daily_rate: 150,
+      deposit_amount: 500,
+      availability: 'Available', // must be ignored -- state unchanged by PUT
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.model).toBe('Updated Model');
+    expect(res.body.daily_rate).toBe('150.00');
+    expect(res.body.availability).toBe('Available'); // unit was created Available and stays so
+
+    const notFound = await agent.put('/api/inventory/9999').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-notfound`,
+      model: 'X',
+      daily_rate: 1,
+      deposit_amount: 1,
+    });
+    expect(notFound.status).toBe(404);
+  });
+
+  it('PATCH /:id/availability enforces the manual availability-flip rules on a test-created unit', async () => {
+    const toUM = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Under Maintenance',
+    });
+    expect(toUM.status).toBe(200);
+    expect(toUM.body.availability).toBe('Under Maintenance');
+
+    const noOp = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Under Maintenance',
+    });
+    expect(noOp.status).toBe(200);
+    expect(noOp.body.availability).toBe('Under Maintenance');
+
+    const toAvailable = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Available',
+    });
+    expect(toAvailable.status).toBe(422);
+
+    const toRentedOut = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Rented Out',
+    });
+    expect(toRentedOut.status).toBe(422);
+
+    // Seeded Rented Out unit (inventory_id 1) -> manual flip rejected.
+    const rentedOutSource = await agent.patch('/api/inventory/1/availability').send({
+      availability: 'Retired',
+    });
+    expect(rentedOutSource.status).toBe(409);
+
+    // Seeded Retired unit (inventory_id 13) -> manual flip rejected.
+    const retiredSource = await agent.patch('/api/inventory/13/availability').send({
+      availability: 'Under Maintenance',
+    });
+    expect(retiredSource.status).toBe(409);
+
+    const unknownId = await agent.patch('/api/inventory/9999/availability').send({
+      availability: 'Retired',
+    });
+    expect(unknownId.status).toBe(404);
+
+    const bogusValue = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Bogus',
+    });
+    expect(bogusValue.status).toBe(400);
+  });
+
+  it('GET /:id/history -> 200 []; GET /9999/history -> 404', async () => {
+    const res = await agent.get(`/api/inventory/${createdId}/history`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([]);
+
+    const notFound = await agent.get('/api/inventory/9999/history');
+    expect(notFound.status).toBe(404);
+  });
+});

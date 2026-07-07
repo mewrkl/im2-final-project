@@ -15,7 +15,7 @@ let onUnauthorized = null;
  * Register a handler invoked whenever apiFetch receives a 401, unless the
  * call opted out with { skipAuthRedirect: true }. AuthProvider registers a
  * handler that clears the user so the router renders the login route —
- * no window.location redirect, no reload loop (Decision #5).
+ * no window.location redirect, no reload loop.
  */
 export function setOnUnauthorized(fn) {
   onUnauthorized = fn;

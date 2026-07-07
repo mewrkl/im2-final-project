@@ -42,15 +42,15 @@ export default function Modal({ open, onClose, title, footer, children }) {
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-lg bg-white shadow-panel outline-none"
+        className="flex max-h-[calc(100vh-2rem)] w-full max-w-lg flex-col rounded-lg bg-white shadow-panel outline-none"
       >
         {title && (
-          <div className="border-b border-gray-100 px-6 py-4">
+          <div className="shrink-0 border-b border-gray-100 px-6 py-4">
             <h2 className="text-base font-semibold text-gray-900">{title}</h2>
           </div>
         )}
-        <div className="px-6 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-3 border-t border-gray-100 px-6 py-4">{footer}</div>}
+        <div className="overflow-y-auto px-6 py-4">{children}</div>
+        {footer && <div className="flex shrink-0 justify-end gap-3 border-t border-gray-100 px-6 py-4">{footer}</div>}
       </div>
     </div>,
     document.body,

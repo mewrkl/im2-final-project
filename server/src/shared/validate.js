@@ -71,6 +71,11 @@ export function date(value, field) {
   return value;
 }
 
+// `dateString` is an alias of `date` above (added with the customers
+// module) — the inventory module reads better with this name and the
+// validation is identical, so it's an alias rather than a duplicate.
+export const dateString = date;
+
 /** Accepts only a value present in the allowed list. */
 export function enumOf(value, allowed, field) {
   if (!allowed.includes(value)) {

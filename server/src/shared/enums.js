@@ -17,6 +17,12 @@ const raw = {
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
 };
 
+// manualAvailabilityTargets is a derived business subset, not a DB
+// ENUM — the four-value `availability` list above stays byte-exact with
+// schema.sql (ADR-0004). It rides the same /api/enums payload so the PATCH
+// business rule and the client's status-change dialog share one source.
+raw.manualAvailabilityTargets = ['Under Maintenance', 'Retired'];
+
 // Deep-freeze: the top-level object AND every array value.
 for (const key of Object.keys(raw)) {
   Object.freeze(raw[key]);

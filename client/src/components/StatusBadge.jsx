@@ -1,7 +1,7 @@
 // Colored pill mapping known enum values to a display tone. This is the ONE
-// place besides tests where enum literal strings may appear (Decision #4 —
-// display-only styling, not an option source; Select's options still come
-// exclusively from useEnums()).
+// place besides tests where enum literal strings may appear (display-only
+// styling, not an option source; Select's options still come exclusively
+// from useEnums()).
 
 const TONE_BY_VALUE = {
   // green

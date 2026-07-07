@@ -8,11 +8,11 @@ import Spinner from './components/Spinner.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Customers from './pages/Customers.jsx';
+import Categories from './pages/Categories.jsx';
+import Inventory from './pages/Inventory.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const OPERATION_STUBS = [
-  { path: 'inventory', name: 'Inventory' },
-  { path: 'categories', name: 'Categories' },
   { path: 'rentals', name: 'Rentals' },
   { path: 'deposits', name: 'Deposits' },
   { path: 'penalties', name: 'Penalties' },
@@ -50,6 +50,8 @@ function AppRoutes() {
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="customers" element={<Customers />} />
+        <Route path="categories" element={<Categories />} />
+        <Route path="inventory" element={<Inventory />} />
         {OPERATION_STUBS.map(({ path, name }) => (
           <Route key={path} path={path} element={<ComingSoon moduleName={name} />} />
         ))}

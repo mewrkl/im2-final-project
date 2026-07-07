@@ -6,6 +6,7 @@ import {
   positiveInt,
   decimal,
   date,
+  dateString,
   enumOf,
   boolean,
 } from '../src/shared/validate.js';
@@ -72,6 +73,18 @@ describe('validate.date', () => {
   });
   it('rejects an invalid calendar date', () => {
     expectAppError400(() => date('2026-02-30', 'field'));
+  });
+});
+
+describe('validate.dateString', () => {
+  it('accepts a valid YYYY-MM-DD date', () => {
+    expect(dateString('2026-01-01', 'field')).toBe('2026-01-01');
+  });
+  it('rejects a malformed string', () => {
+    expectAppError400(() => dateString('01/01/2026', 'field'));
+  });
+  it('rejects an impossible calendar date', () => {
+    expectAppError400(() => dateString('2024-02-30', 'field'));
   });
 });
 

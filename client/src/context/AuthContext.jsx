@@ -9,8 +9,8 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // 401-expiry handling clears React state instead of hard-redirecting
-    // (Decision #5) — the router re-renders the login route on its own.
+    // 401-expiry handling clears React state instead of hard-redirecting —
+    // the router re-renders the login route on its own.
     setOnUnauthorized(() => setUser(null));
   }, []);
 

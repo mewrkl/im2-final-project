@@ -1,6 +1,8 @@
 // Shared data table. columns: [{ key, header, render?, align? }]
+// rowClassName?: (row) => string — optional per-row class hook (e.g. muting a
+// terminal-state row); omit and every row renders identically, as before.
 // No pagination/sorting yet — add it only if a feature actually needs it.
-export default function Table({ columns, rows, rowKey, onRowClick, emptyMessage = 'No records found.' }) {
+export default function Table({ columns, rows, rowKey, onRowClick, rowClassName, emptyMessage = 'No records found.' }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-card">
       <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -31,7 +33,7 @@ export default function Table({ columns, rows, rowKey, onRowClick, emptyMessage 
               <tr
                 key={row[rowKey]}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={onRowClick ? 'cursor-pointer transition-colors hover:bg-gray-50' : ''}
+                className={`${onRowClick ? 'cursor-pointer transition-colors hover:bg-gray-50' : ''} ${rowClassName ? rowClassName(row) : ''}`}
               >
                 {columns.map((col) => (
                   <td
