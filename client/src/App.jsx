@@ -10,6 +10,8 @@ import Dashboard from './pages/Dashboard.jsx';
 import Customers from './pages/Customers.jsx';
 import Categories from './pages/Categories.jsx';
 import Inventory from './pages/Inventory.jsx';
+import StaffPage from './pages/Staff.jsx';
+import SettingsPage from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const OPERATION_STUBS = [
@@ -20,11 +22,7 @@ const OPERATION_STUBS = [
   { path: 'damage', name: 'Damage' },
 ];
 
-const ADMIN_STUBS = [
-  { path: 'reports', name: 'Reports' },
-  { path: 'staff', name: 'Staff' },
-  { path: 'settings', name: 'Settings' },
-];
+const ADMIN_STUBS = [{ path: 'reports', name: 'Reports' }];
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -52,6 +50,22 @@ function AppRoutes() {
         <Route path="customers" element={<Customers />} />
         <Route path="categories" element={<Categories />} />
         <Route path="inventory" element={<Inventory />} />
+        <Route
+          path="staff"
+          element={
+            <RequireAdmin>
+              <StaffPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="settings"
+          element={
+            <RequireAdmin>
+              <SettingsPage />
+            </RequireAdmin>
+          }
+        />
         {OPERATION_STUBS.map(({ path, name }) => (
           <Route key={path} path={path} element={<ComingSoon moduleName={name} />} />
         ))}

@@ -1,5 +1,5 @@
 import * as inventoryService from '../services/inventory.service.js';
-import { string, positiveInt, decimal, enumOf, dateString } from '../shared/validate.js';
+import { string, positiveInt, money, enumOf, dateString } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 
@@ -29,14 +29,6 @@ function requiredString(value, field, maxLength) {
   return v;
 }
 
-function requiredDecimal(value, field) {
-  const n = decimal(value, field);
-  if (n < 0) {
-    throw new AppError(400, `${field} must be a non-negative decimal number`);
-  }
-  return n;
-}
-
 /**
  * Picked-fields validation shared by POST and PUT — `availability` is never
  * read from the body here even if present — availability changes only
@@ -47,8 +39,8 @@ function validateFields(body) {
   const serial_number = requiredString(body.serial_number, 'serial_number', 100);
   const model = requiredString(body.model, 'model', 150);
   const brand = trimmedOrNull(body.brand, 'brand', 100);
-  const daily_rate = requiredDecimal(body.daily_rate, 'daily_rate');
-  const deposit_amount = requiredDecimal(body.deposit_amount, 'deposit_amount');
+  const daily_rate = money(body.daily_rate, 'daily_rate');
+  const deposit_amount = money(body.deposit_amount, 'deposit_amount');
   const condition_notes = trimmedOrNull(body.condition_notes, 'condition_notes', 255);
 
   let acquired_date = null;

@@ -52,6 +52,22 @@ export function decimal(value, field) {
   return n;
 }
 
+// Largest value a DECIMAL(10,2) column can hold — every money column in the
+// schema uses that type, so values past this bound would error at the DB.
+const MONEY_MAX = 99999999.99;
+
+/** Accepts a non-negative decimal that fits a DECIMAL(10,2) money column. */
+export function money(value, field) {
+  const n = decimal(value, field);
+  if (n < 0) {
+    throw new AppError(400, `${field} must be a non-negative decimal number`);
+  }
+  if (n > MONEY_MAX) {
+    throw new AppError(400, `${field} must be at most ${MONEY_MAX}`);
+  }
+  return n;
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Accepts a date string in YYYY-MM-DD format and validates it is a real calendar date. */
@@ -92,6 +108,17 @@ export function email(value, field) {
     throw new AppError(400, `${field} must be a valid email address`);
   }
   return value.trim();
+}
+
+/**
+ * Accepts a password string 8-72 chars (72 = bcrypt's input-length limit).
+ * Never echoes the value in the thrown message (ADR-0004 / staff module).
+ */
+export function password(value, field) {
+  if (typeof value !== 'string' || value.length < 8 || value.length > 72) {
+    throw new AppError(400, `${field} must be 8-72 characters`);
+  }
+  return value;
 }
 
 /** Accepts a boolean, or the strings/numbers 'true'/'false', 1/0, '1'/'0'. */

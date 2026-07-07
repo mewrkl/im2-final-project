@@ -5,10 +5,12 @@ import {
   int,
   positiveInt,
   decimal,
+  money,
   date,
   dateString,
   enumOf,
   boolean,
+  password,
 } from '../src/shared/validate.js';
 import { AppError } from '../src/shared/AppError.js';
 
@@ -67,6 +69,18 @@ describe('validate.decimal', () => {
   });
 });
 
+describe('validate.money', () => {
+  it('passes a non-negative amount through', () => {
+    expect(money('150.00', 'field')).toBe(150);
+  });
+  it('rejects a negative amount', () => {
+    expectAppError400(() => money(-1, 'field'));
+  });
+  it('rejects an amount past the DECIMAL(10,2) bound', () => {
+    expectAppError400(() => money(100000000, 'field'));
+  });
+});
+
 describe('validate.date', () => {
   it('accepts a valid YYYY-MM-DD date', () => {
     expect(date('2026-07-07', 'field')).toBe('2026-07-07');
@@ -103,5 +117,28 @@ describe('validate.boolean', () => {
   });
   it('rejects a non-boolean-like string', () => {
     expectAppError400(() => boolean('yes', 'field'));
+  });
+});
+
+describe('validate.password', () => {
+  it('accepts a valid 8-72 char password', () => {
+    expect(password('password1', 'password')).toBe('password1');
+  });
+  it('rejects a 7-char password', () => {
+    expectAppError400(() => password('short12', 'password'));
+  });
+  it('rejects a 73-char password (over bcrypt\'s input limit)', () => {
+    expectAppError400(() => password('a'.repeat(73), 'password'));
+  });
+  it('rejects an empty string', () => {
+    expectAppError400(() => password('', 'password'));
+  });
+  it('never echoes the value in the thrown message', () => {
+    try {
+      password('short12', 'password');
+      throw new Error('expected fn to throw');
+    } catch (err) {
+      expect(err.message).not.toContain('short12');
+    }
   });
 });
