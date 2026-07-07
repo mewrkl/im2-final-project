@@ -63,17 +63,21 @@ export async function getLogById(executor, id) {
 }
 
 /**
- * Inserts a new log. `assessment_id` is always NULL here — only a
- * damage-spawn path (a later feature) sets it. Timestamps: `started_at =
- * NOW()` only when created directly as 'In Progress' (ADR-0006 — SQL NOW(),
- * never JS dates); NULL for a 'Scheduled' log. Returns insertId.
+ * Inserts a new log. `assessment_id` is NULL for a standalone log (every
+ * F11 caller) or the spawning assessment's id for a damage-spawned one
+ * (damage.service.js's transaction). Timestamps: `started_at = NOW()` only
+ * when created directly as 'In Progress' (ADR-0006 — SQL NOW(), never JS
+ * dates); NULL for a 'Scheduled' log. Returns insertId.
  */
-export async function insertLog(executor, { inventoryId, maintenanceType, status, description, cost, performedBy }) {
+export async function insertLog(
+  executor,
+  { inventoryId, maintenanceType, status, description, cost, performedBy, assessmentId = null }
+) {
   const [result] = await executor.query(
     `INSERT INTO Maintenance_Logs
        (inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at)
-     VALUES (?, NULL, ?, ?, ?, ?, ?, CASE WHEN ? = 'In Progress' THEN NOW() ELSE NULL END)`,
-    [inventoryId, maintenanceType, status, description, cost, performedBy, status]
+     VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'In Progress' THEN NOW() ELSE NULL END)`,
+    [inventoryId, assessmentId, maintenanceType, status, description, cost, performedBy, status]
   );
   return result.insertId;
 }

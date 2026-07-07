@@ -329,7 +329,14 @@ describe('POST /api/rentals (checkout)', () => {
   });
 
   it('double-booking, sequential: seeded Rented Out unit -> 409, nothing written', async () => {
-    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    // Scoped to the contested unit (a join through Rental_Items), not a
+    // bare `COUNT(*) FROM Rentals` — vitest runs test files in parallel
+    // against the same live DB, so a global count races against whatever
+    // other files are checking out in the same window. Unit 1 is only ever
+    // touched by seed rental 1 and this test.
+    const [[before]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 1`
+    );
 
     const res = await agent.post('/api/rentals').send({
       customer_id: 1,
@@ -341,7 +348,9 @@ describe('POST /api/rentals (checkout)', () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/CN-R6M2-001/);
 
-    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    const [[after]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 1`
+    );
     expect(after.n).toBe(before.n);
 
     const [unitRows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = 1');
@@ -349,7 +358,14 @@ describe('POST /api/rentals (checkout)', () => {
   });
 
   it('double-booking, concurrent: two simultaneous checkouts of the same Available unit -> exactly one 201 and one 409', async () => {
-    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    // Scoped to the contested unit (a join through Rental_Items), not a
+    // bare `COUNT(*) FROM Rentals` — vitest runs test files in parallel
+    // against the same live DB, so a global count races against whatever
+    // other files are checking out in the same window. Unit 8 is only ever
+    // touched by this test, so this count is immune to that.
+    const [[before]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 8`
+    );
 
     const payload = {
       customer_id: 1,
@@ -376,8 +392,10 @@ describe('POST /api/rentals (checkout)', () => {
     expect(itemRows).toHaveLength(1);
     expect(itemRows[0].rental_id).toBe(winner.body.rental_id);
 
-    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
-    expect(after.n).toBe(before.n + 1); // only the winner wrote a rental
+    const [[after]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 8`
+    );
+    expect(after.n).toBe(before.n + 1); // only the winner wrote a rental for the contested unit
 
     const [depositRows] = await pool.query('SELECT deposit_id FROM Deposits WHERE rental_id = ?', [
       winner.body.rental_id,
@@ -386,7 +404,11 @@ describe('POST /api/rentals (checkout)', () => {
   });
 
   it('inactive customer (D10) -> 422, nothing written', async () => {
-    const [[before]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    // Scoped to the contested unit, same reasoning as the concurrent
+    // double-booking test above — unit 10 is only ever touched here.
+    const [[before]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 10`
+    );
 
     const res = await agent.post('/api/rentals').send({
       customer_id: 6, // seeded inactive (Ramon Aquino)
@@ -397,7 +419,9 @@ describe('POST /api/rentals (checkout)', () => {
 
     expect(res.status).toBe(422);
 
-    const [[after]] = await pool.query('SELECT COUNT(*) AS n FROM Rentals');
+    const [[after]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM Rentals r JOIN Rental_Items ri ON ri.rental_id = r.rental_id WHERE ri.inventory_id = 10`
+    );
     expect(after.n).toBe(before.n);
 
     const [unitRows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = 10');

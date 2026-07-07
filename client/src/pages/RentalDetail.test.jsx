@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import RentalDetail from './RentalDetail.jsx';
 import * as rentalsApi from '../api/rentals.js';
+import * as damageApi from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 
@@ -28,12 +29,22 @@ vi.mock('../api/penalties.js', () => ({
   resolvePenalty: vi.fn(),
 }));
 
+// Damage — RentalDetail queries listDamage per Damaged/Lost line; mocked so
+// tests that never touch such a line (the fixtures above are all Good) see
+// zero calls, and the one Damaged-line test below controls the response.
+vi.mock('../api/damage.js', () => ({
+  listDamage: vi.fn(),
+  getDamage: vi.fn(),
+  createDamage: vi.fn(),
+}));
+
 const MOCK_ENUMS = {
   returnCondition: ['Good', 'Damaged', 'Lost'],
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],
   penaltyStatus: ['Pending', 'Resolved', 'Waived'],
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
+  damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
 };
 
 const RETURNED_LATE_RENTAL = {
@@ -329,5 +340,40 @@ describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
     expect(RETURNED_LATE_RENTAL.penalty.status).toBe('Resolved');
     expect(screen.queryByRole('button', { name: 'Resolve deposit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resolve penalty' })).not.toBeInTheDocument();
+  });
+});
+
+// A Returned rental whose one line came back Damaged — the shape RentalDetail
+// queries listDamage for.
+const RETURNED_DAMAGED_RENTAL = {
+  ...RETURNED_LATE_RENTAL,
+  items: [{ ...RETURNED_LATE_RENTAL.items[0], return_condition: 'Damaged' }],
+};
+
+describe('RentalDetail — damage assessment affordance', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('a returned-Damaged line with no assessment shows Record damage', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_DAMAGED_RENTAL);
+    damageApi.listDamage.mockResolvedValue([]);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Record damage' })).toBeInTheDocument();
+    expect(damageApi.listDamage).toHaveBeenCalledWith({ rentalItem: 5 });
+  });
+
+  it('a returned-Damaged line with an existing assessment shows the summary affordance instead', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_DAMAGED_RENTAL);
+    damageApi.listDamage.mockResolvedValue([
+      { assessment_id: 1, severity: 'Moderate', charge_to_customer: '500.00' },
+    ]);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(await screen.findByText('Moderate')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record damage' })).not.toBeInTheDocument();
   });
 });

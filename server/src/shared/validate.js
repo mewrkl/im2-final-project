@@ -54,7 +54,10 @@ export function decimal(value, field) {
 
 // Largest value a DECIMAL(10,2) column can hold — every money column in the
 // schema uses that type, so values past this bound would error at the DB.
-const MONEY_MAX = 99999999.99;
+// Exported so a caller needing a different status code than money()'s 400
+// (e.g. damage.service.js's 422 business-rule validation) can still share
+// this one boundary value instead of re-declaring it.
+export const MONEY_MAX = 99999999.99;
 
 /** Accepts a non-negative decimal that fits a DECIMAL(10,2) money column. */
 export function money(value, field) {

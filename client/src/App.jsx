@@ -20,8 +20,6 @@ import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
 
-const OPERATION_STUBS = [{ path: 'damage', name: 'Damage' }];
-
 const ADMIN_STUBS = [{ path: 'reports', name: 'Reports' }];
 
 function AppRoutes() {
@@ -72,9 +70,6 @@ function AppRoutes() {
             </RequireAdmin>
           }
         />
-        {OPERATION_STUBS.map(({ path, name }) => (
-          <Route key={path} path={path} element={<ComingSoon moduleName={name} />} />
-        ))}
         {ADMIN_STUBS.map(({ path, name }) => (
           <Route
             key={path}

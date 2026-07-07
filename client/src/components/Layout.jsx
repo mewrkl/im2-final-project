@@ -13,7 +13,6 @@ const OPERATIONS_LINKS = [
   { to: '/deposits', label: 'Deposits' },
   { to: '/penalties', label: 'Penalties' },
   { to: '/maintenance', label: 'Maintenance' },
-  { to: '/damage', label: 'Damage' },
 ];
 
 const ADMIN_LINKS = [

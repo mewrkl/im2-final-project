@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getRental, returnRental } from '../api/rentals.js';
+import { listDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
@@ -12,11 +13,17 @@ import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import DepositResolveModal from '../components/DepositResolveModal.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
+import DamageModal from '../components/DamageModal.jsx';
 
 // Rentals still out are the only ones eligible for the return dialog (F9,
 // structure.md §3.1) — the server re-checks this on the locked row anyway,
 // this just keeps the button from appearing on rows that can never submit.
 const RETURNABLE_STATUSES = ['Active', 'Overdue'];
+
+// A returned line is only eligible for a damage assessment once its
+// return_condition is Damaged or Lost (damage.service.js's eligibility
+// table) — a Good line never shows the affordance.
+const DAMAGE_ELIGIBLE_CONDITIONS = ['Damaged', 'Lost'];
 
 // Mirrors the server's rental-state guard
 // on deposit resolution (a Held deposit can't be resolved while the
@@ -63,6 +70,30 @@ export default function RentalDetail() {
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [penaltyModalOpen, setPenaltyModalOpen] = useState(false);
 
+  // Damage — one modal reused for both "record" (no assessmentId yet) and
+  // "view" (assessmentId set), keyed by which line's affordance opened it.
+  // `assessments` maps rental_item_id -> its assessment row, or null once
+  // confirmed absent; a key missing entirely means still loading.
+  const [assessments, setAssessments] = useState({});
+  const [damageTarget, setDamageTarget] = useState(null);
+
+  const loadAssessments = useCallback(async (items) => {
+    const eligible = items.filter((item) => DAMAGE_ELIGIBLE_CONDITIONS.includes(item.return_condition));
+    if (eligible.length === 0) {
+      setAssessments({});
+      return;
+    }
+    setAssessments({});
+    const rows = await Promise.all(
+      eligible.map((item) => listDamage({ rentalItem: item.rental_item_id }).catch(() => [])),
+    );
+    const next = {};
+    eligible.forEach((item, index) => {
+      next[item.rental_item_id] = rows[index][0] ?? null;
+    });
+    setAssessments(next);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setNotFound(false);
@@ -70,6 +101,7 @@ export default function RentalDetail() {
     try {
       const row = await getRental(id);
       setRental(row);
+      await loadAssessments(row.items);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         setNotFound(true);
@@ -79,7 +111,7 @@ export default function RentalDetail() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, loadAssessments]);
 
   useEffect(() => {
     load();
@@ -159,6 +191,40 @@ export default function RentalDetail() {
       key: 'return_condition',
       header: 'Return condition',
       render: (row) => (row.return_condition ? <StatusBadge value={row.return_condition} /> : <span className="text-gray-400">—</span>),
+    },
+    {
+      key: 'damage',
+      header: 'Damage',
+      render: (row) => {
+        if (!DAMAGE_ELIGIBLE_CONDITIONS.includes(row.return_condition)) {
+          return <span className="text-gray-400">—</span>;
+        }
+        if (!(row.rental_item_id in assessments)) {
+          return <Spinner size="sm" />;
+        }
+        const assessment = assessments[row.rental_item_id];
+        if (!assessment) {
+          return (
+            <Button
+              variant="secondary"
+              className="px-3 py-1.5 text-xs"
+              onClick={() => setDamageTarget({ line: row, assessmentId: null })}
+            >
+              Record damage
+            </Button>
+          );
+        }
+        return (
+          <button
+            type="button"
+            onClick={() => setDamageTarget({ line: row, assessmentId: assessment.assessment_id })}
+            className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-gray-50"
+          >
+            <StatusBadge value={assessment.severity} />
+            <span className="text-sm text-gray-700">{formatMoney(assessment.charge_to_customer)}</span>
+          </button>
+        );
+      },
     },
   ];
 
@@ -374,6 +440,19 @@ export default function RentalDetail() {
           onClose={() => setPenaltyModalOpen(false)}
           onResolved={() => {
             setPenaltyModalOpen(false);
+            load();
+          }}
+        />
+      )}
+
+      {damageTarget && (
+        <DamageModal
+          open={damageTarget !== null}
+          line={damageTarget.line}
+          assessmentId={damageTarget.assessmentId}
+          onClose={() => setDamageTarget(null)}
+          onCreated={() => {
+            setDamageTarget(null);
             load();
           }}
         />
