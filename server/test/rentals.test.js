@@ -25,13 +25,20 @@ const insertedRentalIds = [];
 const checkoutRentalIds = [];
 const consumedUnitIds = [];
 
-// Formats today + `offsetDays` as YYYY-MM-DD without ever doing day math on
-// dateStrings from the API (this is test-only request-payload construction,
-// not app code — ADR-0006 governs the server, not test fixtures).
+// Formats today + `offsetDays` as YYYY-MM-DD on the LOCAL calendar. This
+// must agree with the DB server's local clock, since checkout compares it
+// against MySQL's CURDATE()/NOW() (both local-time functions) — building it
+// on the UTC calendar instead runs a day behind local time for part of the
+// day (e.g. the whole 00:00-08:00 window in the Philippines, UTC+8), which
+// intermittently fails both the total-amount and the same-day-minimum
+// checkout assertions below.
 function isoDate(offsetDays) {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 afterAll(async () => {
