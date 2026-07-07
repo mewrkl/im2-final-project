@@ -1,5 +1,5 @@
 // Shared data table. columns: [{ key, header, render?, align? }]
-// No pagination/sorting in F3 (spec) — add later only if a feature needs it.
+// No pagination/sorting yet — add it only if a feature actually needs it.
 export default function Table({ columns, rows, rowKey, onRowClick, emptyMessage = 'No records found.' }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-card">

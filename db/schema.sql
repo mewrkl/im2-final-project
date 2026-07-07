@@ -83,6 +83,7 @@ CREATE TABLE Customers (
   address        VARCHAR(255)  NULL,
   gov_id_type    VARCHAR(40)   NULL,   -- e.g. 'Driver''s License', 'Passport'
   gov_id_last4   CHAR(4)       NULL,   -- masked: only last 4 digits retained
+  gov_id_hash    CHAR(64)      NULL,   -- HMAC-SHA256 (hex) of normalized full ID; raw number never stored
   is_active      TINYINT(1)    NOT NULL DEFAULT 1,   -- inactive customers are blocked from checkout
   created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -288,3 +289,9 @@ CREATE INDEX idx_rentals_dates          ON Rentals (rental_date, expected_return
 CREATE INDEX idx_maint_status           ON Maintenance_Logs (status);
 CREATE INDEX idx_customers_name         ON Customers (last_name, first_name);
 CREATE INDEX idx_customers_phone        ON Customers (phone);
+
+-- Unique index on the keyed HMAC hash of the full gov-ID number. Nullable
+-- + unique: MySQL permits many NULLs in a unique index, so ID-less customers
+-- are unaffected. Backs both duplicate detection at registration and
+-- full-number search lookup.
+CREATE UNIQUE INDEX uq_customers_gov_hash ON Customers (gov_id_hash);

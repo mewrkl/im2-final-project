@@ -72,6 +72,9 @@ INSERT INTO Staff_Users (staff_id, username, password_hash, full_name, role, is_
 
 -- ---------------------------------------------------------------------
 -- Customers -- ~6 PH-context profiles, gov-ID masked, one inactive
+-- gov_id_hash intentionally omitted (stays NULL): seed rows never had a real
+-- full gov-ID number captured, and the hash is env-key-dependent (HMAC keyed
+-- with GOV_ID_HASH_KEY) so a portable seed script cannot precompute one.
 -- ---------------------------------------------------------------------
 INSERT INTO Customers (customer_id, first_name, last_name, phone, email, address, gov_id_type, gov_id_last4, is_active) VALUES
   (1, 'Ana',     'Reyes',      '09171234501', 'ana.reyes@gmail.com',      'Blk 5 Lot 12, Better Living Subdivision, Parañaque City', 'Driver''s License', '4821', 1),

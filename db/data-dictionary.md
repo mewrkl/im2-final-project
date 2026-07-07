@@ -60,6 +60,7 @@ Rental customer profiles. Gov-ID stored **masked** per Decision D1 / RA 10173.
 | address | VARCHAR(255) | YES | NULL | — | Mailing/home address |
 | gov_id_type | VARCHAR(40) | YES | NULL | — | e.g. "Driver's License", "Passport" |
 | gov_id_last4 | CHAR(4) | YES | NULL | — | **Masked** ID — only the last 4 characters are ever persisted; the full number is never stored or logged (D1, RA 10173 data minimization) |
+| gov_id_hash | CHAR(64) | YES | NULL | UNIQUE (`uq_customers_gov_hash`) | HMAC-SHA-256 (hex) of the normalized full gov-ID number, keyed with the server-only `GOV_ID_HASH_KEY` secret (a pepper — an unkeyed hash of a small structured ID space is brute-forceable). Server-internal only: never selected into any list/detail response. Powers duplicate-registration detection and full-number search. Nullable + unique — MySQL allows multiple NULLs in a unique index, so ID-less customers are unaffected. |
 | is_active | TINYINT(1) | NO | 1 | — | D10: `is_active = 0` blocks new checkouts for this customer (enforced server-side) |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
 
@@ -233,9 +234,15 @@ so no `tableName`/`columnNames` override is needed.
 - **`uq_items_rental_unit`** (`UNIQUE(rental_id, inventory_id)` on
   `Rental_Items`) enforces "one unit per rental" at the DB level, not just in
   application code.
-- **`gov_id_last4` masking** (D1) is a deliberate, documented deviation from
-  the original proposal's "store the full number, encrypted" — chosen for
-  RA 10173 data-minimization; the full ID number is never captured at all.
+- **`gov_id_last4` masking + `gov_id_hash`** (D1, revised) is a deliberate,
+  documented deviation from the original proposal's "store the full number,
+  encrypted" — the full ID number is accepted in-flight (request body) only,
+  never persisted or logged. Server derives `gov_id_last4` (display) and a
+  keyed `gov_id_hash` (HMAC-SHA-256, for duplicate detection + full-number
+  search) and discards the raw value. RA 10173 data-minimization intent
+  preserved; PCI-DSS last-4-plus-token pattern applied to gov-IDs. Known
+  limitation: rotating `GOV_ID_HASH_KEY` invalidates all existing hashes
+  (no re-hashing migration path is implemented).
 - **`is_active` on `Customers`** (D10) is checked server-side before checkout;
   the DB does not enforce this itself (a business rule, not a constraint),
   since blocking it at the DB layer would require a trigger, which the schema

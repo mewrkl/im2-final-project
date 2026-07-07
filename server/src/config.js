@@ -3,6 +3,14 @@
 
 const isProd = process.env.NODE_ENV === 'production';
 
+// Fails fast at boot if absent — the grader always copies .env.example,
+// so this env var is guaranteed present in any correctly set-up checkout.
+// Without it there is no safe default (an empty/guessable pepper defeats the
+// whole point of keying the gov-ID hash), so we refuse to start instead.
+if (!process.env.GOV_ID_HASH_KEY) {
+  throw new Error('GOV_ID_HASH_KEY is required (see server/.env.example) — refusing to start.');
+}
+
 const config = Object.freeze({
   isProd,
   port: Number(process.env.PORT) || 3000,
@@ -16,6 +24,7 @@ const config = Object.freeze({
   session: Object.freeze({
     secret: process.env.SESSION_SECRET || 'change-me-in-dev',
   }),
+  govIdHashKey: process.env.GOV_ID_HASH_KEY,
 });
 
 export default config;

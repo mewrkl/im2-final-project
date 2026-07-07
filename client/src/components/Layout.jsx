@@ -66,8 +66,8 @@ export default function Layout() {
             </div>
           </div>
 
-          {/* Administration nav is cosmetic gating only (Decision #6) — the
-              real enforcement is the server's requireAdmin middleware (F2). */}
+          {/* Administration nav is cosmetic gating only — the real
+              enforcement is the server's requireAdmin middleware. */}
           {isAdmin && (
             <div>
               <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
@@ -85,8 +85,8 @@ export default function Layout() {
         </nav>
       </aside>
 
-      <div className="flex flex-1 flex-col">
-        <header className="flex h-16 items-center justify-between border-b border-gray-200 bg-white px-6">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-6">
           <h1 className="text-base font-semibold text-gray-900">{pageTitle}</h1>
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
@@ -99,7 +99,7 @@ export default function Layout() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto p-6">
           <Outlet />
         </main>
       </div>

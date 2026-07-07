@@ -28,7 +28,7 @@ app.use(express.json());
 
 app.use('/api', apiRouter);
 
-// F15 will insert prod static + SPA fallback here
+// production static serving + SPA fallback slots in here
 
 app.use('/api', notFound);
 

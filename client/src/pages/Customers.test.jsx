@@ -1,0 +1,87 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Customers from './Customers.jsx';
+import * as customersApi from '../api/customers.js';
+
+vi.mock('../api/customers.js', () => ({
+  listCustomers: vi.fn(),
+  getCustomer: vi.fn(),
+  createCustomer: vi.fn(),
+  updateCustomer: vi.fn(),
+  setCustomerActive: vi.fn(),
+  listCustomerRentals: vi.fn(),
+}));
+
+// EnumsContext isn't needed by Customers.jsx (gov-ID types are a client
+// constant, not an enum) so Select is used here with explicit `options` only.
+
+const ROWS = [
+  {
+    customer_id: 1,
+    first_name: 'Ana',
+    last_name: 'Reyes',
+    phone: '09171234501',
+    email: 'ana.reyes@gmail.com',
+    address: 'Parañaque City',
+    gov_id_type: "Driver's License",
+    gov_id_last4: '4821',
+    is_active: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    customer_id: 6,
+    first_name: 'Ramon',
+    last_name: 'Aquino',
+    phone: '09226789006',
+    email: 'ramon.aquino@gmail.com',
+    address: 'Iloilo City',
+    gov_id_type: null,
+    gov_id_last4: null,
+    is_active: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+describe('Customers page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    customersApi.listCustomers.mockResolvedValue(ROWS);
+  });
+
+  it('renders rows from the mocked API with a masked gov-ID cell and an Inactive badge', async () => {
+    render(<Customers />);
+
+    expect(await screen.findByText('Reyes, Ana')).toBeInTheDocument();
+    expect(screen.getByText('Aquino, Ramon')).toBeInTheDocument();
+
+    // Masked gov-ID display, never the full number.
+    expect(
+      screen.getByText((_, node) => node?.textContent === "Driver's License ••••4821", { selector: 'span' }),
+    ).toBeInTheDocument();
+
+    // Inactive row shows the badge.
+    expect(screen.getByText('Inactive')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+  });
+
+  it('edit form does not require re-entering the gov-ID number', async () => {
+    const user = userEvent.setup();
+    render(<Customers />);
+
+    const row = (await screen.findByText('Reyes, Ana')).closest('tr');
+    await user.click(within(row).getByText('Reyes, Ana'));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Customer' });
+    expect(within(dialog).getByText(/Driver's License ••••4821/)).toBeInTheDocument();
+
+    // Submitting without touching the gov-ID fields must succeed (no client-side error).
+    customersApi.updateCustomer.mockResolvedValue({ ...ROWS[0], phone: '09170000000' });
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(customersApi.updateCustomer).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ gov_id_type: '', gov_id_number: '' }),
+    );
+  });
+});

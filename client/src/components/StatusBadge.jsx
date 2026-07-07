@@ -6,6 +6,7 @@
 const TONE_BY_VALUE = {
   // green
   Available: 'green',
+  Active: 'green',
   Returned: 'green',
   'Full Refund': 'green',
   Completed: 'green',
@@ -33,6 +34,7 @@ const TONE_BY_VALUE = {
   Cancelled: 'gray',
   Waived: 'gray',
   'Under Maintenance': 'gray',
+  Inactive: 'gray',
 };
 
 const ROLE_TONE = {

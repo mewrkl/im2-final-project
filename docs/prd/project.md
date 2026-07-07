@@ -131,10 +131,13 @@ requirement (FR table) or objective.
   are reported, keeping records current.
 - **Account status** — `is_active` flag (default active); staff can deactivate a customer
   profile. **[Decided, D10]** Inactive customers are blocked from checkout.
-- **[Decided] Gov-ID storage = masked (last 4).** Store `gov_id_type` + last 4 digits only;
-  never persist the full number. Chosen for RA 10173 data-minimization. This is a deliberate
-  deviation from the proposal's "store the number, encrypted at rest" wording — documented so
-  it is a defensible privacy design choice, not an omission.
+- **[Decided, revised 2026-07-07] Gov-ID storage = masked (last 4) + keyed hash.** Store
+  `gov_id_type`, the last 4 digits, and a **keyed HMAC-SHA-256 of the full number** (for
+  duplicate detection and lookup); the raw number is processed in-flight only (accepted in
+  the request, normalized, hashed) and is never persisted or logged. This is the
+  PCI-DSS last-4-plus-token pattern applied to gov-IDs, still satisfying RA 10173
+  data-minimization intent — and remains a deliberate, documented deviation from the
+  proposal's "store the number, encrypted at rest" wording.
 
 ### 5.2 Equipment Categories (`Equipment_Categories`)
 - Create/manage categories (Camera Bodies, Lenses, Lighting Equipment, Tripods,
@@ -334,7 +337,7 @@ Written as verifiable checks. **DB criteria are the graded core.**
 ### Resolved decisions (product owner)
 | # | Decision | Choice | Rationale |
 |---|---|---|---|
-| D1 | Gov-ID storage | **Masked (last 4)** | RA 10173 data-minimization; documented deviation from proposal's "encrypt full number." |
+| D1 | Gov-ID storage | **Masked (last 4) + keyed HMAC-SHA-256 hash** (revised 2026-07-07) | Raw number in-flight only, never persisted/logged; hash (server-internal) enables duplicate detection + full-number search. RA 10173 data-minimization; documented deviation from proposal's "encrypt full number." |
 | D2 | Late-penalty model | **`status` + `resolution_method`** | Normalizes proposal's flat list; preserves 3NF. Schema delta **applied**. |
 | D3 | Penalty-rate config | **Settings table (admin-editable)** | Proposal ties config to the admin role. Adds an 11th, supplemental table beyond the 10 graded domain tables. Schema delta **applied**. |
 | D4 | Receipt/agreement printing | **Deferred (non-goal)** | Absent from functional requirements; browser print is the fallback. |

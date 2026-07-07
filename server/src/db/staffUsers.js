@@ -1,5 +1,6 @@
 // Executor-first (ADR-0005): pool for reads, connection for anything in a
-// transaction. Partial in F2 — only the lookup auth needs; F6 adds staff CRUD.
+// transaction. Partial for now — only the lookup auth needs; the staff
+// management module adds the rest of the CRUD.
 
 /**
  * Looks up a staff account by username for login. Returns the row (including

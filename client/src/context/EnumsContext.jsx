@@ -11,7 +11,7 @@ export function EnumsProvider({ children }) {
   const [enums, setEnums] = useState(null);
 
   useEffect(() => {
-    // GET /api/enums requires auth (F2) — only fetch once a session exists,
+    // GET /api/enums requires auth — only fetch once a session exists,
     // and refetch (once) whenever a new session starts.
     if (!user) {
       setEnums(null);

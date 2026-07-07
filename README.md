@@ -21,17 +21,23 @@ full spec and `db/data-dictionary.md` for the schema reference.
    ```
 2. Apply the schema:
    ```
-   "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -h 127.0.0.1 -u root -p photo_rental < db/schema.sql
+   "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" --default-character-set=utf8mb4 -h 127.0.0.1 -u root -p photo_rental < db/schema.sql
    ```
    **PowerShell note:** `<` input redirection isn't supported by
    `mysql.exe` in PowerShell — pipe the file in instead:
    ```
-   Get-Content db/schema.sql | & "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -h 127.0.0.1 -u root -p photo_rental
+   Get-Content db/schema.sql | & "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" --default-character-set=utf8mb4 -h 127.0.0.1 -u root -p photo_rental
    ```
 3. Apply the seed data the same way:
    ```
-   Get-Content db/seed.sql | & "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -h 127.0.0.1 -u root -p photo_rental
+   Get-Content db/seed.sql | & "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" --default-character-set=utf8mb4 -h 127.0.0.1 -u root -p photo_rental
    ```
+
+**Important:** always pass `--default-character-set=utf8mb4` on Windows — the
+console's default codepage (cp850/cp1252) otherwise mangles non-ASCII seed
+data (e.g. `ñ` in addresses) into literal `?` bytes at insert time, even
+though the `.sql` files themselves are correct UTF-8. See
+`docs/notes/mysql-cli-utf8mb4.md`.
 
 Both `schema.sql` and `seed.sql` are idempotent/re-runnable.
 

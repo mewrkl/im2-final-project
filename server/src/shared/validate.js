@@ -79,6 +79,16 @@ export function enumOf(value, allowed, field) {
   return value;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
+
+/** Accepts a minimal `x@y` shape (ADR-0004: hand-rolled, no regex library). */
+export function email(value, field) {
+  if (typeof value !== 'string' || !EMAIL_RE.test(value.trim())) {
+    throw new AppError(400, `${field} must be a valid email address`);
+  }
+  return value.trim();
+}
+
 /** Accepts a boolean, or the strings/numbers 'true'/'false', 1/0, '1'/'0'. */
 export function boolean(value, field) {
   if (typeof value === 'boolean') {
