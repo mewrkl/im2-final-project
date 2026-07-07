@@ -10,12 +10,13 @@ import Dashboard from './pages/Dashboard.jsx';
 import Customers from './pages/Customers.jsx';
 import Categories from './pages/Categories.jsx';
 import Inventory from './pages/Inventory.jsx';
+import Rentals from './pages/Rentals.jsx';
+import RentalDetail from './pages/RentalDetail.jsx';
 import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const OPERATION_STUBS = [
-  { path: 'rentals', name: 'Rentals' },
   { path: 'deposits', name: 'Deposits' },
   { path: 'penalties', name: 'Penalties' },
   { path: 'maintenance', name: 'Maintenance' },
@@ -50,6 +51,8 @@ function AppRoutes() {
         <Route path="customers" element={<Customers />} />
         <Route path="categories" element={<Categories />} />
         <Route path="inventory" element={<Inventory />} />
+        <Route path="rentals" element={<Rentals />} />
+        <Route path="rentals/:id" element={<RentalDetail />} />
         <Route
           path="staff"
           element={

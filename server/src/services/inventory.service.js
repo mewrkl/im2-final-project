@@ -1,6 +1,7 @@
 import pool from '../db/pool.js';
 import * as inventoryDb from '../db/inventory.js';
 import * as categoriesDb from '../db/categories.js';
+import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 
@@ -109,10 +110,11 @@ export async function setAvailability(id, availability) {
   return inventoryDb.getById(pool, id);
 }
 
-/** The rentals module completes this with the real rental-history query. For now, verifies the unit exists and stubs []. */
+/** Unit rental history: verifies the unit exists, flips overdue rentals, then reads the line history. */
 export async function history(id) {
   await getById(id); // 404s if missing
-  return []; // real query ships with the rentals module
+  await rentalsDb.markOverdue(pool); // ADR-0009: flip before every consumer that displays rental status
+  return rentalsDb.listForInventory(pool, id);
 }
 
 export default { list, getById, create, update, setAvailability, history };

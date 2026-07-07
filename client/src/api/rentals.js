@@ -1,0 +1,17 @@
+import { apiFetch } from './client.js';
+
+export function listRentals({ status, customer } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (customer) params.set('customer', customer);
+  const query = params.toString();
+  return apiFetch(`/rentals${query ? `?${query}` : ''}`);
+}
+
+export function listOverdueRentals() {
+  return apiFetch('/rentals/overdue');
+}
+
+export function getRental(id) {
+  return apiFetch(`/rentals/${id}`);
+}

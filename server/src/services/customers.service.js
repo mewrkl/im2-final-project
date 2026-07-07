@@ -1,5 +1,6 @@
 import pool from '../db/pool.js';
 import * as customersDb from '../db/customers.js';
+import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { hashGovId, last4 } from '../shared/govId.js';
 
@@ -104,7 +105,8 @@ export async function setActive(id, isActive) {
 
 export async function listRentals(id) {
   await getById(id); // 404s if missing
-  return []; // real rental history arrives with the rentals module
+  await rentalsDb.markOverdue(pool); // ADR-0009: flip before every consumer that displays rental status
+  return rentalsDb.listForCustomer(pool, id);
 }
 
 export default { list, getById, create, update, setActive, listRentals };

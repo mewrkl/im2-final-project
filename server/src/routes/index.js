@@ -4,6 +4,7 @@ import enumsRoutes from './enums.js';
 import customersRoutes from './customers.js';
 import categoriesRoutes from './categories.js';
 import inventoryRoutes from './inventory.js';
+import rentalsRoutes from './rentals.js';
 import staffRoutes from './staff.js';
 import settingsRoutes from './settings.js';
 
@@ -14,6 +15,7 @@ api.use('/enums', enumsRoutes);
 api.use('/customers', customersRoutes);
 api.use('/categories', categoriesRoutes);
 api.use('/inventory', inventoryRoutes);
+api.use('/rentals', rentalsRoutes);
 api.use('/staff', staffRoutes);
 api.use('/settings', settingsRoutes);
 
