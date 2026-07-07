@@ -1,0 +1,62 @@
+// Colored pill mapping known enum values to a display tone. This is the ONE
+// place besides tests where enum literal strings may appear (Decision #4 —
+// display-only styling, not an option source; Select's options still come
+// exclusively from useEnums()).
+
+const TONE_BY_VALUE = {
+  // green
+  Available: 'green',
+  Returned: 'green',
+  'Full Refund': 'green',
+  Completed: 'green',
+  Resolved: 'green',
+  Good: 'green',
+  // amber
+  'Rented Out': 'amber',
+  Held: 'amber',
+  Pending: 'amber',
+  'In Progress': 'amber',
+  Scheduled: 'amber',
+  'Partial Refund': 'amber',
+  Damaged: 'amber',
+  Minor: 'amber',
+  Moderate: 'amber',
+  // red
+  Overdue: 'red',
+  Forfeited: 'red',
+  Severe: 'red',
+  'Total Loss': 'red',
+  Lost: 'red',
+  Retired: 'red',
+  // gray
+  Reserved: 'gray',
+  Cancelled: 'gray',
+  Waived: 'gray',
+  'Under Maintenance': 'gray',
+};
+
+const ROLE_TONE = {
+  Administrator: 'accent',
+  Staff: 'gray',
+};
+
+const TONE_CLASSES = {
+  green: 'bg-green-50 text-green-700 ring-1 ring-inset ring-green-600/20',
+  amber: 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20',
+  red: 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20',
+  gray: 'bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-500/15',
+  accent: 'bg-accent-50 text-accent-700 ring-1 ring-inset ring-accent-600/20',
+};
+
+export default function StatusBadge({ value, kind }) {
+  const tone = kind === 'role' ? ROLE_TONE[value] ?? 'gray' : TONE_BY_VALUE[value] ?? 'gray';
+  const toneClass = TONE_CLASSES[tone] ?? TONE_CLASSES.gray;
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${toneClass}`}
+    >
+      {value}
+    </span>
+  );
+}

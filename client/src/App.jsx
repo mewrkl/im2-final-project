@@ -1,0 +1,82 @@
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import { EnumsProvider } from './context/EnumsContext.jsx';
+import Layout from './components/Layout.jsx';
+import RequireAdmin from './components/RequireAdmin.jsx';
+import ComingSoon from './components/ComingSoon.jsx';
+import Spinner from './components/Spinner.jsx';
+import Login from './pages/Login.jsx';
+import Dashboard from './pages/Dashboard.jsx';
+import NotFound from './pages/NotFound.jsx';
+
+const OPERATION_STUBS = [
+  { path: 'customers', name: 'Customers' },
+  { path: 'inventory', name: 'Inventory' },
+  { path: 'categories', name: 'Categories' },
+  { path: 'rentals', name: 'Rentals' },
+  { path: 'deposits', name: 'Deposits' },
+  { path: 'penalties', name: 'Penalties' },
+  { path: 'maintenance', name: 'Maintenance' },
+  { path: 'damage', name: 'Damage' },
+];
+
+const ADMIN_STUBS = [
+  { path: 'reports', name: 'Reports' },
+  { path: 'staff', name: 'Staff' },
+  { path: 'settings', name: 'Settings' },
+];
+
+function AppRoutes() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-100">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="*" element={<Login />} />
+      </Routes>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Dashboard />} />
+        {OPERATION_STUBS.map(({ path, name }) => (
+          <Route key={path} path={path} element={<ComingSoon moduleName={name} />} />
+        ))}
+        {ADMIN_STUBS.map(({ path, name }) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <RequireAdmin>
+                <ComingSoon moduleName={name} />
+              </RequireAdmin>
+            }
+          />
+        ))}
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <EnumsProvider>
+          <AppRoutes />
+        </EnumsProvider>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}
