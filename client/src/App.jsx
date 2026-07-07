@@ -13,13 +13,13 @@ import Inventory from './pages/Inventory.jsx';
 import Rentals from './pages/Rentals.jsx';
 import NewRental from './pages/NewRental.jsx';
 import RentalDetail from './pages/RentalDetail.jsx';
+import Deposits from './pages/Deposits.jsx';
+import Penalties from './pages/Penalties.jsx';
 import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const OPERATION_STUBS = [
-  { path: 'deposits', name: 'Deposits' },
-  { path: 'penalties', name: 'Penalties' },
   { path: 'maintenance', name: 'Maintenance' },
   { path: 'damage', name: 'Damage' },
 ];
@@ -55,6 +55,8 @@ function AppRoutes() {
         <Route path="rentals" element={<Rentals />} />
         <Route path="rentals/new" element={<NewRental />} />
         <Route path="rentals/:id" element={<RentalDetail />} />
+        <Route path="deposits" element={<Deposits />} />
+        <Route path="penalties" element={<Penalties />} />
         <Route
           path="staff"
           element={

@@ -14,8 +14,26 @@ vi.mock('../api/rentals.js', () => ({
   returnRental: vi.fn(),
 }));
 
+// F10 — DepositResolveModal / PenaltyResolveModal fetch their own data by
+// id; mocked here so mounting RentalDetail never triggers a real network
+// call, even though the modals stay closed (Modal renders null) for every
+// test below that doesn't explicitly open one.
+vi.mock('../api/deposits.js', () => ({
+  getDeposit: vi.fn(),
+  getDepositSuggestion: vi.fn(),
+  resolveDeposit: vi.fn(),
+}));
+vi.mock('../api/penalties.js', () => ({
+  getPenalty: vi.fn(),
+  resolvePenalty: vi.fn(),
+}));
+
 const MOCK_ENUMS = {
   returnCondition: ['Good', 'Damaged', 'Lost'],
+  depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
+  depositMethod: ['Cash', 'GCash'],
+  penaltyStatus: ['Pending', 'Resolved', 'Waived'],
+  penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
 };
 
 const RETURNED_LATE_RENTAL = {
@@ -267,5 +285,49 @@ describe('RentalDetail — return dialog (F9)', () => {
 
     expect(await within(dialog).findByText('Rental is not currently out (already returned, or never checked out)')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument(); // stays open so staff can see the error
+  });
+});
+
+// A Returned rental with a still-Held deposit and a still-Pending penalty —
+// the one shape where both F10 resolve buttons should appear.
+const RETURNED_WITH_OPEN_RESOLUTIONS = {
+  ...RETURNED_LATE_RENTAL,
+  status: 'Returned',
+  deposit: { ...RETURNED_LATE_RENTAL.deposit, status: 'Held', refund_amount: null, resolved_at: null },
+  penalty: { ...RETURNED_LATE_RENTAL.penalty, status: 'Pending', resolution_method: null },
+};
+
+describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders both Resolve buttons for a Returned rental with a Held deposit and a Pending penalty', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_WITH_OPEN_RESOLUTIONS);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resolve deposit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resolve penalty' })).toBeInTheDocument();
+  });
+
+  it('omits the Resolve deposit button for an Active rental, even with a Held deposit', async () => {
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
+    renderDetail('1');
+
+    expect(await screen.findByText('Rental #1')).toBeInTheDocument();
+    expect(ACTIVE_RENTAL.deposit.status).toBe('Held');
+    expect(screen.queryByRole('button', { name: 'Resolve deposit' })).not.toBeInTheDocument();
+  });
+
+  it('omits both Resolve buttons once the deposit and penalty are already resolved', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_LATE_RENTAL);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(RETURNED_LATE_RENTAL.deposit.status).toBe('Partial Refund');
+    expect(RETURNED_LATE_RENTAL.penalty.status).toBe('Resolved');
+    expect(screen.queryByRole('button', { name: 'Resolve deposit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resolve penalty' })).not.toBeInTheDocument();
   });
 });

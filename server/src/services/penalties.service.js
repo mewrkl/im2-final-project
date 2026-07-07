@@ -1,0 +1,71 @@
+import pool from '../db/pool.js';
+import * as penaltiesDb from '../db/penalties.js';
+import { AppError } from '../shared/AppError.js';
+import { ENUMS } from '../shared/enums.js';
+import { enumOf } from '../shared/validate.js';
+
+// Late_Penalties `status` ENUM minus 'Pending' — 'Pending' is the queue's
+// starting state, not a resolve target. Derived from shared/enums.js rather
+// than hard-coded (ADR-0004).
+const RESOLVE_TARGETS = ENUMS.penaltyStatus.filter((value) => value !== 'Pending');
+
+/**
+ * `status` arrives from the controller as a raw (possibly undefined)
+ * query-string value: omitted -> 'Pending' (default queue view), 'all' ->
+ * null (every status), an enum member -> itself, anything else -> 400.
+ */
+export async function list({ status } = {}) {
+  let validatedStatus;
+  if (status === undefined) {
+    validatedStatus = 'Pending';
+  } else if (status === 'all') {
+    validatedStatus = null;
+  } else {
+    validatedStatus = enumOf(status, ENUMS.penaltyStatus, 'status');
+  }
+
+  return penaltiesDb.list(pool, { status: validatedStatus });
+}
+
+export async function getById(id) {
+  const row = await penaltiesDb.getById(pool, id);
+  if (!row) {
+    throw new AppError(404, 'Penalty not found');
+  }
+  return row;
+}
+
+/**
+ * Resolve a Pending penalty (D2, PRD §5.9). No rental-state guard
+ * needed — a penalty row only ever exists on a Returned rental (F9 creates
+ * it inside the return transaction). Order: 404 -> validate body (400/422)
+ * -> guarded UPDATE -> 0 affected rows means a double-resolution race (409)
+ * -> respond with the re-read resolved row.
+ */
+export async function resolve(id, body = {}) {
+  const existing = await penaltiesDb.getById(pool, id);
+  if (!existing) {
+    throw new AppError(404, 'Penalty not found');
+  }
+
+  const status = enumOf(body.status, RESOLVE_TARGETS, 'status');
+
+  let resolutionMethod = null;
+  if (status === 'Resolved') {
+    if (body.resolution_method === undefined || body.resolution_method === null || body.resolution_method === '') {
+      throw new AppError(422, 'resolution_method is required to resolve a penalty as Resolved');
+    }
+    resolutionMethod = enumOf(body.resolution_method, ENUMS.penaltyResolutionMethod, 'resolution_method');
+  } else if (body.resolution_method !== undefined && body.resolution_method !== null && body.resolution_method !== '') {
+    throw new AppError(422, 'resolution_method must not be supplied when waiving a penalty');
+  }
+
+  const affectedRows = await penaltiesDb.resolve(pool, id, { status, resolutionMethod });
+  if (affectedRows === 0) {
+    throw new AppError(409, 'Penalty was already resolved');
+  }
+
+  return penaltiesDb.getById(pool, id);
+}
+
+export default { list, getById, resolve };

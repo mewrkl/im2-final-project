@@ -10,11 +10,18 @@ import Modal from '../components/Modal.jsx';
 import Button from '../components/Button.jsx';
 import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import DepositResolveModal from '../components/DepositResolveModal.jsx';
+import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 
 // Rentals still out are the only ones eligible for the return dialog (F9,
 // structure.md §3.1) — the server re-checks this on the locked row anyway,
 // this just keeps the button from appearing on rows that can never submit.
 const RETURNABLE_STATUSES = ['Active', 'Overdue'];
+
+// Mirrors the server's rental-state guard
+// on deposit resolution (a Held deposit can't be resolved while the
+// equipment is still out on time).
+const DEPOSIT_RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Overdue', 'Cancelled'];
 
 function Card({ title, children, className = '' }) {
   return (
@@ -49,6 +56,12 @@ export default function RentalDetail() {
   const [returnError, setReturnError] = useState('');
   const [returnErrorStatus, setReturnErrorStatus] = useState(null);
   const [returnNote, setReturnNote] = useState('');
+
+  // The shared resolve modals, opened from this page's deposit/penalty
+  // cards. Booleans, not ids: both modals fetch their own
+  // data by the current rental's deposit_id/penalty_id.
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [penaltyModalOpen, setPenaltyModalOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -239,20 +252,27 @@ export default function RentalDetail() {
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <Card title="Deposit">
                 {rental.deposit ? (
-                  <dl className="grid grid-cols-2 gap-4">
-                    <Detail label="Amount">{formatMoney(rental.deposit.amount)}</Detail>
-                    <Detail label="Status">
-                      <StatusBadge value={rental.deposit.status} />
-                    </Detail>
-                    <Detail label="Refund amount">
-                      {rental.deposit.refund_amount !== null ? formatMoney(rental.deposit.refund_amount) : <span className="text-gray-400">—</span>}
-                    </Detail>
-                    <Detail label="Method">{rental.deposit.method || <span className="text-gray-400">—</span>}</Detail>
-                    <Detail label="Resolved at">
-                      {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : <span className="text-gray-400">—</span>}
-                    </Detail>
-                    {rental.deposit.notes && <Detail label="Notes">{rental.deposit.notes}</Detail>}
-                  </dl>
+                  <div className="flex flex-col gap-4">
+                    <dl className="grid grid-cols-2 gap-4">
+                      <Detail label="Amount">{formatMoney(rental.deposit.amount)}</Detail>
+                      <Detail label="Status">
+                        <StatusBadge value={rental.deposit.status} />
+                      </Detail>
+                      <Detail label="Refund amount">
+                        {rental.deposit.refund_amount !== null ? formatMoney(rental.deposit.refund_amount) : <span className="text-gray-400">—</span>}
+                      </Detail>
+                      <Detail label="Method">{rental.deposit.method || <span className="text-gray-400">—</span>}</Detail>
+                      <Detail label="Resolved at">
+                        {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : <span className="text-gray-400">—</span>}
+                      </Detail>
+                      {rental.deposit.notes && <Detail label="Notes">{rental.deposit.notes}</Detail>}
+                    </dl>
+                    {rental.deposit.status === 'Held' && DEPOSIT_RESOLVABLE_RENTAL_STATUSES.includes(rental.status) && (
+                      <Button variant="secondary" onClick={() => setDepositModalOpen(true)}>
+                        Resolve deposit
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <p className="text-sm text-gray-500">No deposit.</p>
                 )}
@@ -260,17 +280,24 @@ export default function RentalDetail() {
 
               {rental.penalty && (
                 <Card title="Late penalty">
-                  <dl className="grid grid-cols-2 gap-4">
-                    <Detail label="Days overdue">{rental.penalty.days_overdue}</Detail>
-                    <Detail label="Daily rate">{formatMoney(rental.penalty.daily_penalty_rate)}</Detail>
-                    <Detail label="Penalty amount">{formatMoney(rental.penalty.penalty_amount)}</Detail>
-                    <Detail label="Status">
-                      <StatusBadge value={rental.penalty.status} />
-                    </Detail>
-                    <Detail label="Resolution method">
-                      {rental.penalty.resolution_method || <span className="text-gray-400">—</span>}
-                    </Detail>
-                  </dl>
+                  <div className="flex flex-col gap-4">
+                    <dl className="grid grid-cols-2 gap-4">
+                      <Detail label="Days overdue">{rental.penalty.days_overdue}</Detail>
+                      <Detail label="Daily rate">{formatMoney(rental.penalty.daily_penalty_rate)}</Detail>
+                      <Detail label="Penalty amount">{formatMoney(rental.penalty.penalty_amount)}</Detail>
+                      <Detail label="Status">
+                        <StatusBadge value={rental.penalty.status} />
+                      </Detail>
+                      <Detail label="Resolution method">
+                        {rental.penalty.resolution_method || <span className="text-gray-400">—</span>}
+                      </Detail>
+                    </dl>
+                    {rental.penalty.status === 'Pending' && (
+                      <Button variant="secondary" onClick={() => setPenaltyModalOpen(true)}>
+                        Resolve penalty
+                      </Button>
+                    )}
+                  </div>
                 </Card>
               )}
             </div>
@@ -326,6 +353,30 @@ export default function RentalDetail() {
             <FormActions onCancel={closeReturnModal} pending={returnSubmitting} submitLabel="Confirm return" />
           </form>
         </Modal>
+      )}
+
+      {rental?.deposit && (
+        <DepositResolveModal
+          depositId={rental.deposit.deposit_id}
+          open={depositModalOpen}
+          onClose={() => setDepositModalOpen(false)}
+          onResolved={() => {
+            setDepositModalOpen(false);
+            load();
+          }}
+        />
+      )}
+
+      {rental?.penalty && (
+        <PenaltyResolveModal
+          penaltyId={rental.penalty.penalty_id}
+          open={penaltyModalOpen}
+          onClose={() => setPenaltyModalOpen(false)}
+          onResolved={() => {
+            setPenaltyModalOpen(false);
+            load();
+          }}
+        />
       )}
     </div>
   );

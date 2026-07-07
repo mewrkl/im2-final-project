@@ -364,7 +364,10 @@ Written as verifiable checks. **DB criteria are the graded core.**
   bill a minimum of 1 day, per D8.
 - **A7 — Refund amount entry.** `refund_amount` is staff-entered; the server shows a computed
   *suggestion* of `deposit.amount − penalty − damage charges` alongside it, keeping a human
-  accountable while the math stays visible.
+  accountable while the math stays visible. *(Refined 2026-07-07, owner-approved: staff enters
+  the amount only for **Partial Refund** — Full Refund and Forfeited derive it (= amount /
+  = 0.00), since those statuses define their amount and a contradicting entry would only
+  create inconsistent rows.)*
 
 ### Schema deltas — applied history
 1. **APPLIED.** `Late_Penalties.status` → `ENUM('Pending','Resolved','Waived')`; added
