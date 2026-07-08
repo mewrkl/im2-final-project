@@ -1,6 +1,8 @@
-// Shared data table. columns: [{ key, header, render?, align? }]
+// Shared data table. columns: [{ key, header, render?, align?, nowrap? }]
 // rowClassName?: (row) => string — optional per-row class hook (e.g. muting a
 // terminal-state row); omit and every row renders identically, as before.
+// nowrap keeps a short fixed-format value (a date, an id) on one line even in
+// a dense, many-column table; omit it and cells wrap as before.
 // No pagination/sorting yet — add it only if a feature actually needs it.
 export default function Table({ columns, rows, rowKey, onRowClick, rowClassName, emptyMessage = 'No records found.' }) {
   return (
@@ -40,7 +42,7 @@ export default function Table({ columns, rows, rowKey, onRowClick, rowClassName,
                     key={col.key}
                     className={`px-4 py-3 text-gray-800 ${
                       col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
-                    }`}
+                    } ${col.nowrap ? 'whitespace-nowrap' : ''}`}
                   >
                     {col.render ? col.render(row) : row[col.key]}
                   </td>

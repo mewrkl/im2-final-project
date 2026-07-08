@@ -91,10 +91,19 @@ function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card">
       <h3 className="mb-3 text-sm font-semibold text-gray-900">{title}</h3>
-      <ResponsiveContainer width="100%" height={260}>
-        <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+      <ResponsiveContainer width="100%" height={280}>
+        <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 24 }}>
           <CartesianGrid vertical={false} stroke="#e2e8f0" />
-          <XAxis dataKey={xKey} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tick={{ fontSize: 12, fill: '#64748b' }} />
+          <XAxis
+            dataKey={xKey}
+            tickLine={false}
+            axisLine={{ stroke: '#e2e8f0' }}
+            tick={{ fontSize: 12, fill: '#64748b' }}
+            interval={0}
+            angle={-30}
+            textAnchor="end"
+            height={48}
+          />
           <YAxis
             tickLine={false}
             axisLine={false}
@@ -127,9 +136,9 @@ function RentalHistoryView({ rows }) {
     { key: 'rental_id', header: 'Rental', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
     { key: 'customer_name', header: 'Customer' },
     { key: 'staff_name', header: 'Staff' },
-    { key: 'rental_date', header: 'Rental date', render: (row) => formatDate(row.rental_date) },
-    { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
-    { key: 'actual_return_date', header: 'Actual return', render: (row) => formatDate(row.actual_return_date) },
+    { key: 'rental_date', header: 'Rental date', nowrap: true, render: (row) => formatDate(row.rental_date) },
+    { key: 'expected_return_date', header: 'Expected return', nowrap: true, render: (row) => formatDate(row.expected_return_date) },
+    { key: 'actual_return_date', header: 'Actual return', nowrap: true, render: (row) => formatDate(row.actual_return_date) },
     { key: 'expected_duration_days', header: 'Days', align: 'center' },
     { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
     { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
@@ -249,7 +258,7 @@ function PenaltyCollectionView({ data }) {
     { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
     { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
     { key: 'resolution_method', header: 'Method', render: (row) => dash(row.resolution_method) },
-    { key: 'assessed_at', header: 'Assessed', render: (row) => formatDate(row.assessed_at) },
+    { key: 'assessed_at', header: 'Assessed', nowrap: true, render: (row) => formatDate(row.assessed_at) },
   ];
 
   return (
