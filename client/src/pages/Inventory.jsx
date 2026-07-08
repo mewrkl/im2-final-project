@@ -17,6 +17,7 @@ import TextInput from '../components/form/TextInput.jsx';
 import TextArea from '../components/form/TextArea.jsx';
 import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 const EMPTY_FORM = {
   category_id: '',
@@ -32,6 +33,7 @@ const EMPTY_FORM = {
 const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 
 export default function Inventory() {
+  const { showToast } = useToast();
   const [units, setUnits] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -202,8 +204,10 @@ export default function Inventory() {
     try {
       if (modalMode === 'create') {
         await createUnit(payload);
+        showToast('Unit added');
       } else {
         await updateUnit(editingUnit.inventory_id, payload);
+        showToast('Changes saved');
       }
       setModalMode(null);
       await loadUnits(currentFilters());

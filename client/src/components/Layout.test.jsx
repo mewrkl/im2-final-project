@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi } from 'vitest';
 import Layout from './Layout.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../context/AuthContext.jsx', () => ({
   useAuth: vi.fn(),
@@ -15,7 +16,9 @@ function renderLayout(role) {
   });
   return render(
     <MemoryRouter>
-      <Layout />
+      <ToastProvider>
+        <Layout />
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

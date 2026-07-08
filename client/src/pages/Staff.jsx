@@ -13,6 +13,7 @@ import TextInput from '../components/form/TextInput.jsx';
 import PasswordInput from '../components/form/PasswordInput.jsx';
 import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 const EMPTY_FORM = {
   full_name: '',
@@ -24,6 +25,7 @@ const EMPTY_FORM = {
 
 export default function Staff() {
   const { user } = useAuth();
+  const { showToast } = useToast();
 
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -137,12 +139,14 @@ export default function Staff() {
           role: form.role,
           password: form.password,
         });
+        showToast('Staff account added');
       } else {
         const payload = { full_name: form.full_name.trim(), role: form.role };
         if (resetPasswordOpen && form.password) {
           payload.password = form.password;
         }
         await updateStaff(editingStaff.staff_id, payload);
+        showToast('Changes saved');
       }
       setModalMode(null);
       await loadStaff();

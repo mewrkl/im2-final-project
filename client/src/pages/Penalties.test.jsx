@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Penalties from './Penalties.jsx';
 import * as penaltiesApi from '../api/penalties.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/penalties.js', () => ({
   listPenalties: vi.fn(),
@@ -49,9 +50,11 @@ const PENALTY_9_DETAIL = {
 function renderPage() {
   return render(
     <MemoryRouter>
-      <EnumsContext.Provider value={ENUMS}>
-        <Penalties />
-      </EnumsContext.Provider>
+      <ToastProvider>
+        <EnumsContext.Provider value={ENUMS}>
+          <Penalties />
+        </EnumsContext.Provider>
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

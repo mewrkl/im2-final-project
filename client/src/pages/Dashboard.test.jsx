@@ -1,0 +1,78 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Dashboard from './Dashboard.jsx';
+import * as dashboardApi from '../api/dashboard.js';
+import { ApiError } from '../api/client.js';
+
+vi.mock('../api/dashboard.js', () => ({
+  getDashboard: vi.fn(),
+}));
+
+function DetailStub() {
+  return <div>Rental Detail Stub</div>;
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/rentals/:id" element={<DetailStub />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+const DASHBOARD_DATA = {
+  stats: { active_rentals: 3, overdue_rentals: 1, available_units: 12, held_deposit_total: '17300.00' },
+  due_today: [
+    { rental_id: 5, customer_name: 'Ana Reyes', expected_return_date: '2026-07-08', status: 'Active', item_count: 2, total_amount: '2400.00' },
+  ],
+  overdue: [
+    {
+      rental_id: 2,
+      customer_name: 'Mark Villanueva',
+      expected_return_date: '2026-07-01',
+      status: 'Overdue',
+      days_overdue: 7,
+      item_count: 1,
+      total_amount: '3200.00',
+    },
+  ],
+};
+
+describe('Dashboard page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows a spinner while loading', () => {
+    dashboardApi.getDashboard.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
+  });
+
+  it('renders stat tiles and rows from the mocked response; a row click navigates to rental detail', async () => {
+    dashboardApi.getDashboard.mockResolvedValue(DASHBOARD_DATA);
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText('3')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('₱17,300.00')).toBeInTheDocument();
+    expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
+    expect(screen.getByText('Mark Villanueva')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Ana Reyes'));
+    expect(await screen.findByText('Rental Detail Stub')).toBeInTheDocument();
+  });
+
+  it('shows an explicit error banner on fetch failure, never a blank page', async () => {
+    dashboardApi.getDashboard.mockRejectedValue(new ApiError(500, 'Something broke'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something broke');
+  });
+});

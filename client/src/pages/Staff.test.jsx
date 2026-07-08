@@ -4,6 +4,7 @@ import Staff from './Staff.jsx';
 import * as staffApi from '../api/staff.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/staff.js', () => ({
   listStaff: vi.fn(),
@@ -50,9 +51,11 @@ const ROWS = [
 
 function renderStaff() {
   return render(
-    <EnumsContext.Provider value={MOCK_ENUMS}>
-      <Staff />
-    </EnumsContext.Provider>,
+    <ToastProvider>
+      <EnumsContext.Provider value={MOCK_ENUMS}>
+        <Staff />
+      </EnumsContext.Provider>
+    </ToastProvider>,
   );
 }
 

@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Customers from './Customers.jsx';
 import * as customersApi from '../api/customers.js';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/customers.js', () => ({
   listCustomers: vi.fn(),
@@ -43,6 +45,23 @@ const ROWS = [
   },
 ];
 
+function DetailStub() {
+  return <div>Customer Detail Stub</div>;
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/customers']}>
+      <ToastProvider>
+        <Routes>
+          <Route path="/customers" element={<Customers />} />
+          <Route path="/customers/:id" element={<DetailStub />} />
+        </Routes>
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+}
+
 describe('Customers page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -50,7 +69,7 @@ describe('Customers page', () => {
   });
 
   it('renders rows from the mocked API with a masked gov-ID cell and an Inactive badge', async () => {
-    render(<Customers />);
+    renderPage();
 
     expect(await screen.findByText('Reyes, Ana')).toBeInTheDocument();
     expect(screen.getByText('Aquino, Ramon')).toBeInTheDocument();
@@ -65,15 +84,24 @@ describe('Customers page', () => {
     expect(screen.getByText('Active')).toBeInTheDocument();
   });
 
-  it('edit form does not require re-entering the gov-ID number', async () => {
+  it('a row click navigates to the customer detail page', async () => {
     const user = userEvent.setup();
-    render(<Customers />);
+    renderPage();
+
+    await user.click(await screen.findByText('Reyes, Ana'));
+    expect(await screen.findByText('Customer Detail Stub')).toBeInTheDocument();
+  });
+
+  it('the Edit button opens the edit modal without navigating, and does not require re-entering the gov-ID number', async () => {
+    const user = userEvent.setup();
+    renderPage();
 
     const row = (await screen.findByText('Reyes, Ana')).closest('tr');
-    await user.click(within(row).getByText('Reyes, Ana'));
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Edit Customer' });
     expect(within(dialog).getByText(/Driver's License ••••4821/)).toBeInTheDocument();
+    expect(screen.queryByText('Customer Detail Stub')).not.toBeInTheDocument();
 
     // Submitting without touching the gov-ID fields must succeed (no client-side error).
     customersApi.updateCustomer.mockResolvedValue({ ...ROWS[0], phone: '09170000000' });
@@ -83,5 +111,6 @@ describe('Customers page', () => {
       1,
       expect.objectContaining({ gov_id_type: '', gov_id_number: '' }),
     );
+    expect(await screen.findByRole('status')).toHaveTextContent('Changes saved');
   });
 });

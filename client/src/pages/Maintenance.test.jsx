@@ -6,6 +6,7 @@ import Maintenance from './Maintenance.jsx';
 import * as maintenanceApi from '../api/maintenance.js';
 import * as inventoryApi from '../api/inventory.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/maintenance.js', () => ({
   listMaintenance: vi.fn(),
@@ -87,9 +88,11 @@ const LOG_1_DAMAGE_DETAIL = {
 function renderPage(initialEntries = ['/maintenance']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
-      <EnumsContext.Provider value={ENUMS}>
-        <Maintenance />
-      </EnumsContext.Provider>
+      <ToastProvider>
+        <EnumsContext.Provider value={ENUMS}>
+          <Maintenance />
+        </EnumsContext.Provider>
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

@@ -1,5 +1,5 @@
 import * as authService from '../services/auth.service.js';
-import { string } from '../shared/validate.js';
+import { string, password as passwordValidator } from '../shared/validate.js';
 
 /** Promisifies req.session.regenerate (session-fixation defense on login). */
 function regenerate(req) {
@@ -39,4 +39,12 @@ export async function me(req, res) {
   res.status(200).json(req.session.user);
 }
 
-export default { login, logout, me };
+export async function changePassword(req, res) {
+  const current_password = string(req.body.current_password, 'current_password');
+  const new_password = passwordValidator(req.body.new_password, 'new_password');
+
+  await authService.changePassword(req.session.user.staff_id, current_password, new_password);
+  res.status(204).end();
+}
+
+export default { login, logout, me, changePassword };

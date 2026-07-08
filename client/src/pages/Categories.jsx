@@ -9,6 +9,7 @@ import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 const EMPTY_FORM = { name: '', description: '', default_daily_rate: '' };
 
@@ -22,6 +23,7 @@ function formatDate(value) {
 export default function Categories() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'Administrator';
+  const { showToast } = useToast();
 
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -114,8 +116,10 @@ export default function Categories() {
     try {
       if (modalMode === 'create') {
         await createCategory(payload);
+        showToast('Category added');
       } else {
         await updateCategory(editingCategory.category_id, payload);
+        showToast('Changes saved');
       }
       setModalMode(null);
       await loadCategories();

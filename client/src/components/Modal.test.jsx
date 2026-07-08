@@ -1,7 +1,19 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import Modal from './Modal.jsx';
+
+// Stand-in for pages like Customers.jsx: form state lives in the parent, so
+// onClose is a fresh inline function on every render.
+function StatefulParent({ onCloseSpy }) {
+  const [value, setValue] = useState('');
+  return (
+    <Modal open onClose={() => onCloseSpy(value)} title="Add Customer">
+      <input aria-label="name" value={value} onChange={(event) => setValue(event.target.value)} />
+    </Modal>
+  );
+}
 
 describe('Modal', () => {
   it('renders nothing when closed', () => {
@@ -48,5 +60,32 @@ describe('Modal', () => {
     // overlay is the dialog's parent
     await user.click(dialog.parentElement);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps focus in an input across keystrokes even when onClose is a new function every render', async () => {
+    const onCloseSpy = vi.fn();
+    const user = userEvent.setup();
+    render(<StatefulParent onCloseSpy={onCloseSpy} />);
+
+    const input = screen.getByLabelText('name');
+    await user.click(input);
+    await user.type(input, 'ABCDE');
+
+    expect(input).toHaveValue('ABCDE');
+    expect(input).toHaveFocus();
+  });
+
+  it('calls the latest onClose on Escape even after its identity has changed', async () => {
+    const onCloseSpy = vi.fn();
+    const user = userEvent.setup();
+    render(<StatefulParent onCloseSpy={onCloseSpy} />);
+
+    const input = screen.getByLabelText('name');
+    await user.click(input);
+    await user.type(input, 'AB');
+    await user.keyboard('{Escape}');
+
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+    expect(onCloseSpy).toHaveBeenCalledWith('AB');
   });
 });

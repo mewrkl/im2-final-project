@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Button from './Button.jsx';
+import ChangePasswordModal from './ChangePasswordModal.jsx';
 
 const OPERATIONS_LINKS = [
   { to: '/', label: 'Dashboard', end: true },
@@ -47,6 +48,7 @@ export default function Layout() {
   // Closed by default on mobile; a link click or the backdrop closes it again
   // so navigating never leaves the drawer open over the next page.
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   function closeSidebar() {
     setSidebarOpen(false);
@@ -125,6 +127,9 @@ export default function Layout() {
               <span className="text-sm font-medium text-gray-700">{user?.full_name}</span>
               <StatusBadge value={user?.role} kind="role" />
             </div>
+            <Button variant="ghost" className="px-3 py-2 text-xs" onClick={() => setPasswordModalOpen(true)}>
+              Change password
+            </Button>
             <Button variant="secondary" onClick={logout}>
               Logout
             </Button>
@@ -135,6 +140,8 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+
+      <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
     </div>
   );
 }

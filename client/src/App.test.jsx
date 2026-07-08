@@ -14,6 +14,15 @@ vi.mock('./api/enums.js', () => ({
   getEnums: vi.fn().mockResolvedValue({}),
 }));
 
+// Dashboard is the index route, so the rehydrate test below mounts it.
+vi.mock('./api/dashboard.js', () => ({
+  getDashboard: vi.fn().mockResolvedValue({
+    stats: { active_rentals: 0, overdue_rentals: 0, available_units: 0, held_deposit_total: '0.00' },
+    due_today: [],
+    overdue: [],
+  }),
+}));
+
 describe('App auth gate', () => {
   it('shows the login screen when me() resolves 401', async () => {
     authApi.me.mockRejectedValue(new ApiError(401, 'Not authenticated'));

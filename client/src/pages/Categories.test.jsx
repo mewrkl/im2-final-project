@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Categories from './Categories.jsx';
 import * as categoriesApi from '../api/categories.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/categories.js', () => ({
   listCategories: vi.fn(),
@@ -36,7 +37,11 @@ const ROWS = [
 
 function renderAs(role) {
   useAuth.mockReturnValue({ user: { staff_id: 1, username: 'user', full_name: 'Test User', role } });
-  return render(<Categories />);
+  return render(
+    <ToastProvider>
+      <Categories />
+    </ToastProvider>,
+  );
 }
 
 describe('Categories page', () => {

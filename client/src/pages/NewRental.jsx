@@ -15,6 +15,7 @@ import MoneyInput from '../components/form/MoneyInput.jsx';
 import TextArea from '../components/form/TextArea.jsx';
 import Select from '../components/form/Select.jsx';
 import Checkbox from '../components/form/Checkbox.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 const STEPS = [
   { key: 1, label: 'Customer' },
@@ -85,6 +86,7 @@ function maskedGovId(row) {
 
 export default function NewRental() {
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [step, setStep] = useState(1);
 
   // Step 1 — customer
@@ -238,6 +240,7 @@ export default function NewRental() {
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       };
       const result = await createRental(payload);
+      showToast('Rental created');
       navigate(`/rentals/${result.rental_id}`);
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');

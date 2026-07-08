@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getSettings, updateSettings } from '../api/settings.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import MoneyInput from '../components/form/MoneyInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 // Adds a short time to the shared date style ("Jul 7, 2026, 2:14 PM") instead
 // of the browser's raw numeric toLocaleString ("7/7/2026, 2:13:58 PM") — kept
@@ -17,6 +18,7 @@ function formatDateTime(value) {
 }
 
 export default function Settings() {
+  const { showToast } = useToast();
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -24,7 +26,6 @@ export default function Settings() {
   const [rateInput, setRateInput] = useState('');
   const [fieldError, setFieldError] = useState('');
   const [formError, setFormError] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const loadSettings = useCallback(async () => {
@@ -49,7 +50,6 @@ export default function Settings() {
     event.preventDefault();
     setFieldError('');
     setFormError('');
-    setSuccessMessage('');
 
     const rate = Number(rateInput);
     if (rateInput.trim() === '' || Number.isNaN(rate) || rate < 0) {
@@ -62,7 +62,7 @@ export default function Settings() {
       const row = await updateSettings({ daily_penalty_rate: rate });
       setSettings(row);
       setRateInput(String(row.daily_penalty_rate));
-      setSuccessMessage('Daily penalty rate updated.');
+      showToast('Daily penalty rate updated');
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setFieldError(err.message);
@@ -112,7 +112,6 @@ export default function Settings() {
                   onChange={(e) => {
                     setRateInput(e.target.value);
                     setFieldError('');
-                    setSuccessMessage('');
                   }}
                   disabled={submitting}
                 />
@@ -122,21 +121,12 @@ export default function Settings() {
                 charged at.
               </p>
 
-              {successMessage && (
-                <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 ring-1 ring-inset ring-green-600/20">
-                  {successMessage} Current rate: {formatMoney(settings.daily_penalty_rate)} — last updated{' '}
-                  {formatDateTime(settings.updated_at)}.
-                </p>
-              )}
-
               <FormActions submitLabel="Save" pending={submitting} />
             </form>
 
-            {!successMessage && (
-              <p className="mt-4 text-xs text-gray-400">
-                Last updated {formatDateTime(settings.updated_at)}
-              </p>
-            )}
+            <p className="mt-4 text-xs text-gray-400">
+              Last updated {formatDateTime(settings.updated_at)}
+            </p>
           </div>
         )
       )}

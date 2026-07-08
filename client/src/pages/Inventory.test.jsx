@@ -5,6 +5,7 @@ import Inventory from './Inventory.jsx';
 import * as inventoryApi from '../api/inventory.js';
 import * as categoriesApi from '../api/categories.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/inventory.js', () => ({
   listInventory: vi.fn(),
@@ -58,9 +59,11 @@ const ROWS = [
 
 function renderInventory() {
   return render(
-    <EnumsContext.Provider value={MOCK_ENUMS}>
-      <Inventory />
-    </EnumsContext.Provider>,
+    <ToastProvider>
+      <EnumsContext.Provider value={MOCK_ENUMS}>
+        <Inventory />
+      </EnumsContext.Provider>
+    </ToastProvider>,
   );
 }
 

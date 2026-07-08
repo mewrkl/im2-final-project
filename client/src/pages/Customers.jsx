@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   listCustomers,
   createCustomer,
@@ -15,6 +16,7 @@ import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 // Free-text VARCHAR column, not a DB ENUM — deliberately a client-side
 // constant rather than sourced from useEnums() (ADR-0004 governs true enums
@@ -51,6 +53,8 @@ function formatGovId(row) {
 }
 
 export default function Customers() {
+  const navigate = useNavigate();
+  const { showToast } = useToast();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -171,8 +175,10 @@ export default function Customers() {
     try {
       if (modalMode === 'create') {
         await createCustomer(payload);
+        showToast('Customer added');
       } else {
         await updateCustomer(editingCustomer.customer_id, payload);
+        showToast('Changes saved');
       }
       setModalMode(null);
       await loadCustomers(searchInput.trim());
@@ -224,16 +230,28 @@ export default function Customers() {
       header: '',
       align: 'right',
       render: (row) => (
-        <Button
-          variant={row.is_active ? 'secondary' : 'primary'}
-          className="px-3 py-1.5 text-xs"
-          onClick={(event) => {
-            event.stopPropagation();
-            setConfirmTarget(row);
-          }}
-        >
-          {row.is_active ? 'Deactivate' : 'Reactivate'}
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="secondary"
+            className="px-3 py-1.5 text-xs"
+            onClick={(event) => {
+              event.stopPropagation();
+              openEditModal(row);
+            }}
+          >
+            Edit
+          </Button>
+          <Button
+            variant={row.is_active ? 'secondary' : 'primary'}
+            className="px-3 py-1.5 text-xs"
+            onClick={(event) => {
+              event.stopPropagation();
+              setConfirmTarget(row);
+            }}
+          >
+            {row.is_active ? 'Deactivate' : 'Reactivate'}
+          </Button>
+        </div>
       ),
     },
   ];
@@ -277,7 +295,7 @@ export default function Customers() {
           columns={columns}
           rows={customers}
           rowKey="customer_id"
-          onRowClick={openEditModal}
+          onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
           emptyMessage={searchInput ? 'No customers match your search.' : 'No customers registered yet.'}
         />
       )}

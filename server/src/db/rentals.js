@@ -64,6 +64,22 @@ export async function list(executor, { status, customerId } = {}) {
 }
 
 /**
+ * Due-today operational view: same row shape as `list`, filtered to Active
+ * rentals whose expected_return_date is today — the day-of warning that
+ * precedes the lazy Active->Overdue flip, not a replacement for it.
+ */
+export async function listDueToday(executor) {
+  const [rows] = await executor.query(
+    `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
+     ${LIST_JOIN}
+     WHERE r.status = 'Active' AND r.expected_return_date = CURDATE()
+     GROUP BY r.rental_id, c.customer_id
+     ORDER BY r.rental_date DESC`
+  );
+  return rows;
+}
+
+/**
  * Overdue operational view: same row shape as `list` plus `days_overdue`.
  * After the flip, `status = 'Overdue'` alone is the truth — no date
  * re-derivation in the WHERE clause.
@@ -302,6 +318,7 @@ export async function insertLatePenalty(executor, rentalId) {
 export default {
   markOverdue,
   list,
+  listDueToday,
   listOverdue,
   getById,
   listItems,

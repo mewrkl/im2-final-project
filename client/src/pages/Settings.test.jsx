@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Settings from './Settings.jsx';
 import * as settingsApi from '../api/settings.js';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/settings.js', () => ({
   getSettings: vi.fn(),
@@ -15,6 +16,14 @@ const SETTINGS_ROW = {
   updated_at: '2026-01-01T00:00:00.000Z',
 };
 
+function renderPage() {
+  return render(
+    <ToastProvider>
+      <Settings />
+    </ToastProvider>,
+  );
+}
+
 describe('Settings page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -22,12 +31,12 @@ describe('Settings page', () => {
   });
 
   it('renders the mocked rate', async () => {
-    render(<Settings />);
+    renderPage();
 
     expect(await screen.findByDisplayValue('150.00')).toBeInTheDocument();
   });
 
-  it('submits the update with the entered value', async () => {
+  it('submits the update with the entered value, fires a success toast, and keeps the last-updated footer', async () => {
     const user = userEvent.setup();
     settingsApi.updateSettings.mockResolvedValue({
       ...SETTINGS_ROW,
@@ -35,7 +44,7 @@ describe('Settings page', () => {
       updated_at: '2026-02-01T00:00:00.000Z',
     });
 
-    render(<Settings />);
+    renderPage();
     const input = await screen.findByDisplayValue('150.00');
 
     await user.clear(input);
@@ -43,6 +52,7 @@ describe('Settings page', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ daily_penalty_rate: 200 });
-    expect(await screen.findByText(/Daily penalty rate updated/)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('Daily penalty rate updated');
+    expect(screen.getByText(/Last updated/)).toBeInTheDocument();
   });
 });

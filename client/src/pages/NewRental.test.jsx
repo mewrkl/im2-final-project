@@ -9,6 +9,7 @@ import * as categoriesApi from '../api/categories.js';
 import * as rentalsApi from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/customers.js', () => ({
   listCustomers: vi.fn(),
@@ -89,12 +90,14 @@ function DetailStub() {
 function renderWizard() {
   return render(
     <MemoryRouter initialEntries={['/rentals/new']}>
-      <EnumsContext.Provider value={MOCK_ENUMS}>
-        <Routes>
-          <Route path="/rentals/new" element={<NewRental />} />
-          <Route path="/rentals/:id" element={<DetailStub />} />
-        </Routes>
-      </EnumsContext.Provider>
+      <ToastProvider>
+        <EnumsContext.Provider value={MOCK_ENUMS}>
+          <Routes>
+            <Route path="/rentals/new" element={<NewRental />} />
+            <Route path="/rentals/:id" element={<DetailStub />} />
+          </Routes>
+        </EnumsContext.Provider>
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

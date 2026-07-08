@@ -9,6 +9,13 @@ import { createPortal } from 'react-dom';
 export default function Modal({ open, onClose, title, footer, children }) {
   const panelRef = useRef(null);
   const [visible, setVisible] = useState(false);
+  // Callers routinely pass an inline onClose that gets a new identity on every
+  // render of the page (form state lives there). Keep the latest callback in
+  // a ref so the effect below can depend on `open` alone — depending on
+  // onClose would refocus the panel (and steal focus from an open field) on
+  // every keystroke that re-renders the caller.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) {
@@ -24,7 +31,7 @@ export default function Modal({ open, onClose, title, footer, children }) {
 
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
-        onClose?.();
+        onCloseRef.current?.();
       }
     }
 
@@ -38,7 +45,7 @@ export default function Modal({ open, onClose, title, footer, children }) {
         previouslyFocused.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

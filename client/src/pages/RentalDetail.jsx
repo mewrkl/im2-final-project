@@ -14,6 +14,7 @@ import FormActions from '../components/form/FormActions.jsx';
 import DepositResolveModal from '../components/DepositResolveModal.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 import DamageModal from '../components/DamageModal.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 // Rentals still out are the only ones eligible for the return dialog (F9,
 // structure.md §3.1) — the server re-checks this on the locked row anyway,
@@ -50,6 +51,7 @@ function Detail({ label, children }) {
 
 export default function RentalDetail() {
   const { id } = useParams();
+  const { showToast } = useToast();
   const [rental, setRental] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -62,7 +64,6 @@ export default function RentalDetail() {
   const [returnSubmitting, setReturnSubmitting] = useState(false);
   const [returnError, setReturnError] = useState('');
   const [returnErrorStatus, setReturnErrorStatus] = useState(null);
-  const [returnNote, setReturnNote] = useState('');
 
   // The shared resolve modals, opened from this page's deposit/penalty
   // cards. Booleans, not ids: both modals fetch their own
@@ -151,7 +152,7 @@ export default function RentalDetail() {
       };
       const result = await returnRental(rental.rental_id, payload);
       setReturnModalOpen(false);
-      setReturnNote(
+      showToast(
         result.penalty
           ? `Return processed — ${result.penalty.days_overdue} day${result.penalty.days_overdue === 1 ? '' : 's'} overdue, ${formatMoney(result.penalty.penalty_amount)} penalty recorded.`
           : 'Return processed — no penalty due.',
@@ -239,12 +240,6 @@ export default function RentalDetail() {
       {loadError && (
         <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
           {loadError}
-        </div>
-      )}
-
-      {returnNote && (
-        <div role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 ring-1 ring-inset ring-green-600/20">
-          {returnNote}
         </div>
       )}
 

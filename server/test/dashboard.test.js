@@ -1,0 +1,131 @@
+import 'dotenv/config';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import app from '../src/app.js';
+import pool from '../src/db/pool.js';
+import sessionStore from '../src/shared/sessionStore.js';
+
+let agent;
+
+const UNIT_IDS = {};
+const rentalIds = {};
+
+// Formats today + `offsetDays` on the LOCAL calendar, never UTC — this must
+// agree with the DB server's local clock the same way rentals.test.js's
+// isoDate does, since due_today/overdue both compare against CURDATE().
+function isoDate(offsetDays) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+beforeAll(async () => {
+  agent = request.agent(app);
+  const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
+  expect(res.status).toBe(200);
+
+  // Dedicated Available units, not touched by any other suite's checkout flow.
+  const specs = ['dueToday', 'overdue'];
+  for (const name of specs) {
+    const [result] = await pool.query(
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
+       VALUES (1, ?, 'Dashboard Test Unit', 'Test Brand', 100.00, 500.00, '2026-01-01')`,
+      [`DASHBOARD-TEST-${name}-${Date.now()}`]
+    );
+    UNIT_IDS[name] = result.insertId;
+  }
+
+  // Fixture 1: due today — Active, expected_return_date = today.
+  const dueTodayRes = await agent.post('/api/rentals').send({
+    customer_id: 1,
+    items: [{ inventory_id: UNIT_IDS.dueToday }],
+    expected_return_date: isoDate(0),
+    deposit_method: 'Cash',
+  });
+  expect(dueTodayRes.status).toBe(201);
+  rentalIds.dueToday = dueTodayRes.body.rental_id;
+
+  // Fixture 2: overdue — checked out normally, then backdated. Both
+  // rental_date and expected_return_date must move together or
+  // chk_rentals_expected fires (expected_return_date >= DATE(rental_date)).
+  const overdueRes = await agent.post('/api/rentals').send({
+    customer_id: 1,
+    items: [{ inventory_id: UNIT_IDS.overdue }],
+    expected_return_date: isoDate(3),
+    deposit_method: 'Cash',
+  });
+  expect(overdueRes.status).toBe(201);
+  rentalIds.overdue = overdueRes.body.rental_id;
+  await pool.query(
+    `UPDATE Rentals SET rental_date = '2020-04-01 09:00:00', expected_return_date = '2020-04-03' WHERE rental_id = ?`,
+    [rentalIds.overdue]
+  );
+});
+
+afterAll(async () => {
+  const ids = Object.values(rentalIds);
+  if (ids.length > 0) {
+    await pool.query('DELETE FROM Late_Penalties WHERE rental_id IN (?)', [ids]);
+    await pool.query('DELETE FROM Deposits WHERE rental_id IN (?)', [ids]);
+    await pool.query('DELETE FROM Rentals WHERE rental_id IN (?)', [ids]);
+  }
+  await pool.query('DELETE FROM Inventory WHERE inventory_id IN (?)', [Object.values(UNIT_IDS)]);
+  await sessionStore.close();
+  await pool.end();
+});
+
+describe('GET /api/dashboard', () => {
+  it('401 unauthenticated', async () => {
+    const res = await request(app).get('/api/dashboard');
+    expect(res.status).toBe(401);
+  });
+
+  it('response shape: counts are numbers >= 0, held_deposit_total is a decimal string', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    const { stats } = res.body;
+    expect(typeof stats.active_rentals).toBe('number');
+    expect(stats.active_rentals).toBeGreaterThanOrEqual(0);
+    expect(typeof stats.overdue_rentals).toBe('number');
+    expect(stats.overdue_rentals).toBeGreaterThanOrEqual(0);
+    expect(typeof stats.available_units).toBe('number');
+    expect(stats.available_units).toBeGreaterThanOrEqual(0);
+    expect(typeof stats.held_deposit_total).toBe('string');
+    expect(stats.held_deposit_total).toMatch(/^\d+\.\d{2}$/);
+
+    expect(Array.isArray(res.body.due_today)).toBe(true);
+    expect(Array.isArray(res.body.overdue)).toBe(true);
+  });
+
+  it('due_today includes the own fixture rental by id', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    const row = res.body.due_today.find((r) => r.rental_id === rentalIds.dueToday);
+    expect(row).toBeTruthy();
+    expect(row.item_count).toBe(1);
+  });
+
+  it('overdue includes the own backdated fixture by id, with days_overdue >= 1', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    const row = res.body.overdue.find((r) => r.rental_id === rentalIds.overdue);
+    expect(row).toBeTruthy();
+    expect(row.days_overdue).toBeGreaterThanOrEqual(1);
+  });
+
+  it('held_deposit_total is at least the own fixtures\' deposit total', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    // Both fixture units have deposit_amount 500.00, so the two checkouts
+    // together hold at least 1000.00 — a floor, never an exact total
+    // (parallel suites hold their own deposits concurrently).
+    expect(Number(res.body.stats.held_deposit_total)).toBeGreaterThanOrEqual(1000);
+  });
+});

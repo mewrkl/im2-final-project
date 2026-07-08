@@ -17,6 +17,19 @@ export async function findByUsername(executor, username) {
   return rows[0];
 }
 
+/**
+ * Password hash + active flag for one account, by id — the password-change
+ * endpoint's own current-password check (never the login lookup, which
+ * goes by username). Returns undefined if no such id.
+ */
+export async function getAuthById(executor, id) {
+  const [rows] = await executor.query(
+    'SELECT staff_id, password_hash, is_active FROM Staff_Users WHERE staff_id = ?',
+    [id]
+  );
+  return rows[0];
+}
+
 /** All staff accounts (active + inactive), safe columns only, ordered by full name. */
 export async function list(executor) {
   const [rows] = await executor.query(
@@ -76,4 +89,4 @@ export async function setActive(executor, id, isActive) {
   return result.affectedRows;
 }
 
-export default { findByUsername, list, getById, create, update, updatePassword, setActive };
+export default { findByUsername, getAuthById, list, getById, create, update, updatePassword, setActive };

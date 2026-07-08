@@ -10,6 +10,7 @@ import Spinner from './Spinner.jsx';
 import Field from './form/Field.jsx';
 import Select from './form/Select.jsx';
 import FormActions from './form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 function Detail({ label, children }) {
   return (
@@ -27,6 +28,7 @@ function Detail({ label, children }) {
  * one) rather than one flat three-choice dropdown.
  */
 export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolved }) {
+  const { showToast } = useToast();
   const [penalty, setPenalty] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -77,6 +79,7 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
           ? { status: 'Resolved', resolution_method: resolutionMethod }
           : { status: 'Waived' };
       await resolvePenalty(penaltyId, body);
+      showToast(action === 'resolve' ? 'Penalty resolved' : 'Penalty waived');
       onResolved?.();
       onClose?.();
     } catch (err) {

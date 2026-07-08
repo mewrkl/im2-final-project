@@ -7,6 +7,7 @@ import * as rentalsApi from '../api/rentals.js';
 import * as damageApi from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/rentals.js', () => ({
   listRentals: vi.fn(),
@@ -104,11 +105,13 @@ const RETURNED_LATE_RENTAL = {
 function renderDetail(id = '4') {
   return render(
     <MemoryRouter initialEntries={[`/rentals/${id}`]}>
-      <EnumsContext.Provider value={MOCK_ENUMS}>
-        <Routes>
-          <Route path="/rentals/:id" element={<RentalDetail />} />
-        </Routes>
-      </EnumsContext.Provider>
+      <ToastProvider>
+        <EnumsContext.Provider value={MOCK_ENUMS}>
+          <Routes>
+            <Route path="/rentals/:id" element={<RentalDetail />} />
+          </Routes>
+        </EnumsContext.Provider>
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

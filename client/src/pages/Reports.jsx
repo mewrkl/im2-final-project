@@ -13,10 +13,12 @@ import { listCategories } from '../api/categories.js';
 import { listInventory } from '../api/inventory.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { toCsv, downloadCsv } from '../lib/csv.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Button from '../components/Button.jsx';
+import StatTile from '../components/StatTile.jsx';
 import Field from '../components/form/Field.jsx';
 import Select from '../components/form/Select.jsx';
 import TextInput from '../components/form/TextInput.jsx';
@@ -119,57 +121,61 @@ function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
   );
 }
 
-function StatTile({ label, value }) {
-  return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card">
-      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-gray-900">{value}</p>
-    </div>
-  );
-}
+// Column lists double as the CSV export spec (toCsv only reads key/header,
+// so the same array works for both the rendered Table and the download) —
+// defined once at module scope rather than inside each view.
+const RENTAL_HISTORY_COLUMNS = [
+  { key: 'rental_id', header: 'Rental', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'customer_name', header: 'Customer' },
+  { key: 'staff_name', header: 'Staff' },
+  { key: 'rental_date', header: 'Rental date', nowrap: true, render: (row) => formatDate(row.rental_date) },
+  { key: 'expected_return_date', header: 'Expected return', nowrap: true, render: (row) => formatDate(row.expected_return_date) },
+  { key: 'actual_return_date', header: 'Actual return', nowrap: true, render: (row) => formatDate(row.actual_return_date) },
+  { key: 'expected_duration_days', header: 'Days', align: 'center' },
+  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
+  { key: 'deposit_status', header: 'Deposit status', render: (row) => statusOrDash(row.deposit_status) },
+  { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
+  { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.deposit_refund_amount) },
+];
 
 function RentalHistoryView({ rows }) {
   if (rows.length === 0) {
     return <EmptyState title="No rentals in this range" message="Adjust the filters and try again." />;
   }
-  const columns = [
-    { key: 'rental_id', header: 'Rental', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
-    { key: 'customer_name', header: 'Customer' },
-    { key: 'staff_name', header: 'Staff' },
-    { key: 'rental_date', header: 'Rental date', nowrap: true, render: (row) => formatDate(row.rental_date) },
-    { key: 'expected_return_date', header: 'Expected return', nowrap: true, render: (row) => formatDate(row.expected_return_date) },
-    { key: 'actual_return_date', header: 'Actual return', nowrap: true, render: (row) => formatDate(row.actual_return_date) },
-    { key: 'expected_duration_days', header: 'Days', align: 'center' },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-    { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
-    { key: 'deposit_status', header: 'Deposit status', render: (row) => statusOrDash(row.deposit_status) },
-    { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
-    { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.deposit_refund_amount) },
-  ];
-  return <Table columns={columns} rows={rows} rowKey="rental_id" />;
+  return <Table columns={RENTAL_HISTORY_COLUMNS} rows={rows} rowKey="rental_id" />;
 }
+
+const UTILIZATION_COLUMNS = [
+  { key: 'serial_number', header: 'Serial' },
+  { key: 'model', header: 'Model' },
+  { key: 'category', header: 'Category' },
+  { key: 'times_rented', header: 'Times rented', align: 'center' },
+  { key: 'revenue', header: 'Revenue', align: 'right', render: (row) => formatMoney(row.revenue) },
+];
 
 function UtilizationView({ data }) {
   const { perUnit, perCategory } = data;
   if (perUnit.length === 0 && perCategory.length === 0) {
     return <EmptyState title="No utilization in this range" message="Adjust the filters and try again." />;
   }
-  const columns = [
-    { key: 'serial_number', header: 'Serial' },
-    { key: 'model', header: 'Model' },
-    { key: 'category', header: 'Category' },
-    { key: 'times_rented', header: 'Times rented', align: 'center' },
-    { key: 'revenue', header: 'Revenue', align: 'right', render: (row) => formatMoney(row.revenue) },
-  ];
   return (
     <div className="flex flex-col gap-5">
       {perCategory.length > 0 && (
         <CategoryBarChart title="Revenue per category" data={perCategory} xKey="category" yKey="revenue" valueLabel="Revenue" />
       )}
-      <Table columns={columns} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+      <Table columns={UTILIZATION_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
     </div>
   );
 }
+
+const DEPOSIT_COLUMNS = [
+  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'deposit_count', header: 'Count', align: 'center' },
+  { key: 'total_held_amount', header: 'Held', align: 'right', render: (row) => formatMoney(row.total_held_amount) },
+  { key: 'total_refunded_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.total_refunded_amount) },
+  { key: 'total_retained_amount', header: 'Retained', align: 'right', render: (row) => formatMoney(row.total_retained_amount) },
+];
 
 function DepositSummaryView({ rows }) {
   if (rows.length === 0) {
@@ -184,13 +190,6 @@ function DepositSummaryView({ rows }) {
     }),
     { count: 0, held: 0, refunded: 0, retained: 0 },
   );
-  const columns = [
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-    { key: 'deposit_count', header: 'Count', align: 'center' },
-    { key: 'total_held_amount', header: 'Held', align: 'right', render: (row) => formatMoney(row.total_held_amount) },
-    { key: 'total_refunded_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.total_refunded_amount) },
-    { key: 'total_retained_amount', header: 'Retained', align: 'right', render: (row) => formatMoney(row.total_retained_amount) },
-  ];
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -199,32 +198,55 @@ function DepositSummaryView({ rows }) {
         <StatTile label="Total refunded" value={formatMoney(totals.refunded)} />
         <StatTile label="Total retained" value={formatMoney(totals.retained)} />
       </div>
-      <Table columns={columns} rows={rows} rowKey="status" />
+      <Table columns={DEPOSIT_COLUMNS} rows={rows} rowKey="status" />
     </div>
   );
 }
+
+const MAINTENANCE_COLUMNS = [
+  { key: 'serial_number', header: 'Serial' },
+  { key: 'model', header: 'Model' },
+  { key: 'category', header: 'Category' },
+  { key: 'log_count', header: 'Logs', align: 'center' },
+  { key: 'total_cost', header: 'Total cost', align: 'right', render: (row) => formatMoney(row.total_cost) },
+];
 
 function MaintenanceCostView({ data }) {
   const { perUnit, perCategory } = data;
   if (perUnit.length === 0 && perCategory.length === 0) {
     return <EmptyState title="No maintenance activity in this range" message="Adjust the filters and try again." />;
   }
-  const columns = [
-    { key: 'serial_number', header: 'Serial' },
-    { key: 'model', header: 'Model' },
-    { key: 'category', header: 'Category' },
-    { key: 'log_count', header: 'Logs', align: 'center' },
-    { key: 'total_cost', header: 'Total cost', align: 'right', render: (row) => formatMoney(row.total_cost) },
-  ];
   return (
     <div className="flex flex-col gap-5">
       {perCategory.length > 0 && (
         <CategoryBarChart title="Cost per category" data={perCategory} xKey="category" yKey="total_cost" valueLabel="Cost" />
       )}
-      <Table columns={columns} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+      <Table columns={MAINTENANCE_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
     </div>
   );
 }
+
+const PENALTY_ROLLUP_COLUMNS = [
+  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'resolution_method', header: 'Resolution method', render: (row) => dash(row.resolution_method) },
+  { key: 'penalty_count', header: 'Count', align: 'center' },
+  { key: 'total_penalty_amount', header: 'Total amount', align: 'right', render: (row) => formatMoney(row.total_penalty_amount) },
+];
+
+// Exported by CSV as the tab's primary dataset — the rollup is a derived
+// aggregate view of the same rows, so exporting the detail keeps one number
+// per line item instead of a pre-summed one.
+const PENALTY_DETAIL_COLUMNS = [
+  { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
+  { key: 'rental_id', header: 'Rental', render: (row) => `#${row.rental_id}` },
+  { key: 'customer_name', header: 'Customer' },
+  { key: 'days_overdue', header: 'Days overdue', align: 'center' },
+  { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_penalty_rate) },
+  { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
+  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'resolution_method', header: 'Method', render: (row) => dash(row.resolution_method) },
+  { key: 'assessed_at', header: 'Assessed', nowrap: true, render: (row) => formatDate(row.assessed_at) },
+];
 
 function PenaltyCollectionView({ data }) {
   const { detail, rollup } = data;
@@ -243,24 +265,6 @@ function PenaltyCollectionView({ data }) {
   // synthetic one for the table only.
   const rollupRows = rollup.map((row, index) => ({ ...row, _rollup_key: `${row.status}-${row.resolution_method ?? 'none'}-${index}` }));
 
-  const rollupColumns = [
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-    { key: 'resolution_method', header: 'Resolution method', render: (row) => dash(row.resolution_method) },
-    { key: 'penalty_count', header: 'Count', align: 'center' },
-    { key: 'total_penalty_amount', header: 'Total amount', align: 'right', render: (row) => formatMoney(row.total_penalty_amount) },
-  ];
-  const detailColumns = [
-    { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
-    { key: 'rental_id', header: 'Rental', render: (row) => `#${row.rental_id}` },
-    { key: 'customer_name', header: 'Customer' },
-    { key: 'days_overdue', header: 'Days overdue', align: 'center' },
-    { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_penalty_rate) },
-    { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-    { key: 'resolution_method', header: 'Method', render: (row) => dash(row.resolution_method) },
-    { key: 'assessed_at', header: 'Assessed', nowrap: true, render: (row) => formatDate(row.assessed_at) },
-  ];
-
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -272,15 +276,27 @@ function PenaltyCollectionView({ data }) {
       </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold text-gray-900">By status &amp; resolution</h3>
-        <Table columns={rollupColumns} rows={rollupRows} rowKey="_rollup_key" emptyMessage="No penalties in this range." />
+        <Table columns={PENALTY_ROLLUP_COLUMNS} rows={rollupRows} rowKey="_rollup_key" emptyMessage="No penalties in this range." />
       </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold text-gray-900">Detail</h3>
-        <Table columns={detailColumns} rows={detail} rowKey="penalty_id" emptyMessage="No penalties in this range." />
+        <Table columns={PENALTY_DETAIL_COLUMNS} rows={detail} rowKey="penalty_id" emptyMessage="No penalties in this range." />
       </div>
     </div>
   );
 }
+
+// Per-tab CSV export spec: which columns and which slice of the tab's
+// response shape (plain array vs. {perUnit,perCategory} vs. {detail,rollup})
+// counts as its "primary" dataset. Penalties exports the detail rows only —
+// the rollup is a derived aggregate of those same rows.
+const EXPORT_CONFIG = {
+  'rental-history': { columns: RENTAL_HISTORY_COLUMNS, getRows: (data) => data },
+  utilization: { columns: UTILIZATION_COLUMNS, getRows: (data) => data.perUnit },
+  deposits: { columns: DEPOSIT_COLUMNS, getRows: (data) => data },
+  maintenance: { columns: MAINTENANCE_COLUMNS, getRows: (data) => data.perUnit },
+  penalties: { columns: PENALTY_DETAIL_COLUMNS, getRows: (data) => data.detail },
+};
 
 export default function Reports() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -383,6 +399,18 @@ export default function Reports() {
     syncSearchParams(tab, draft);
   }
 
+  const exportRows = useMemo(() => {
+    if (!data) return [];
+    return EXPORT_CONFIG[tab].getRows(data);
+  }, [data, tab]);
+  const csvDisabled = loading || exportRows.length === 0;
+
+  function handleDownloadCsv() {
+    if (csvDisabled) return;
+    const csv = toCsv(EXPORT_CONFIG[tab].columns, exportRows);
+    downloadCsv(`${tab}-${localIsoDate(new Date())}.csv`, csv);
+  }
+
   function handleTabChange(nextTab) {
     // Clear data in the same commit that switches the tab — otherwise React
     // can paint one frame with the new tab's view reading the previous
@@ -471,6 +499,10 @@ export default function Reports() {
 
         <Button variant="primary" onClick={handleApply} disabled={applyDisabled}>
           Apply
+        </Button>
+
+        <Button variant="secondary" onClick={handleDownloadCsv} disabled={csvDisabled}>
+          Download CSV
         </Button>
 
         {rangeInvalid && (

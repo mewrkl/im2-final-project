@@ -12,9 +12,11 @@ import Select from '../components/form/Select.jsx';
 import MaintenanceLogModal from '../components/MaintenanceLogModal.jsx';
 import MaintenanceDetailModal from '../components/MaintenanceDetailModal.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 export default function Maintenance() {
   const enums = useEnums();
+  const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   // ?inventory= is a deep-link hook (a future damage-log feature arrives at
   // this page pre-filtered to one unit) — read once from the URL, cleared
@@ -60,12 +62,18 @@ export default function Maintenance() {
 
   function closeDetail(updated) {
     setSelectedId(null);
-    if (updated) load(statusFilter, inventoryFilter);
+    if (updated) {
+      showToast('Log updated');
+      load(statusFilter, inventoryFilter);
+    }
   }
 
   function closeCreate(created) {
     setCreateOpen(false);
-    if (created) load(statusFilter, inventoryFilter);
+    if (created) {
+      showToast('Maintenance log created');
+      load(statusFilter, inventoryFilter);
+    }
   }
 
   const columns = [

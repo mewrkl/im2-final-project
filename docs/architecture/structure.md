@@ -43,25 +43,31 @@ server/
                           #   multipleStatements: false (ADR-0010)
       customers.js  categories.js  inventory.js
       rentals.js          # Rentals + Rental_Items SQL; exports markOverdue()
+                          # and listDueToday() (the dashboard reuses both)
       deposits.js   damage.js  maintenance.js  penalties.js
-      staffUsers.js       # shared by auth + staff services
+      staffUsers.js       # shared by auth + staff services; getAuthById()
+                          # is the password-change endpoint's own lookup
+                          # (by id, not username)
       settings.js
       reports.js          # the 5 reports re-encoded with ? params (ADR-0010)
+      dashboard.js        # operational counts + due-today/overdue reads
+                          # (Staff-visible landing screen, not an admin report)
     services/
       auth.service.js       staff.service.js      customers.service.js
       categories.service.js inventory.service.js  rentals.service.js
       deposits.service.js   damage.service.js     maintenance.service.js
       penalties.service.js  settings.service.js   reports.service.js
+      dashboard.service.js  # markOverdue(pool) first (ADR-0009), then reads
     controllers/
-      (same 12 basenames: auth.js, staff.js, customers.js, categories.js,
+      (same basenames: auth.js, staff.js, customers.js, categories.js,
        inventory.js, rentals.js, deposits.js, damage.js, maintenance.js,
-       penalties.js, settings.js, reports.js)
+       penalties.js, settings.js, reports.js, dashboard.js)
     routes/
       index.js            # const api = Router(); api.use('/auth', authRoutes);
                           # ... one line per module; exported, mounted at /api
       auth.js  enums.js  staff.js  customers.js  categories.js  inventory.js
       rentals.js  deposits.js  damage.js  maintenance.js  penalties.js
-      settings.js  reports.js
+      settings.js  reports.js  dashboard.js
     middleware/
       asyncHandler.js     # fn => (req,res,next) =>
                           #   Promise.resolve(fn(req,res,next)).catch(next)
@@ -159,8 +165,9 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 
 | Module | Routes |
 |---|---|
-| **auth** | `POST /api/auth/login` P · `POST /api/auth/logout` S · `GET /api/auth/me` S |
+| **auth** | `POST /api/auth/login` P · `POST /api/auth/logout` S · `GET /api/auth/me` S · `POST /api/auth/password` S (self-service change; 400 on wrong current password — never 401) |
 | **enums** | `GET /api/enums` S — all enum arrays for UI dropdowns (ADR-0004) |
+| **dashboard** | S: `GET /api/dashboard` ★ — Staff-visible operational snapshot (stats + due-today + overdue) |
 | **staff** | A: `GET /api/staff` · `POST /api/staff` · `GET /api/staff/:id` · `PUT /api/staff/:id` · `PATCH /api/staff/:id/active` |
 | **customers** | S: `GET /api/customers?search=` · `POST /api/customers` · `GET /api/customers/:id` · `PUT /api/customers/:id` · `PATCH /api/customers/:id/active` (D10) · `GET /api/customers/:id/rentals` |
 | **categories** | S: `GET /api/categories` · `POST /api/categories` · `PUT /api/categories/:id` — A: `DELETE /api/categories/:id` (FK RESTRICT blocks if referenced) |
@@ -265,16 +272,31 @@ Wrong order shadows API 404s with index.html. `app.js` never calls
 client/
   src/
     api/          # one fetch wrapper per module; credentials: 'include';
-                  # 401 responses redirect to login
-    pages/        # one page component per module (10 modules)
+                  # 401 responses force a logout (opted out of only for
+                  # login/me; the password-change endpoint returns 400 on a
+                  # wrong current password precisely so this never fires)
+    pages/        # one page component per module (10 modules), plus
+                  # CustomerDetail.jsx (consumes the pre-existing
+                  # GET /api/customers/:id + /:id/rentals, routed at
+                  # customers/:id)
     components/   # shared table / form / modal / status-badge set —
-                  # build FIRST, reuse everywhere
-    App.jsx       # routes + auth gate (fetches /api/auth/me on load)
+                  # build FIRST, reuse everywhere; plus StatTile.jsx
+                  # (extracted from Reports.jsx), ErrorBoundary.jsx,
+                  # ChangePasswordModal.jsx
+    context/      # AuthContext, EnumsContext, and ToastContext
+                  # (ToastProvider + useToast(), success/error variants)
+    lib/          # format.js, plus csv.js (toCsv/downloadCsv, RFC 4180)
+    App.jsx       # routes + auth gate (fetches /api/auth/me on load);
+                  # provider nesting is AuthProvider > EnumsProvider >
+                  # ToastProvider > ErrorBoundary > AppRoutes (a render
+                  # error below ErrorBoundary can't take the toast stack
+                  # down with it)
 ```
 
 Vite dev proxy: `/api` → `http://localhost:3000`. UI dropdowns populate from
 `GET /api/enums` — never hard-code enum values in the client (ADR-0004).
-Reports render with Recharts following the dataviz skill guidance.
+Reports render with Recharts following the dataviz skill guidance, and
+export their on-screen columns to CSV client-side (no server change).
 
 ---
 
@@ -294,4 +316,5 @@ Reports render with Recharts following the dataviz skill guidance.
 | penalties | Late_Penalties (resolution only) | PRD §5.9 |
 | settings | Settings | PRD §5.11 |
 | reports | — (read-only) | PRD §5.12, ADR-0010 |
+| dashboard | — (read-only) | ADR-0009 |
 ```

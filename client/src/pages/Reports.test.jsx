@@ -270,4 +270,26 @@ describe('Reports page', () => {
     expect(screen.getByText('ZERO-001')).toBeInTheDocument();
     expect(screen.queryByText('Doe, Jane')).not.toBeInTheDocument();
   });
+
+  it('Download CSV is disabled with no data and triggers a download once rows load', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:mock-url');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(screen.getByRole('button', { name: 'Download CSV' })).toBeDisabled();
+
+    await screen.findAllByText('Doe, Jane');
+    expect(screen.getByRole('button', { name: 'Download CSV' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
 });

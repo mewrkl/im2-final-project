@@ -13,6 +13,7 @@ import MoneyInput from './form/MoneyInput.jsx';
 import TextArea from './form/TextArea.jsx';
 import FormActions from './form/FormActions.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 
 // Mirrors the server's rental-state guard (deposits.service.js):
 // a Held deposit can only be resolved once its rental is no longer "still
@@ -39,6 +40,7 @@ function Detail({ label, children }) {
  */
 export default function DepositResolveModal({ depositId, open, onClose, onResolved }) {
   const enums = useEnums();
+  const { showToast } = useToast();
   // depositStatus ENUM minus 'Held' (ADR-0004 — 'Held' is the starting
   // state, not a resolve target; server-side mirror in
   // deposits.service.js's RESOLVE_TARGETS). [] while enums are loading.
@@ -108,6 +110,7 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
         body.notes = notes.trim();
       }
       await resolveDeposit(depositId, body);
+      showToast(`Deposit marked ${status}`);
       onResolved?.();
       onClose?.();
     } catch (err) {

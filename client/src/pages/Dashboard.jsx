@@ -1,17 +1,119 @@
-import { useAuth } from '../context/AuthContext.jsx';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { getDashboard } from '../api/dashboard.js';
+import { ApiError } from '../api/client.js';
+import { formatMoney, formatDate } from '../lib/format.js';
+import Table from '../components/Table.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import StatTile from '../components/StatTile.jsx';
+import Spinner from '../components/Spinner.jsx';
+import Button from '../components/Button.jsx';
+
+const DUE_TODAY_COLUMNS = [
+  { key: 'rental_id', header: 'ID', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'customer_name', header: 'Customer' },
+  { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
+  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'item_count', header: 'Items', align: 'center' },
+  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
+];
+
+const OVERDUE_COLUMNS = [
+  ...DUE_TODAY_COLUMNS.slice(0, 3),
+  {
+    key: 'days_overdue',
+    header: 'Days overdue',
+    align: 'center',
+    render: (row) => <span className="font-semibold text-red-700">{row.days_overdue}</span>,
+  },
+  ...DUE_TODAY_COLUMNS.slice(3),
+];
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const result = await getDashboard();
+      setData(result);
+    } catch (err) {
+      setLoadError(err instanceof ApiError ? err.message : 'Could not load the dashboard. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-8 shadow-card">
-      <p className="text-sm font-medium text-accent-600">Welcome back</p>
-      <h2 className="mt-1 text-2xl font-bold text-gray-900">{user?.full_name}</h2>
-      <p className="mt-1 text-sm text-gray-500">{user?.role} at GGF Rentals</p>
-      <p className="mt-6 max-w-xl text-sm text-gray-500">
-        GGF Rentals keeps your photography equipment, customers, and rentals in one place. Use the
-        sidebar to get started.
-      </p>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg font-semibold text-gray-900">Dashboard</h1>
+          <p className="mt-0.5 text-sm text-gray-500">Today's operational snapshot.</p>
+        </div>
+        <Button variant="primary" onClick={() => navigate('/rentals/new')}>
+          New Rental
+        </Button>
+      </div>
+
+      {/* Owner requirement: a fetch failure always shows this explicit banner
+          — never a blank/empty-looking page. */}
+      {loadError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {loadError}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <Spinner size="lg" />
+        </div>
+      ) : (
+        data && (
+          <>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <StatTile label="Active rentals" value={data.stats.active_rentals} />
+              <StatTile
+                label="Overdue"
+                value={data.stats.overdue_rentals}
+                tone={data.stats.overdue_rentals > 0 ? 'alert' : 'default'}
+              />
+              <StatTile label="Available units" value={data.stats.available_units} />
+              <StatTile label="Held deposits" value={formatMoney(data.stats.held_deposit_total)} />
+            </div>
+
+            <div>
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Due today</h2>
+              <Table
+                columns={DUE_TODAY_COLUMNS}
+                rows={data.due_today}
+                rowKey="rental_id"
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                emptyMessage="No rentals due back today."
+              />
+            </div>
+
+            <div>
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Overdue</h2>
+              <Table
+                columns={OVERDUE_COLUMNS}
+                rows={data.overdue}
+                rowKey="rental_id"
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                emptyMessage="No overdue rentals right now."
+              />
+            </div>
+          </>
+        )
+      )}
     </div>
   );
 }

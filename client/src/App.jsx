@@ -1,12 +1,15 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { EnumsProvider } from './context/EnumsContext.jsx';
+import { ToastProvider } from './context/ToastContext.jsx';
 import Layout from './components/Layout.jsx';
 import RequireAdmin from './components/RequireAdmin.jsx';
 import Spinner from './components/Spinner.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Customers from './pages/Customers.jsx';
+import CustomerDetail from './pages/CustomerDetail.jsx';
 import Categories from './pages/Categories.jsx';
 import Inventory from './pages/Inventory.jsx';
 import Rentals from './pages/Rentals.jsx';
@@ -44,6 +47,7 @@ function AppRoutes() {
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="customers" element={<Customers />} />
+        <Route path="customers/:id" element={<CustomerDetail />} />
         <Route path="categories" element={<Categories />} />
         <Route path="inventory" element={<Inventory />} />
         <Route path="rentals" element={<Rentals />} />
@@ -87,7 +91,11 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <EnumsProvider>
-          <AppRoutes />
+          <ToastProvider>
+            <ErrorBoundary>
+              <AppRoutes />
+            </ErrorBoundary>
+          </ToastProvider>
         </EnumsProvider>
       </AuthProvider>
     </BrowserRouter>

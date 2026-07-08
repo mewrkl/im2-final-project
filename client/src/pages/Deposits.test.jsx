@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Deposits from './Deposits.jsx';
 import * as depositsApi from '../api/deposits.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/deposits.js', () => ({
   listDeposits: vi.fn(),
@@ -72,9 +73,11 @@ const SUGGESTION = {
 function renderPage() {
   return render(
     <MemoryRouter>
-      <EnumsContext.Provider value={ENUMS}>
-        <Deposits />
-      </EnumsContext.Provider>
+      <ToastProvider>
+        <EnumsContext.Provider value={ENUMS}>
+          <Deposits />
+        </EnumsContext.Provider>
+      </ToastProvider>
     </MemoryRouter>,
   );
 }
