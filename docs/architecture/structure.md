@@ -171,7 +171,7 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 | **maintenance** | S: `GET /api/maintenance?status=&inventory=` · `POST /api/maintenance` (flips unit → Under Maintenance) · `GET /api/maintenance/:id` · `PATCH /api/maintenance/:id/status` (→ Completed reverts unit → Available) |
 | **penalties** | S: `GET /api/penalties?status=` · `GET /api/penalties/:id` · `POST /api/penalties/:id/resolve` (`{status:'Resolved', resolution_method}` or `{status:'Waived'}`). *Created Pending inside the late-return txn — no standalone POST.* |
 | **settings** | A: `GET /api/settings` · `PUT /api/settings` |
-| **reports** | A: `GET /api/reports/rental-history?start=&end=&category=&customer=` ★ · `/equipment-utilization?start=&end=` → `{perUnit, perCategory}` · `/deposit-summary?start=&end=` · `/maintenance-cost?start=&end=` → `{perUnit, perCategory}` · `/penalty-collection?start=&end=` → `{detail, rollup}` (ADR-0010) |
+| **reports** | A: `GET /api/reports/rental-history?start=&end=&category=&customer=&unit=` ★ · `/equipment-utilization?start=&end=` → `{perUnit, perCategory}` · `/deposit-summary?start=&end=` · `/maintenance-cost?start=&end=` → `{perUnit, perCategory}` · `/penalty-collection?start=&end=` → `{detail, rollup}` (ADR-0010) |
 
 ### 3.1 The two write-flows builders must NOT invent
 

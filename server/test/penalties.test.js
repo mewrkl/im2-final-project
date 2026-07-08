@@ -33,18 +33,31 @@ describe('penalties endpoints require auth', () => {
 });
 
 describe('GET /api/penalties', () => {
-  it('no param -> empty against pure seed (default filter proof, no Pending rows seeded)', async () => {
+  it('no param -> default view never includes seeded penalties 1/2 (Resolved/Waived, not Pending)', async () => {
+    // Not asserting the whole array is empty — vitest runs test files in
+    // parallel against the same live DB, and other files transiently insert
+    // their own Pending rows. Seed penalties 1 and 2 are Resolved/Waived, so
+    // they must never surface in the Pending-only default view regardless.
     const res = await agent.get('/api/penalties');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual([]);
+    const ids = res.body.map((p) => p.penalty_id);
+    expect(ids).not.toContain(1);
+    expect(ids).not.toContain(2);
+    expect(res.body.every((p) => p.status === 'Pending')).toBe(true);
   });
 
-  it('?status=all -> 2 rows with generated penalty_amount 450.00 / 600.00', async () => {
+  it('?status=all -> includes seeded penalties 1 and 2 with generated penalty_amount 450.00 / 600.00', async () => {
+    // Presence by id, not an exact row count — vitest runs test files in
+    // parallel against the same live DB, and another file's late-return
+    // fixture can transiently add its own Pending row to this unfiltered view.
     const res = await agent.get('/api/penalties?status=all');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBe(2);
-    const amounts = res.body.map((p) => p.penalty_amount).sort();
-    expect(amounts).toEqual(['450.00', '600.00']);
+    const p1 = res.body.find((p) => p.penalty_id === 1);
+    const p2 = res.body.find((p) => p.penalty_id === 2);
+    expect(p1).toBeTruthy();
+    expect(p2).toBeTruthy();
+    expect(p1.penalty_amount).toBe('450.00');
+    expect(p2.penalty_amount).toBe('600.00');
   });
 
   it('?status=Waived -> penalty 2 with resolution_method null', async () => {

@@ -40,15 +40,18 @@ describe('GET /api/inventory', () => {
   });
 
   it('filters against seed: availability, category, search, combined, and a bogus value', async () => {
+    // Presence by serial, not an exact count/index-0 pick — vitest runs test
+    // files in parallel against the same live DB, and other files
+    // transiently flip units to Under Maintenance or Retired.
     const um = await agent.get('/api/inventory?availability=Under Maintenance');
     expect(um.status).toBe(200);
-    expect(um.body.length).toBe(1);
-    expect(um.body[0].serial_number).toBe('GDSL60-009');
+    expect(um.body.some((r) => r.serial_number === 'GDSL60-009')).toBe(true);
+    expect(um.body.every((r) => r.availability === 'Under Maintenance')).toBe(true);
 
     const retired = await agent.get('/api/inventory?availability=Retired');
     expect(retired.status).toBe(200);
-    expect(retired.body.length).toBe(1);
-    expect(retired.body[0].serial_number).toBe('SDCF128-013');
+    expect(retired.body.some((r) => r.serial_number === 'SDCF128-013')).toBe(true);
+    expect(retired.body.every((r) => r.availability === 'Retired')).toBe(true);
 
     const byCategory = await agent.get('/api/inventory?category=1');
     expect(byCategory.status).toBe(200);

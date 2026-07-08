@@ -48,11 +48,18 @@ describe('deposits endpoints require auth', () => {
 });
 
 describe('GET /api/deposits', () => {
-  it('no param -> exactly the Held deposits (1, 2), oldest first, with customer_name + rental_status', async () => {
+  it('seeded deposits 1 and 2 (both Held) are present, oldest first; every default-view row is Held', async () => {
+    // Scoped to ids 1/2 rather than the exact global list — vitest runs
+    // test files in parallel against the same live DB, and any other file's
+    // checkout creates its own Held deposit alongside these.
     const res = await agent.get('/api/deposits');
     expect(res.status).toBe(200);
-    expect(res.body.map((d) => d.deposit_id).sort((a, b) => a - b)).toEqual([1, 2]);
     expect(res.body.every((d) => d.status === 'Held')).toBe(true);
+
+    const ids = res.body.map((d) => d.deposit_id);
+    expect(ids).toContain(1);
+    expect(ids).toContain(2);
+    expect(ids.indexOf(1)).toBeLessThan(ids.indexOf(2));
 
     const dep1 = res.body.find((d) => d.deposit_id === 1);
     expect(dep1.customer_name).toBeTruthy();
