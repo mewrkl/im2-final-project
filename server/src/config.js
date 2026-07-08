@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 // Single reader of process.env in the whole server (structure.md §5).
 // Every other module imports `config` instead of touching process.env directly.
 
@@ -25,6 +27,10 @@ const config = Object.freeze({
     secret: process.env.SESSION_SECRET || 'change-me-in-dev',
   }),
   govIdHashKey: process.env.GOV_ID_HASH_KEY,
+  // CLIENT_DIST is a test seam only (lets prodServe.test.js point at a fixture
+  // dir instead of the real build) — not documented in .env.example.
+  clientDist: process.env.CLIENT_DIST
+    || fileURLToPath(new URL('../../client/dist', import.meta.url)),
 });
 
 export default config;

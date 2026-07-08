@@ -9,11 +9,11 @@ full spec and `db/data-dictionary.md` for the schema reference.
 
 ## Prerequisites
 
-- Node.js (LTS)
+- Node.js 20+ (LTS)
 - MySQL **>= 8.0.16** (required so `CHECK` constraints are enforced, not
   silently parsed and ignored)
 
-## Setup (tested)
+## Setup — database
 
 1. Create the database:
    ```
@@ -38,7 +38,46 @@ process and corrupts the same data even with the flag set). See
 
 Both `schema.sql` and `seed.sql` are idempotent/re-runnable.
 
-## Running the app
+## Setup — configuration
+
+From `server/`, copy the example environment file:
+
+```
+copy .env.example .env
+```
+
+- If your local MySQL `root` account has a password, set `DB_PASSWORD` in
+  `.env` (the example assumes a passwordless local root).
+- Optionally regenerate `GOV_ID_HASH_KEY` with a fresh random value:
+  ```
+  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  ```
+  and paste the output in as `GOV_ID_HASH_KEY`.
+- No `NODE_ENV` edit is needed — `.env.example` already defaults to
+  `production`, which is what the next section runs.
+
+## Build & run (production)
+
+1. Build the client (from `client/`):
+   ```
+   npm install
+   npm run build
+   ```
+2. Start the server (from `server/`):
+   ```
+   npm install
+   npm start
+   ```
+3. Open `http://localhost:3000` and log in with one of the credentials below.
+
+This single process serves both the API and the built SPA on port 3000.
+Deep links (e.g. `http://localhost:3000/reports`) can be opened or refreshed
+directly — the server falls back to the SPA for any non-API route.
+
+## Development mode
+
+For live-reloading the client during development, set `NODE_ENV=development`
+in `server/.env`, then run the API and client in two separate terminals:
 
 1. Start the API (from `server/`):
    ```
@@ -46,7 +85,7 @@ Both `schema.sql` and `seed.sql` are idempotent/re-runnable.
    npm run dev
    ```
    Boots on `http://localhost:3000`; fails fast if `.env` is missing
-   `GOV_ID_HASH_KEY` or the DB vars (copy `.env.example` to `.env` first).
+   `GOV_ID_HASH_KEY` or the DB vars.
 2. Start the client (from `client/`, separate terminal):
    ```
    npm install
@@ -55,7 +94,7 @@ Both `schema.sql` and `seed.sql` are idempotent/re-runnable.
    Opens on `http://localhost:5173`, proxying `/api/*` to port 3000.
 3. Open `http://localhost:5173` and log in with one of the credentials below.
 
-## Dev login credentials (seed data)
+## Login credentials (seed data)
 
 | Username | Password | Role | Notes |
 |---|---|---|---|

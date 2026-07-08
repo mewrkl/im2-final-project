@@ -238,9 +238,11 @@ Wrong order shadows API 404s with index.html. `app.js` never calls
   (`DATEDIFF`, `CURDATE`, `GREATEST(…, 1)`); no JS `Date` arithmetic
   (ADR-0006).
 - **Session cookie:** `httpOnly: true`, `sameSite: 'lax'`,
-  `secure: config.isProd` — a `secure` cookie over dev http silently breaks
-  login (ADR-0002). Session store gets its own callback-style options object,
-  never the promise pool (ADR-0003).
+  `secure: 'auto'` — Secure only over actual TLS; production here is
+  plain-HTTP localhost, where a hard `secure: true` cookie is silently
+  dropped and login breaks (ADR-0002 as amended 2026-07-08). Session store
+  gets its own callback-style options object, never the promise pool
+  (ADR-0003).
 - **Passwords:** `bcryptjs`, cost 10 — matches the seeded `$2b$10$` hashes; do
   not change cost without re-seeding (ADR-0002).
 - **Generated column:** never name `Late_Penalties.penalty_amount` in

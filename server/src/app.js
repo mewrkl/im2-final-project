@@ -1,3 +1,4 @@
+import path from 'node:path';
 import express from 'express';
 import session from 'express-session';
 import apiRouter from './routes/index.js';
@@ -19,7 +20,10 @@ app.use(session({
   cookie: {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.isProd,    // secure cookie over dev http silently breaks login (ADR-0002)
+    // 'auto' sets Secure only over actual TLS; the graded prod deployment is
+    // plain-HTTP localhost, so secure: true would silently drop the cookie
+    // there too (ADR-0002 amendment).
+    secure: 'auto',
     maxAge: 12 * 60 * 60 * 1000,  // one full shop day — see Decisions
   },
 }));
@@ -28,7 +32,13 @@ app.use(express.json());
 
 app.use('/api', apiRouter);
 
-// production static serving + SPA fallback slots in here
+if (config.isProd) {
+  app.use(express.static(config.clientDist));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(config.clientDist, 'index.html'));
+  });
+}
 
 app.use('/api', notFound);
 

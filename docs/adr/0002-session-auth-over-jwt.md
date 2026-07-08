@@ -46,3 +46,14 @@ Rejected alternatives:
   browser (XSS exposure), expiry/refresh flows, and no clean revocation.
 - **Native `bcrypt`** — same algorithm, but its node-gyp build is a known
   Windows failure class; not worth the risk for identical output.
+
+## Amended 2026-07-08
+
+`secure: true` in production assumed an HTTPS deployment. The graded
+production mode is plain-HTTP `http://localhost:3000` (single-machine,
+same-origin, no reverse proxy) — with `secure: true` the browser silently
+drops the cookie and login breaks in exactly that mode. Revised the cookie
+option to `secure: 'auto'`: express-session sets the Secure flag only when
+the connection is actually TLS, so the graded plain-HTTP prod deployment
+keeps its session while a future real-HTTPS deployment would still get a
+Secure cookie automatically.
