@@ -1,0 +1,497 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import {
+  rentalHistory,
+  equipmentUtilization,
+  depositSummary,
+  maintenanceCost,
+  penaltyCollection,
+} from '../api/reports.js';
+import { listCustomers } from '../api/customers.js';
+import { listCategories } from '../api/categories.js';
+import { listInventory } from '../api/inventory.js';
+import { ApiError } from '../api/client.js';
+import { formatMoney, formatDate } from '../lib/format.js';
+import Table from '../components/Table.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import Spinner from '../components/Spinner.jsx';
+import Button from '../components/Button.jsx';
+import Field from '../components/form/Field.jsx';
+import Select from '../components/form/Select.jsx';
+import TextInput from '../components/form/TextInput.jsx';
+import EmptyState from '../components/EmptyState.jsx';
+
+const TABS = [
+  { key: 'rental-history', label: 'Rental History' },
+  { key: 'utilization', label: 'Equipment Utilization' },
+  { key: 'deposits', label: 'Deposit Summary' },
+  { key: 'maintenance', label: 'Maintenance Cost' },
+  { key: 'penalties', label: 'Penalty Collection' },
+];
+
+const FETCHERS = {
+  'rental-history': ({ start, end, customer, category, unit }) => rentalHistory({ start, end, customer, category, unit }),
+  utilization: ({ start, end }) => equipmentUtilization({ start, end }),
+  deposits: ({ start, end }) => depositSummary({ start, end }),
+  maintenance: ({ start, end }) => maintenanceCost({ start, end }),
+  penalties: ({ start, end }) => penaltyCollection({ start, end }),
+};
+
+function localIsoDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// Last-90-days window, computed on the LOCAL calendar (getFullYear /
+// getMonth / getDate) — never toISOString(), which reports the UTC
+// calendar and lags a day behind the DB's CURDATE() during the
+// early-morning UTC+8 window.
+export function defaultDateRange() {
+  const end = new Date();
+  const start = new Date();
+  start.setDate(start.getDate() - 90);
+  return { start: localIsoDate(start), end: localIsoDate(end) };
+}
+
+function dash(value) {
+  return value ? value : <span className="text-gray-400">—</span>;
+}
+
+function statusOrDash(value) {
+  return value ? <StatusBadge value={value} /> : <span className="text-gray-400">—</span>;
+}
+
+const axisMoneyFormatter = new Intl.NumberFormat('en-PH', {
+  style: 'currency',
+  currency: 'PHP',
+  maximumFractionDigits: 0,
+});
+
+function ChartTooltip({ active, payload, label, valueLabel }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
+      <p className="font-medium text-gray-900">{label}</p>
+      <p className="text-gray-600">
+        {valueLabel}: <span className="font-semibold text-gray-900">{formatMoney(payload[0].value)}</span>
+      </p>
+    </div>
+  );
+}
+
+// One bar chart shape shared by both per-category money reports (revenue,
+// maintenance cost) so the two charts read as one visual system: single
+// accent-hued series (no legend needed for one series), thin capped bars,
+// recessive gridlines, a hover tooltip carrying the exact value.
+function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
+  const chartData = data.map((row) => ({ ...row, [yKey]: Number(row[yKey]) }));
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card">
+      <h3 className="mb-3 text-sm font-semibold text-gray-900">{title}</h3>
+      <ResponsiveContainer width="100%" height={260}>
+        <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+          <CartesianGrid vertical={false} stroke="#e2e8f0" />
+          <XAxis dataKey={xKey} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tick={{ fontSize: 12, fill: '#64748b' }} />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={72}
+            tick={{ fontSize: 12, fill: '#64748b' }}
+            tickFormatter={(v) => axisMoneyFormatter.format(v)}
+          />
+          <Tooltip content={<ChartTooltip valueLabel={valueLabel} />} cursor={{ fill: '#f1f5f9' }} />
+          <Bar dataKey={yKey} fill="#2955c7" radius={[4, 4, 0, 0]} maxBarSize={24} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function StatTile({ label, value }) {
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card">
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p>
+      <p className="mt-1 text-lg font-semibold text-gray-900">{value}</p>
+    </div>
+  );
+}
+
+function RentalHistoryView({ rows }) {
+  if (rows.length === 0) {
+    return <EmptyState title="No rentals in this range" message="Adjust the filters and try again." />;
+  }
+  const columns = [
+    { key: 'rental_id', header: 'Rental', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+    { key: 'customer_name', header: 'Customer' },
+    { key: 'staff_name', header: 'Staff' },
+    { key: 'rental_date', header: 'Rental date', render: (row) => formatDate(row.rental_date) },
+    { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
+    { key: 'actual_return_date', header: 'Actual return', render: (row) => formatDate(row.actual_return_date) },
+    { key: 'expected_duration_days', header: 'Days', align: 'center' },
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+    { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
+    { key: 'deposit_status', header: 'Deposit status', render: (row) => statusOrDash(row.deposit_status) },
+    { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
+    { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.deposit_refund_amount) },
+  ];
+  return <Table columns={columns} rows={rows} rowKey="rental_id" />;
+}
+
+function UtilizationView({ data }) {
+  const { perUnit, perCategory } = data;
+  if (perUnit.length === 0 && perCategory.length === 0) {
+    return <EmptyState title="No utilization in this range" message="Adjust the filters and try again." />;
+  }
+  const columns = [
+    { key: 'serial_number', header: 'Serial' },
+    { key: 'model', header: 'Model' },
+    { key: 'category', header: 'Category' },
+    { key: 'times_rented', header: 'Times rented', align: 'center' },
+    { key: 'revenue', header: 'Revenue', align: 'right', render: (row) => formatMoney(row.revenue) },
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      {perCategory.length > 0 && (
+        <CategoryBarChart title="Revenue per category" data={perCategory} xKey="category" yKey="revenue" valueLabel="Revenue" />
+      )}
+      <Table columns={columns} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+    </div>
+  );
+}
+
+function DepositSummaryView({ rows }) {
+  if (rows.length === 0) {
+    return <EmptyState title="No deposits in this range" message="Adjust the filters and try again." />;
+  }
+  const totals = rows.reduce(
+    (acc, row) => ({
+      count: acc.count + Number(row.deposit_count),
+      held: acc.held + Number(row.total_held_amount),
+      refunded: acc.refunded + Number(row.total_refunded_amount),
+      retained: acc.retained + Number(row.total_retained_amount),
+    }),
+    { count: 0, held: 0, refunded: 0, retained: 0 },
+  );
+  const columns = [
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+    { key: 'deposit_count', header: 'Count', align: 'center' },
+    { key: 'total_held_amount', header: 'Held', align: 'right', render: (row) => formatMoney(row.total_held_amount) },
+    { key: 'total_refunded_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.total_refunded_amount) },
+    { key: 'total_retained_amount', header: 'Retained', align: 'right', render: (row) => formatMoney(row.total_retained_amount) },
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatTile label="Deposits" value={totals.count} />
+        <StatTile label="Total held" value={formatMoney(totals.held)} />
+        <StatTile label="Total refunded" value={formatMoney(totals.refunded)} />
+        <StatTile label="Total retained" value={formatMoney(totals.retained)} />
+      </div>
+      <Table columns={columns} rows={rows} rowKey="status" />
+    </div>
+  );
+}
+
+function MaintenanceCostView({ data }) {
+  const { perUnit, perCategory } = data;
+  if (perUnit.length === 0 && perCategory.length === 0) {
+    return <EmptyState title="No maintenance activity in this range" message="Adjust the filters and try again." />;
+  }
+  const columns = [
+    { key: 'serial_number', header: 'Serial' },
+    { key: 'model', header: 'Model' },
+    { key: 'category', header: 'Category' },
+    { key: 'log_count', header: 'Logs', align: 'center' },
+    { key: 'total_cost', header: 'Total cost', align: 'right', render: (row) => formatMoney(row.total_cost) },
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      {perCategory.length > 0 && (
+        <CategoryBarChart title="Cost per category" data={perCategory} xKey="category" yKey="total_cost" valueLabel="Cost" />
+      )}
+      <Table columns={columns} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+    </div>
+  );
+}
+
+function PenaltyCollectionView({ data }) {
+  const { detail, rollup } = data;
+  if (detail.length === 0 && rollup.length === 0) {
+    return <EmptyState title="No penalties in this range" message="Adjust the filters and try again." />;
+  }
+  const totalCount = rollup.reduce((sum, row) => sum + Number(row.penalty_count), 0);
+  const totalAmount = rollup.reduce((sum, row) => sum + Number(row.total_penalty_amount), 0);
+  const byStatus = new Map();
+  rollup.forEach((row) => {
+    byStatus.set(row.status, (byStatus.get(row.status) ?? 0) + Number(row.penalty_count));
+  });
+
+  // Table keys rows by a single field; rollup has no natural single-column
+  // key (its identity is status + resolution_method), so give each row a
+  // synthetic one for the table only.
+  const rollupRows = rollup.map((row, index) => ({ ...row, _rollup_key: `${row.status}-${row.resolution_method ?? 'none'}-${index}` }));
+
+  const rollupColumns = [
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+    { key: 'resolution_method', header: 'Resolution method', render: (row) => dash(row.resolution_method) },
+    { key: 'penalty_count', header: 'Count', align: 'center' },
+    { key: 'total_penalty_amount', header: 'Total amount', align: 'right', render: (row) => formatMoney(row.total_penalty_amount) },
+  ];
+  const detailColumns = [
+    { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
+    { key: 'rental_id', header: 'Rental', render: (row) => `#${row.rental_id}` },
+    { key: 'customer_name', header: 'Customer' },
+    { key: 'days_overdue', header: 'Days overdue', align: 'center' },
+    { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_penalty_rate) },
+    { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+    { key: 'resolution_method', header: 'Method', render: (row) => dash(row.resolution_method) },
+    { key: 'assessed_at', header: 'Assessed', render: (row) => formatDate(row.assessed_at) },
+  ];
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatTile label="Total penalties" value={totalCount} />
+        <StatTile label="Total amount" value={formatMoney(totalAmount)} />
+        {[...byStatus.entries()].map(([status, count]) => (
+          <StatTile key={status} label={status} value={count} />
+        ))}
+      </div>
+      <div>
+        <h3 className="mb-2 text-sm font-semibold text-gray-900">By status &amp; resolution</h3>
+        <Table columns={rollupColumns} rows={rollupRows} rowKey="_rollup_key" emptyMessage="No penalties in this range." />
+      </div>
+      <div>
+        <h3 className="mb-2 text-sm font-semibold text-gray-900">Detail</h3>
+        <Table columns={detailColumns} rows={detail} rowKey="penalty_id" emptyMessage="No penalties in this range." />
+      </div>
+    </div>
+  );
+}
+
+export default function Reports() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const fallbackRange = useMemo(() => defaultDateRange(), []);
+
+  const [activeTab] = useState(() => {
+    const fromUrl = searchParams.get('tab');
+    return TABS.some((t) => t.key === fromUrl) ? fromUrl : TABS[0].key;
+  });
+  const [tab, setTab] = useState(activeTab);
+
+  const [applied, setApplied] = useState(() => ({
+    start: searchParams.get('start') || fallbackRange.start,
+    end: searchParams.get('end') || fallbackRange.end,
+    customer: searchParams.get('customer') || '',
+    category: searchParams.get('category') || '',
+    unit: searchParams.get('unit') || '',
+  }));
+  const [draft, setDraft] = useState(applied);
+
+  const [customers, setCustomers] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [units, setUnits] = useState([]);
+
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    listCustomers().then(setCustomers).catch(() => setCustomers([]));
+    listCategories().then(setCategories).catch(() => setCategories([]));
+    listInventory().then(setUnits).catch(() => setUnits([]));
+  }, []);
+
+  function syncSearchParams(nextTab, filters) {
+    const next = new URLSearchParams();
+    next.set('tab', nextTab);
+    next.set('start', filters.start);
+    next.set('end', filters.end);
+    if (nextTab === 'rental-history') {
+      if (filters.customer) next.set('customer', filters.customer);
+      if (filters.category) next.set('category', filters.category);
+      if (filters.unit) next.set('unit', filters.unit);
+    }
+    setSearchParams(next);
+  }
+
+  // Keep the URL in sync with the initial state on first render, so a
+  // refresh with no interaction still round-trips the default range.
+  useEffect(() => {
+    syncSearchParams(tab, applied);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Monotonic request id — guards against a slow request (rental-history's
+  // markOverdue flip makes it the heaviest of the five) landing after a
+  // faster, later request already committed a different tab's data. Every
+  // write below (data, error, and the loading flag) checks this id is still
+  // the latest before touching state, so a stale response is discarded
+  // instead of painting over a newer tab's render or crashing on a shape
+  // mismatch.
+  const requestIdRef = useRef(0);
+
+  const load = useCallback(async (activeTabKey, filters) => {
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setLoadError('');
+    // Clear the previous tab's data immediately — its shape (array vs.
+    // {perUnit,perCategory} vs. {detail,rollup}) doesn't match the
+    // incoming tab's view until the new response lands.
+    setData(null);
+    try {
+      const result = await FETCHERS[activeTabKey]({
+        start: filters.start,
+        end: filters.end,
+        customer: filters.customer || undefined,
+        category: filters.category || undefined,
+        unit: filters.unit || undefined,
+      });
+      if (requestIdRef.current !== requestId) return; // superseded by a newer tab/filter change
+      setData(result);
+    } catch (err) {
+      if (requestIdRef.current !== requestId) return;
+      setLoadError(err instanceof ApiError ? err.message : 'Could not load this report. Please try again.');
+    } finally {
+      if (requestIdRef.current === requestId) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(tab, applied);
+  }, [load, tab, applied]);
+
+  const rangeInvalid = Boolean(draft.start) && Boolean(draft.end) && draft.start > draft.end;
+  const applyDisabled = !draft.start || !draft.end || rangeInvalid;
+
+  function handleApply() {
+    if (applyDisabled) return;
+    setApplied(draft);
+    syncSearchParams(tab, draft);
+  }
+
+  function handleTabChange(nextTab) {
+    // Clear data in the same commit that switches the tab — otherwise React
+    // can paint one frame with the new tab's view reading the previous
+    // tab's (differently shaped) data before the load effect gets a chance
+    // to null it out.
+    setData(null);
+    setTab(nextTab);
+    syncSearchParams(nextTab, applied);
+  }
+
+  const customerOptions = customers.map((c) => ({ value: c.customer_id, label: `${c.last_name}, ${c.first_name}` }));
+  const categoryOptions = categories.map((c) => ({ value: c.category_id, label: c.name }));
+  const unitOptions = units.map((u) => ({
+    value: u.inventory_id,
+    label: `${u.serial_number} — ${u.brand ? `${u.brand} ` : ''}${u.model}`,
+  }));
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div>
+        <h1 className="text-lg font-semibold text-gray-900">Reports</h1>
+        <p className="mt-0.5 text-sm text-gray-500">Rental, utilization, deposit, maintenance, and penalty activity.</p>
+      </div>
+
+      <div className="flex flex-wrap gap-1 border-b border-gray-200">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => handleTabChange(t.key)}
+            className={`rounded-t-md px-3 py-2 text-sm font-medium transition-colors ${
+              tab === t.key ? 'border-b-2 border-accent-600 text-accent-700' : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-card sm:flex-row sm:flex-wrap sm:items-end">
+        <div className="w-full sm:w-44">
+          <Field label="Start date" required>
+            <TextInput type="date" value={draft.start} onChange={(e) => setDraft((d) => ({ ...d, start: e.target.value }))} />
+          </Field>
+        </div>
+        <div className="w-full sm:w-44">
+          <Field label="End date" required>
+            <TextInput type="date" value={draft.end} onChange={(e) => setDraft((d) => ({ ...d, end: e.target.value }))} />
+          </Field>
+        </div>
+
+        {tab === 'rental-history' && (
+          <>
+            <div className="w-full sm:w-48">
+              <Field label="Customer">
+                <Select
+                  options={customerOptions}
+                  placeholder="All customers"
+                  value={draft.customer}
+                  onChange={(e) => setDraft((d) => ({ ...d, customer: e.target.value }))}
+                />
+              </Field>
+            </div>
+            <div className="w-full sm:w-48">
+              <Field label="Category">
+                <Select
+                  options={categoryOptions}
+                  placeholder="All categories"
+                  value={draft.category}
+                  onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}
+                />
+              </Field>
+            </div>
+            <div className="w-full sm:w-48">
+              <Field label="Unit">
+                <Select
+                  options={unitOptions}
+                  placeholder="All units"
+                  value={draft.unit}
+                  onChange={(e) => setDraft((d) => ({ ...d, unit: e.target.value }))}
+                />
+              </Field>
+            </div>
+          </>
+        )}
+
+        <Button variant="primary" onClick={handleApply} disabled={applyDisabled}>
+          Apply
+        </Button>
+
+        {rangeInvalid && (
+          <p role="alert" className="w-full text-sm text-red-600">
+            Start date must be on or before end date.
+          </p>
+        )}
+      </div>
+
+      {loadError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {loadError}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <Spinner size="lg" />
+        </div>
+      ) : (
+        data && (
+          <>
+            {tab === 'rental-history' && <RentalHistoryView rows={data} />}
+            {tab === 'utilization' && <UtilizationView data={data} />}
+            {tab === 'deposits' && <DepositSummaryView rows={data} />}
+            {tab === 'maintenance' && <MaintenanceCostView data={data} />}
+            {tab === 'penalties' && <PenaltyCollectionView data={data} />}
+          </>
+        )
+      )}
+    </div>
+  );
+}

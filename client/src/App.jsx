@@ -3,7 +3,6 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { EnumsProvider } from './context/EnumsContext.jsx';
 import Layout from './components/Layout.jsx';
 import RequireAdmin from './components/RequireAdmin.jsx';
-import ComingSoon from './components/ComingSoon.jsx';
 import Spinner from './components/Spinner.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -16,11 +15,10 @@ import RentalDetail from './pages/RentalDetail.jsx';
 import Deposits from './pages/Deposits.jsx';
 import Penalties from './pages/Penalties.jsx';
 import Maintenance from './pages/Maintenance.jsx';
+import Reports from './pages/Reports.jsx';
 import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
-
-const ADMIN_STUBS = [{ path: 'reports', name: 'Reports' }];
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -55,6 +53,14 @@ function AppRoutes() {
         <Route path="penalties" element={<Penalties />} />
         <Route path="maintenance" element={<Maintenance />} />
         <Route
+          path="reports"
+          element={
+            <RequireAdmin>
+              <Reports />
+            </RequireAdmin>
+          }
+        />
+        <Route
           path="staff"
           element={
             <RequireAdmin>
@@ -70,17 +76,6 @@ function AppRoutes() {
             </RequireAdmin>
           }
         />
-        {ADMIN_STUBS.map(({ path, name }) => (
-          <Route
-            key={path}
-            path={path}
-            element={
-              <RequireAdmin>
-                <ComingSoon moduleName={name} />
-              </RequireAdmin>
-            }
-          />
-        ))}
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
