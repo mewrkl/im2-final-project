@@ -140,9 +140,18 @@ describe('Reports page', () => {
     renderPage();
     await screen.findAllByText('Doe, Jane');
     ['Rental History', 'Equipment Utilization', 'Deposit Summary', 'Maintenance Cost', 'Penalty Collection'].forEach((label) => {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     });
     expect(reportsApi.rentalHistory).toHaveBeenCalled();
+  });
+
+  it('exposes tab semantics: a tablist container with aria-selected marking the active tab', async () => {
+    renderPage();
+    await screen.findAllByText('Doe, Jane');
+
+    expect(screen.getByRole('tablist')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Rental History' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Equipment Utilization' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('switching tabs calls the matching api function and hides the extra filters', async () => {
@@ -151,17 +160,17 @@ describe('Reports page', () => {
     await screen.findAllByText('Doe, Jane');
     expect(screen.getByLabelText('Customer')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
     await waitFor(() => expect(reportsApi.equipmentUtilization).toHaveBeenCalled());
     expect(screen.queryByLabelText('Customer')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Deposit Summary' }));
+    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
     await waitFor(() => expect(reportsApi.depositSummary).toHaveBeenCalled());
 
-    await user.click(screen.getByRole('button', { name: 'Maintenance Cost' }));
+    await user.click(screen.getByRole('tab', { name: 'Maintenance Cost' }));
     await waitFor(() => expect(reportsApi.maintenanceCost).toHaveBeenCalled());
 
-    await user.click(screen.getByRole('button', { name: 'Penalty Collection' }));
+    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
     await waitFor(() => expect(reportsApi.penaltyCollection).toHaveBeenCalled());
   });
 
@@ -206,11 +215,11 @@ describe('Reports page', () => {
     renderPage();
     await screen.findAllByText('Doe, Jane');
 
-    await user.click(screen.getByRole('button', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
     expect(await screen.findByText('ZERO-001')).toBeInTheDocument();
     expect(screen.getAllByText('Cameras').length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('button', { name: 'Deposit Summary' }));
+    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
     expect((await screen.findAllByText('Held')).length).toBeGreaterThan(0);
     expect(screen.getByText('Full Refund')).toBeInTheDocument();
   });
@@ -220,7 +229,7 @@ describe('Reports page', () => {
     renderPage();
     await screen.findAllByText('Doe, Jane');
 
-    await user.click(screen.getByRole('button', { name: 'Penalty Collection' }));
+    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
     await screen.findByText('#1');
     const dashes = screen.getAllByText('—');
     expect(dashes.length).toBeGreaterThan(0);
@@ -262,7 +271,7 @@ describe('Reports page', () => {
     await waitFor(() => expect(reportsApi.rentalHistory).toHaveBeenCalled());
 
     // The user switches to a fast tab before the slow one lands.
-    await user.click(screen.getByRole('button', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
     expect(await screen.findByText('ZERO-001')).toBeInTheDocument();
 
     // Now the stale rental-history request finally resolves. Without a

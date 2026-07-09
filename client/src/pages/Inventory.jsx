@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { listInventory, setUnitAvailability } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
+import { formatMoney } from '../lib/format.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
 import Table from '../components/Table.jsx';
@@ -19,8 +20,6 @@ import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import Select from '../components/form/Select.jsx';
 
-const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
-
 // Every availability ENUM value gets its own full section — the shop's
 // physical stock is small and bounded (unlike Rentals/Deposits/Penalties'
 // unbounded terminal history), so none of the four needs a preview->drill
@@ -32,12 +31,24 @@ export default function Inventory() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [categories, setCategories] = useState([]);
 
-  const [searchInput, setSearchInput] = useState('');
-  const [searchFilter, setSearchFilter] = useState('');
-  // Deep-link contract from the Dashboard "Available units" stat tile:
-  // ?availability=Available pre-selects the filter pill. Read once on mount.
+  // Deep-link contract from the sidebar's "Scan unit" lookup and the
+  // Dashboard "Available units" stat tile: ?search=<serial> / ?availability=
+  // pre-fill the search box / filter pill. Read once on mount.
+  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
+  const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
   const [filter, setFilterState] = useState(searchParams.get('availability') || '');
   const [categoryFilter, setCategoryFilter] = useState('');
+
+  // A scan while already sitting on /inventory doesn't remount the page —
+  // react-router just updates the existing route's search params — so the
+  // mount-only useState reads above miss it. Sync on every ?search= change.
+  useEffect(() => {
+    const paramSearch = searchParams.get('search');
+    if (paramSearch === null) return;
+    setSearchInput(paramSearch);
+    setSearchFilter(paramSearch.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // Mirrors Reports.jsx's round-trip idiom, scoped to only the availability
   // key so the category/search filters (kept local, not URL-backed here)
@@ -180,8 +191,8 @@ export default function Inventory() {
     { key: 'model', header: 'Model' },
     { key: 'brand', header: 'Brand', render: (row) => row.brand || <span className="text-gray-400">—</span> },
     { key: 'category_name', header: 'Category' },
-    { key: 'daily_rate', header: 'Daily rate', render: (row) => peso.format(Number(row.daily_rate)) },
-    { key: 'deposit_amount', header: 'Deposit', render: (row) => peso.format(Number(row.deposit_amount)) },
+    { key: 'daily_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_rate) },
+    { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
     {
       key: 'availability',
       header: 'Status',
@@ -206,6 +217,14 @@ export default function Inventory() {
   const rowClassName = (row) => (row.availability === 'Retired' ? 'opacity-60' : '');
   const showAll = filter === '';
 
+  // Carries the current filter state into the label-sheet route so the
+  // printed sheet matches exactly what's on screen (deep-linkable).
+  const labelSheetParams = new URLSearchParams();
+  if (filter) labelSheetParams.set('availability', filter);
+  if (categoryFilter) labelSheetParams.set('category', categoryFilter);
+  if (searchFilter) labelSheetParams.set('search', searchFilter);
+  const labelSheetQuery = labelSheetParams.toString();
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -213,9 +232,14 @@ export default function Inventory() {
           <h1 className="text-lg font-semibold text-gray-900">Inventory</h1>
           <p className="mt-0.5 text-sm text-gray-500">Every serialized unit and its current availability.</p>
         </div>
-        <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
-          New Unit
-        </Button>
+        <div className="flex gap-2">
+          <Link to={`/inventory/labels${labelSheetQuery ? `?${labelSheetQuery}` : ''}`}>
+            <Button variant="secondary">Print labels</Button>
+          </Link>
+          <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
+            New Unit
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-3">

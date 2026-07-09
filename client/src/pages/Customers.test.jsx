@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Customers from './Customers.jsx';
 import * as customersApi from '../api/customers.js';
+import { ApiError } from '../api/client.js';
 import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/customers.js', () => ({
@@ -112,5 +113,21 @@ describe('Customers page', () => {
       expect.objectContaining({ gov_id_type: '', gov_id_number: '' }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent('Changes saved');
+  });
+
+  it('shows a visible error in the confirm dialog when the activate/deactivate call fails, and keeps the dialog open', async () => {
+    const user = userEvent.setup();
+    customersApi.setCustomerActive.mockRejectedValue(new ApiError(500, 'Could not update this customer.'));
+    renderPage();
+
+    const row = (await screen.findByText('Reyes, Ana')).closest('tr');
+    await user.click(within(row).getByRole('button', { name: 'Deactivate' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate customer?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not update this customer.');
+    // Dialog stays open on failure so the staffer can retry.
+    expect(screen.getByRole('dialog', { name: 'Deactivate customer?' })).toBeInTheDocument();
   });
 });

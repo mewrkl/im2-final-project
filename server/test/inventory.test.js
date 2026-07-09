@@ -89,6 +89,51 @@ describe('GET /api/inventory', () => {
   });
 });
 
+describe('GET /api/inventory/by-serial/:serial', () => {
+  it('401 without a session', async () => {
+    const res = await request(app).get('/api/inventory/by-serial/CN-R6M2-001');
+    expect(res.status).toBe(401);
+  });
+
+  it('200 for a seeded serial -> full joined row shape matching GET /:id', async () => {
+    const res = await agent.get('/api/inventory/by-serial/CN-R6M2-001');
+    expect(res.status).toBe(200);
+    expect(res.body.serial_number).toBe('CN-R6M2-001');
+    expect(typeof res.body.inventory_id).toBe('number');
+    expect(typeof res.body.category_name).toBe('string');
+    expect(res.body.category_name.length).toBeGreaterThan(0);
+
+    const byId = await agent.get(`/api/inventory/${res.body.inventory_id}`);
+    expect(byId.status).toBe(200);
+    expect(byId.body).toEqual(res.body);
+  });
+
+  it('200 as Staff (requireAuth, not requireAdmin)', async () => {
+    const staffAgent = request.agent(app);
+    const login = await staffAgent.post('/api/auth/login').send({ username: 'jcruz', password: 'staff123' });
+    expect(login.status).toBe(200);
+
+    const res = await staffAgent.get('/api/inventory/by-serial/CN-R6M2-001');
+    expect(res.status).toBe(200);
+    expect(res.body.serial_number).toBe('CN-R6M2-001');
+  });
+
+  it('404 for an unknown serial (exact match, not prefix)', async () => {
+    const res = await agent.get('/api/inventory/by-serial/NO-SUCH-SERIAL-XYZ');
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'No unit with this serial number' });
+
+    // Exact match: a serial that only prefix-matches a real one must still 404.
+    const prefixOnly = await agent.get('/api/inventory/by-serial/CN-R6M2');
+    expect(prefixOnly.status).toBe(404);
+  });
+
+  it('400 for an over-length serial (> 100 chars)', async () => {
+    const res = await agent.get(`/api/inventory/by-serial/${'X'.repeat(101)}`);
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('inventory CRUD', () => {
   const runTag = `${Date.now()}`.slice(-8);
   const SERIAL = `TST-${runTag}`;

@@ -16,6 +16,11 @@ export function getUnit(id) {
   return apiFetch(`/inventory/${id}`);
 }
 
+/** Exact-match serial lookup for the QR/USB-scanner workflow. */
+export function getInventoryBySerial(serial) {
+  return apiFetch(`/inventory/by-serial/${encodeURIComponent(serial)}`);
+}
+
 export function createUnit(data) {
   return apiFetch('/inventory', { method: 'POST', body: data });
 }

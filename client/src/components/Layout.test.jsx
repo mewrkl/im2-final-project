@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi } from 'vitest';
 import Layout from './Layout.jsx';
@@ -7,6 +8,17 @@ import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../context/AuthContext.jsx', () => ({
   useAuth: vi.fn(),
+}));
+
+// qr-scanner needs a real camera/worker in the browser — stub it so opening
+// the scanner in jsdom doesn't touch either.
+vi.mock('qr-scanner', () => ({
+  default: class MockQrScanner {
+    static hasCamera = vi.fn().mockResolvedValue(false);
+    start = vi.fn().mockResolvedValue(undefined);
+    stop = vi.fn();
+    destroy = vi.fn();
+  },
 }));
 
 function renderLayout(role) {
@@ -36,5 +48,15 @@ describe('Layout role-gated nav', () => {
     expect(screen.getByRole('link', { name: 'Reports' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Staff' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+  });
+
+  it('the sidebar "Scan unit" action opens the scanner modal', async () => {
+    const user = userEvent.setup();
+    renderLayout('Staff');
+
+    expect(screen.queryByRole('dialog', { name: 'Scan unit' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Scan unit/ }));
+    expect(await screen.findByRole('dialog', { name: 'Scan unit' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Serial number')).toBeInTheDocument();
   });
 });

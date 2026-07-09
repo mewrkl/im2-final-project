@@ -162,6 +162,19 @@ describe('Deposits page', () => {
 
   it('submit calls the resolve API with the chosen status', async () => {
     const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Full Refund', refund_amount: '23000.00' });
+    renderPage();
+    await user.click(await screen.findByText('Ana Reyes'));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(1, { status: 'Full Refund' }));
+  });
+
+  it('choosing Forfeited requires a confirm step before the resolve API is called', async () => {
+    const user = userEvent.setup();
     depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Forfeited', refund_amount: '0.00' });
     renderPage();
     await user.click(await screen.findByText('Ana Reyes'));
@@ -169,6 +182,19 @@ describe('Deposits page', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('radio', { name: 'Forfeited' }));
     await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    // Clicking Resolve deposit swaps in a confirm pane instead of submitting.
+    expect(depositsApi.resolveDeposit).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/kept by the shop/)).toBeInTheDocument();
+
+    // Back returns to the form with the Forfeited choice intact.
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    expect(within(dialog).getByRole('radio', { name: 'Forfeited' })).toBeChecked();
+    expect(depositsApi.resolveDeposit).not.toHaveBeenCalled();
+
+    // Re-confirm and actually submit this time.
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm forfeiture' }));
 
     await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(1, { status: 'Forfeited' }));
   });

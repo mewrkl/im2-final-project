@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDashboard } from '../api/dashboard.js';
 import { ApiError } from '../api/client.js';
@@ -52,6 +52,14 @@ export default function Dashboard() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // The server sends "active" and "due today" as independent arrays, so a
+  // rental due back today lands in both. It already gets its own row in the
+  // Due today table below — drop it from Active here so it isn't listed twice.
+  const dueTodayIds = useMemo(
+    () => new Set((data?.due_today ?? []).map((row) => row.rental_id)),
+    [data],
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -112,7 +120,10 @@ export default function Dashboard() {
               <h2 className="mb-2 text-sm font-semibold text-gray-900">Active rentals</h2>
               <Table
                 columns={DUE_TODAY_COLUMNS}
-                rows={data.active}
+                // A rental due today is already shown in its own "Due today"
+                // table below — the server sends both arrays independently,
+                // so drop those rows here to avoid listing it twice.
+                rows={data.active.filter((row) => !dueTodayIds.has(row.rental_id))}
                 rowKey="rental_id"
                 onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
                 emptyMessage="No active rentals right now."

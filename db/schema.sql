@@ -254,12 +254,17 @@ CREATE TABLE Late_Penalties (
 -- ---------------------------------------------------------------------
 -- 11. Settings  --  supplemental single-row config (admin-editable).
 --     NOT part of the graded 10-table 3NF domain set. Holds the
---     configurable daily penalty rate. Seed exactly one row via seed.sql;
---     the app reads/updates that single row (singleton by convention).
+--     configurable daily penalty rate plus shop identity (name/address/
+--     phone) shown on printable receipts. Seed exactly one row via
+--     seed.sql; the app reads/updates that single row (singleton by
+--     convention).
 -- ---------------------------------------------------------------------
 CREATE TABLE Settings (
   setting_id         INT AUTO_INCREMENT PRIMARY KEY,
   daily_penalty_rate DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  shop_name          VARCHAR(150)  NOT NULL DEFAULT 'GGF Rentals',
+  shop_address       VARCHAR(255)  NOT NULL DEFAULT '',
+  shop_phone         VARCHAR(50)   NOT NULL DEFAULT '',
   updated_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
                                    ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_settings_penalty CHECK (daily_penalty_rate >= 0)

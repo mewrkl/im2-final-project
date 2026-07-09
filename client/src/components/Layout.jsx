@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Button from './Button.jsx';
 import ChangePasswordModal from './ChangePasswordModal.jsx';
+import ScannerModal from './ScannerModal.jsx';
+import { QrIcon } from './icons.jsx';
 
 const OPERATIONS_LINKS = [
   { to: '/', label: 'Dashboard', end: true },
@@ -31,6 +33,7 @@ function navLinkClass({ isActive }) {
 }
 
 export default function Layout() {
+  const navigate = useNavigate();
   const { user, logout } = useAuth();
   const isAdmin = user?.role === 'Administrator';
   // Sidebar is a fixed off-canvas drawer below `lg`, static in-flow above it.
@@ -38,9 +41,19 @@ export default function Layout() {
   // so navigating never leaves the drawer open over the next page.
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   function closeSidebar() {
     setSidebarOpen(false);
+  }
+
+  // Global "scan unit" lookup: any unit's status is fine here (it's a
+  // lookup, not a checkout) — jump to Inventory pre-filtered to the
+  // scanned serial. Inventory reads ?search= from the URL on mount/change.
+  function handleGlobalScan(unit) {
+    closeSidebar();
+    setScannerOpen(false);
+    navigate(`/inventory?search=${encodeURIComponent(unit.serial_number)}`);
   }
 
   return (
@@ -107,6 +120,14 @@ export default function Layout() {
           <div className="space-y-1">
             <Button
               variant="ghost"
+              icon={<QrIcon />}
+              className="w-full justify-start px-3 py-2 text-xs"
+              onClick={() => setScannerOpen(true)}
+            >
+              Scan unit
+            </Button>
+            <Button
+              variant="ghost"
               className="w-full justify-start px-3 py-2 text-xs"
               onClick={() => setPasswordModalOpen(true)}
             >
@@ -143,6 +164,7 @@ export default function Layout() {
       </div>
 
       <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
+      <ScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onResolved={handleGlobalScan} title="Scan unit" />
     </div>
   );
 }

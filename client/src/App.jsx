@@ -21,6 +21,8 @@ import Maintenance from './pages/Maintenance.jsx';
 import Reports from './pages/Reports.jsx';
 import StaffPage from './pages/Staff.jsx';
 import SettingsPage from './pages/Settings.jsx';
+import Receipt from './pages/Receipt.jsx';
+import LabelSheet from './pages/LabelSheet.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 function AppRoutes() {
@@ -44,6 +46,10 @@ function AppRoutes() {
 
   return (
     <Routes>
+      {/* Print pages render standalone (no sidebar/app shell) — siblings of
+          the Layout-wrapped route tree, still inside the auth boundary. */}
+      <Route path="rentals/:id/receipt" element={<Receipt />} />
+      <Route path="inventory/labels" element={<LabelSheet />} />
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="customers" element={<Customers />} />

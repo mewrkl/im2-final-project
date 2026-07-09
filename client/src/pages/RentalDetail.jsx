@@ -269,11 +269,16 @@ export default function RentalDetail() {
                     <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Total</p>
                     <p className="text-xl font-semibold text-gray-900">{formatMoney(rental.total_amount)}</p>
                   </div>
-                  {RETURNABLE_STATUSES.includes(rental.status) && (
-                    <Button variant="primary" onClick={openReturnModal}>
-                      Process return
-                    </Button>
-                  )}
+                  <div className="flex gap-2">
+                    <Link to={`/rentals/${rental.rental_id}/receipt`}>
+                      <Button variant="secondary">Print receipt</Button>
+                    </Link>
+                    {RETURNABLE_STATUSES.includes(rental.status) && (
+                      <Button variant="primary" onClick={openReturnModal}>
+                        Process return
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
 

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listCustomers, setCustomerActive } from '../api/customers.js';
+import { ApiError } from '../api/client.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import Table from '../components/Table.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -33,6 +34,7 @@ export default function Customers() {
 
   const [confirmTarget, setConfirmTarget] = useState(null); // customer row pending activate/deactivate
   const [confirmPending, setConfirmPending] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
 
   const debounceRef = useRef(null);
 
@@ -82,12 +84,15 @@ export default function Customers() {
   async function handleConfirmToggle() {
     if (!confirmTarget) return;
     setConfirmPending(true);
+    setConfirmError('');
     try {
       await setCustomerActive(confirmTarget.customer_id, !confirmTarget.is_active);
       setConfirmTarget(null);
       await reload();
-    } catch {
-      // Keep the confirm dialog open so the staffer can retry.
+    } catch (err) {
+      // Keep the confirm dialog open so the staffer can retry, but show why
+      // it failed instead of just stopping the spinner silently.
+      setConfirmError(err instanceof ApiError ? err.message : 'Could not update this customer. Please try again.');
     } finally {
       setConfirmPending(false);
     }
@@ -132,6 +137,7 @@ export default function Customers() {
             className="px-3 py-1.5 text-xs"
             onClick={(event) => {
               event.stopPropagation();
+              setConfirmError('');
               setConfirmTarget(row);
             }}
           >
@@ -216,11 +222,18 @@ export default function Customers() {
           </>
         }
       >
-        <p className="text-sm text-gray-600">
-          {confirmTarget?.is_active
-            ? `${confirmTarget?.first_name} ${confirmTarget?.last_name} will be blocked from new rentals until reactivated.`
-            : `${confirmTarget?.first_name} ${confirmTarget?.last_name} will be able to rent equipment again.`}
-        </p>
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-gray-600">
+            {confirmTarget?.is_active
+              ? `${confirmTarget?.first_name} ${confirmTarget?.last_name} will be blocked from new rentals until reactivated.`
+              : `${confirmTarget?.first_name} ${confirmTarget?.last_name} will be able to rent equipment again.`}
+          </p>
+          {confirmError && (
+            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {confirmError}
+            </p>
+          )}
+        </div>
       </Modal>
     </div>
   );

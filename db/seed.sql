@@ -47,10 +47,11 @@ ALTER TABLE Settings           AUTO_INCREMENT = 1;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ---------------------------------------------------------------------
--- Settings -- exactly one row (admin-editable daily penalty rate)
+-- Settings -- exactly one row (admin-editable daily penalty rate +
+-- shop identity shown on printable receipts)
 -- ---------------------------------------------------------------------
-INSERT INTO Settings (setting_id, daily_penalty_rate) VALUES
-  (1, 150.00);
+INSERT INTO Settings (setting_id, daily_penalty_rate, shop_name, shop_address, shop_phone) VALUES
+  (1, 150.00, 'GGF Rentals', '210 Aguirre Ave, BF Homes, Parañaque City', '(02) 8234-5678');
 
 -- ---------------------------------------------------------------------
 -- Equipment_Categories -- the 5 categories from the PRD

@@ -10,6 +10,7 @@ router.use(requireAuth);
 
 router.get('/', asyncHandler(inventoryController.list));
 router.post('/', asyncHandler(inventoryController.create));
+router.get('/by-serial/:serial', asyncHandler(inventoryController.getBySerial));
 router.get('/:id', asyncHandler(inventoryController.getById));
 router.put('/:id', asyncHandler(inventoryController.update));
 router.patch('/:id/availability', asyncHandler(inventoryController.setAvailability));

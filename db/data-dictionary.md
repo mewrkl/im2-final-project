@@ -194,6 +194,9 @@ Single-row admin-editable configuration.
 |---|---|---|---|---|---|
 | setting_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
 | daily_penalty_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Rate used by the late-penalty calculation; admin-editable |
+| shop_name | VARCHAR(150) | NO | 'GGF Rentals' | — | Shop name shown on printable receipts; admin-editable |
+| shop_address | VARCHAR(255) | NO | '' | — | Shop address shown on printable receipts; admin-editable |
+| shop_phone | VARCHAR(50) | NO | '' | — | Shop phone number shown on printable receipts; admin-editable |
 | updated_at | DATETIME | NO | CURRENT_TIMESTAMP | auto-updates | Last change timestamp |
 
 **Singleton by convention**: the application always reads/updates the single

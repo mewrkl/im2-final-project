@@ -21,6 +21,18 @@ vi.mock('../api/inventory.js', () => ({
   listInventory: vi.fn(),
   createUnit: vi.fn(),
   updateUnit: vi.fn(),
+  getInventoryBySerial: vi.fn(),
+}));
+
+// qr-scanner needs a real camera/worker in the browser — stub it so opening
+// the scanner in jsdom exercises only the manual-input path.
+vi.mock('qr-scanner', () => ({
+  default: class MockQrScanner {
+    static hasCamera = vi.fn().mockResolvedValue(false);
+    start = vi.fn().mockResolvedValue(undefined);
+    stop = vi.fn();
+    destroy = vi.fn();
+  },
 }));
 
 vi.mock('../api/categories.js', () => ({
@@ -292,5 +304,68 @@ describe('NewRental wizard', () => {
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
     // Appears both in the results table and the "Selected units" summary block.
     expect(screen.getAllByText('NEW-UNIT-055').length).toBeGreaterThan(0);
+  });
+
+  it('step 2 "Scan" injects+selects a resolved Available unit and closes the scanner', async () => {
+    const user = userEvent.setup();
+    const SCANNED_UNIT = {
+      inventory_id: 77,
+      category_id: 1,
+      category_name: 'Camera Bodies',
+      serial_number: 'SCANNED-077',
+      model: 'Scanned Model',
+      brand: 'TestBrand',
+      daily_rate: '250.00',
+      deposit_amount: '2000.00',
+      availability: 'Available',
+    };
+    inventoryApi.getInventoryBySerial.mockResolvedValue(SCANNED_UNIT);
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText('Select units');
+    await user.click(screen.getByRole('button', { name: 'Scan' }));
+    expect(await screen.findByRole('dialog', { name: 'Scan unit' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Serial number'), 'SCANNED-077');
+    await user.click(screen.getByRole('button', { name: 'Look up' }));
+
+    expect(inventoryApi.getInventoryBySerial).toHaveBeenCalledWith('SCANNED-077');
+    // Single-scan add: the scanner closes and the unit is selected.
+    expect(screen.queryByRole('dialog', { name: 'Scan unit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    expect(screen.getAllByText('SCANNED-077').length).toBeGreaterThan(0);
+  });
+
+  it('scanning a unit that is not Available shows the actual status and keeps the scanner open', async () => {
+    const user = userEvent.setup();
+    inventoryApi.getInventoryBySerial.mockResolvedValue({
+      inventory_id: 88,
+      category_id: 1,
+      category_name: 'Camera Bodies',
+      serial_number: 'RENTED-088',
+      model: 'Rented Model',
+      brand: 'TestBrand',
+      daily_rate: '250.00',
+      deposit_amount: '2000.00',
+      availability: 'Rented Out',
+    });
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText('Select units');
+    await user.click(screen.getByRole('button', { name: 'Scan' }));
+    expect(await screen.findByRole('dialog', { name: 'Scan unit' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Serial number'), 'RENTED-088');
+    await user.click(screen.getByRole('button', { name: 'Look up' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('RENTED-088 is Rented Out');
+    // Rejected: scanner stays open, unit is not added.
+    expect(screen.getByRole('dialog', { name: 'Scan unit' })).toBeInTheDocument();
   });
 });

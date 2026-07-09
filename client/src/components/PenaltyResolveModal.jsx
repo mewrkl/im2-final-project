@@ -39,6 +39,10 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
   const [resolutionMethod, setResolutionMethod] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  // Waiving is irreversible (the penalty is written off, not just resolved)
+  // — a swap-in confirm pane sits between the form and the actual submit
+  // for that one outcome only. Resolve stays one-click.
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!open || !penaltyId) return;
@@ -49,6 +53,7 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
     setAction('resolve');
     setResolutionMethod('');
     setPenalty(null);
+    setConfirming(false);
 
     let cancelled = false;
     getPenalty(penaltyId)
@@ -69,8 +74,7 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
 
   const canResolve = penalty && penalty.status === 'Pending';
 
-  async function submit(event) {
-    event.preventDefault();
+  async function doResolve() {
     setFormError('');
     setSubmitting(true);
     try {
@@ -87,6 +91,16 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    if (action === 'waive') {
+      setFormError('');
+      setConfirming(true);
+      return;
+    }
+    doResolve();
   }
 
   return (
@@ -125,7 +139,29 @@ export default function PenaltyResolveModal({ penaltyId, open, onClose, onResolv
               )}
             </dl>
 
-            {canResolve ? (
+            {canResolve && confirming ? (
+              <div className="flex flex-col gap-4 border-t border-gray-100 pt-4">
+                <h3 className="text-sm font-semibold text-gray-900">Confirm waiver</h3>
+                <p className="text-sm text-gray-600">
+                  The {formatMoney(penalty.penalty_amount)} penalty will be written off and cannot be re-assessed.
+                </p>
+
+                {formError && (
+                  <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-3">
+                  <Button variant="secondary" onClick={() => setConfirming(false)} disabled={submitting}>
+                    Back
+                  </Button>
+                  <Button variant="danger" loading={submitting} onClick={doResolve}>
+                    Confirm waiver
+                  </Button>
+                </div>
+              </div>
+            ) : canResolve ? (
               <form onSubmit={submit} noValidate className="flex flex-col gap-4 border-t border-gray-100 pt-4">
                 <h3 className="text-sm font-semibold text-gray-900">Resolve penalty</h3>
 

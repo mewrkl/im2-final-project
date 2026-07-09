@@ -112,7 +112,7 @@ describe('Penalties page', () => {
     expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Waived' }));
   });
 
-  it('Waive path sends no resolution_method', async () => {
+  it('Waive path requires a confirm step and then sends no resolution_method', async () => {
     const user = userEvent.setup();
     penaltiesApi.resolvePenalty.mockResolvedValue({ ...PENALTY_9_DETAIL, status: 'Waived' });
     renderPage();
@@ -121,6 +121,17 @@ describe('Penalties page', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Waive' }));
     await user.click(within(dialog).getByRole('button', { name: 'Waive penalty' }));
+
+    // Clicking Waive penalty swaps in a confirm pane instead of submitting.
+    expect(penaltiesApi.resolvePenalty).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/written off/)).toBeInTheDocument();
+
+    // Back returns to the form without submitting.
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    expect(penaltiesApi.resolvePenalty).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Waive penalty' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm waiver' }));
 
     await waitFor(() => expect(penaltiesApi.resolvePenalty).toHaveBeenCalledWith(9, { status: 'Waived' }));
   });

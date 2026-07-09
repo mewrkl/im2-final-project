@@ -25,6 +25,15 @@ export async function getById(id) {
   return row;
 }
 
+/** Exact-match serial lookup for the QR/USB-scanner workflow — same joined row shape as getById. */
+export async function getBySerial(serial) {
+  const row = await inventoryDb.findBySerial(pool, serial);
+  if (!row) {
+    throw new AppError(404, 'No unit with this serial number');
+  }
+  return row;
+}
+
 /**
  * data: { category_id, serial_number, model, brand, daily_rate,
  *         deposit_amount, condition_notes, acquired_date }
@@ -123,4 +132,4 @@ export async function history(id) {
   return rentalsDb.listForInventory(pool, id);
 }
 
-export default { list, getById, create, update, setAvailability, history };
+export default { list, getById, getBySerial, create, update, setAvailability, history };

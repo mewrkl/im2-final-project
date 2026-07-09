@@ -15,9 +15,10 @@ import MoneyInput from '../components/form/MoneyInput.jsx';
 import TextArea from '../components/form/TextArea.jsx';
 import Select from '../components/form/Select.jsx';
 import Checkbox from '../components/form/Checkbox.jsx';
-import { PlusIcon } from '../components/icons.jsx';
+import { PlusIcon, QrIcon } from '../components/icons.jsx';
 import CustomerFormModal from '../components/CustomerFormModal.jsx';
 import InventoryFormModal from '../components/InventoryFormModal.jsx';
+import ScannerModal from '../components/ScannerModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 const STEPS = [
@@ -108,6 +109,7 @@ export default function NewRental() {
   const [unitsLoading, setUnitsLoading] = useState(false);
   const [selectedUnits, setSelectedUnits] = useState([]); // [{ inventory_id, serial_number, brand, model, daily_rate, deposit_amount, checkout_condition }]
   const [showAddUnit, setShowAddUnit] = useState(false);
+  const [showScanUnit, setShowScanUnit] = useState(false);
   const unitDebounce = useRef(null);
 
   // Step 3 — dates & payment
@@ -228,6 +230,24 @@ export default function NewRental() {
     if (!selectedUnits.some((u) => u.inventory_id === newUnit.inventory_id)) {
       toggleUnit(newUnit);
     }
+  }
+
+  // Scan-to-add: the scanner resolves a full unit row by serial and hands it
+  // here. Throwing surfaces the message inline in the scanner modal (and
+  // keeps it open) instead of silently failing — a scanned unit skips the
+  // step's "Available only" search filter, so both rules it would normally
+  // enforce (no duplicates, must be Available) are checked by hand here.
+  async function handleUnitScanned(unit) {
+    if (selectedUnits.some((u) => u.inventory_id === unit.inventory_id)) {
+      throw new Error(`${unit.serial_number} is already added.`);
+    }
+    if (unit.availability !== 'Available') {
+      throw new Error(`${unit.serial_number} is ${unit.availability}.`);
+    }
+    setUnitResults((prev) => [unit, ...prev.filter((u) => u.inventory_id !== unit.inventory_id)]);
+    toggleUnit(unit);
+    setShowScanUnit(false);
+    showToast(`${unit.serial_number} added`);
   }
 
   const dailyRateSum = selectedUnits.reduce((sum, u) => sum + Number(u.daily_rate), 0);
@@ -384,6 +404,14 @@ export default function NewRental() {
               <Button
                 type="button"
                 variant="secondary"
+                icon={<QrIcon />}
+                onClick={() => setShowScanUnit(true)}
+              >
+                Scan
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
                 icon={<PlusIcon />}
                 onClick={() => setShowAddUnit(true)}
               >
@@ -422,6 +450,16 @@ export default function NewRental() {
                         <tr
                           key={unit.inventory_id}
                           onClick={() => toggleUnit(unit)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              toggleUnit(unit);
+                            } else if (event.key === ' ') {
+                              event.preventDefault();
+                              toggleUnit(unit);
+                            }
+                          }}
+                          tabIndex={0}
+                          role="button"
                           className={`cursor-pointer transition-colors hover:bg-gray-50 ${checked ? 'bg-accent-50' : ''}`}
                         >
                           <td className="px-4 py-2" onClick={(e) => e.stopPropagation()}>
@@ -643,6 +681,13 @@ export default function NewRental() {
         onClose={() => setShowAddUnit(false)}
         mode="create"
         onSaved={handleUnitCreated}
+      />
+
+      <ScannerModal
+        open={showScanUnit}
+        onClose={() => setShowScanUnit(false)}
+        onResolved={handleUnitScanned}
+        title="Scan unit"
       />
     </div>
   );

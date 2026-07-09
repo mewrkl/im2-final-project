@@ -441,11 +441,13 @@ export default function Reports() {
         <p className="mt-0.5 text-sm text-gray-500">Rental, utilization, deposit, maintenance, and penalty activity.</p>
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-gray-200">
+      <div role="tablist" className="flex flex-wrap gap-1 border-b border-gray-200">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
+            role="tab"
+            aria-selected={tab === t.key}
             onClick={() => handleTabChange(t.key)}
             className={`rounded-t-md px-3 py-2 text-sm font-medium transition-colors ${
               tab === t.key ? 'border-b-2 border-accent-600 text-accent-700' : 'text-gray-500 hover:text-gray-800'

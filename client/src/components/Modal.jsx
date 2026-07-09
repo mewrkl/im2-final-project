@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { XIcon } from './icons.jsx';
+
+// Selector for elements a Tab-trap should stop on — kept in one place so the
+// trap and any future focus-order tweak agree on what counts as focusable.
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Dependency-free modal: portal + overlay. Closes on Escape and overlay
 // click; focus moves into the panel on open. Mounts/unmounts exactly with
@@ -32,6 +38,27 @@ export default function Modal({ open, onClose, title, footer, children }) {
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
         onCloseRef.current?.();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        // Query fresh on every keydown rather than caching the list once —
+        // a form's fields (and their disabled state) can change while the
+        // modal is open.
+        const focusable = panelRef.current?.querySelectorAll(FOCUSABLE_SELECTOR);
+        if (!focusable || focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (event.shiftKey) {
+          if (document.activeElement === first || !panelRef.current.contains(document.activeElement)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     }
 
@@ -69,8 +96,16 @@ export default function Modal({ open, onClose, title, footer, children }) {
         }`}
       >
         {title && (
-          <div className="shrink-0 border-b border-gray-100 px-6 py-4">
+          <div className="flex shrink-0 items-center justify-between gap-4 border-b border-gray-100 px-6 py-4">
             <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => onCloseRef.current?.()}
+              className="rounded-md p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
+            >
+              <XIcon />
+            </button>
           </div>
         )}
         <div className="overflow-y-auto px-6 py-4">{children}</div>

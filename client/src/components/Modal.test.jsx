@@ -88,4 +88,55 @@ describe('Modal', () => {
     expect(onCloseSpy).toHaveBeenCalledTimes(1);
     expect(onCloseSpy).toHaveBeenCalledWith('AB');
   });
+
+  it('renders a visible close button that calls onClose', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Modal open onClose={onClose} title="Add Customer">
+        <p>form fields</p>
+      </Modal>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('wraps Tab from the last focusable element back to the first', async () => {
+    const user = userEvent.setup();
+    render(
+      <Modal open onClose={() => {}} title="Add Customer">
+        <input aria-label="first field" />
+        <input aria-label="last field" />
+      </Modal>,
+    );
+
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    const firstField = screen.getByLabelText('first field');
+    const lastField = screen.getByLabelText('last field');
+
+    lastField.focus();
+    expect(lastField).toHaveFocus();
+    await user.tab();
+    expect(closeButton).toHaveFocus();
+
+    void firstField; // first focusable is the close button, not firstField
+  });
+
+  it('wraps Shift+Tab from the first focusable element to the last', async () => {
+    const user = userEvent.setup();
+    render(
+      <Modal open onClose={() => {}} title="Add Customer">
+        <input aria-label="first field" />
+        <input aria-label="last field" />
+      </Modal>,
+    );
+
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    const lastField = screen.getByLabelText('last field');
+
+    closeButton.focus();
+    expect(closeButton).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(lastField).toHaveFocus();
+  });
 });

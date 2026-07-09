@@ -35,6 +35,22 @@ export default function Table({ columns, rows, rowKey, onRowClick, rowClassName,
               <tr
                 key={row[rowKey]}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
+                onKeyDown={
+                  onRowClick
+                    ? (event) => {
+                        if (event.key === 'Enter') {
+                          onRowClick(row);
+                        } else if (event.key === ' ') {
+                          // Prevent the page from scrolling on Space, matching
+                          // native button/link behavior.
+                          event.preventDefault();
+                          onRowClick(row);
+                        }
+                      }
+                    : undefined
+                }
+                tabIndex={onRowClick ? 0 : undefined}
+                role={onRowClick ? 'button' : undefined}
                 className={`${onRowClick ? 'cursor-pointer transition-colors hover:bg-gray-50' : ''} ${rowClassName ? rowClassName(row) : ''}`}
               >
                 {columns.map((col) => (

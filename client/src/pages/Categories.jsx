@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { listCategories, createCategory, updateCategory, deleteCategory } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
+import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import Modal from '../components/Modal.jsx';
 import Button from '../components/Button.jsx';
@@ -13,13 +14,6 @@ import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 const EMPTY_FORM = { name: '', description: '', default_daily_rate: '' };
-
-const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
-
-function formatDate(value) {
-  if (!value) return <span className="text-gray-400">—</span>;
-  return new Date(value).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
-}
 
 export default function Categories() {
   const { user } = useAuth();
@@ -170,7 +164,8 @@ export default function Categories() {
     {
       key: 'default_daily_rate',
       header: 'Default daily rate',
-      render: (row) => peso.format(Number(row.default_daily_rate)),
+      align: 'right',
+      render: (row) => formatMoney(row.default_daily_rate),
     },
     {
       key: 'unit_count',
@@ -178,7 +173,11 @@ export default function Categories() {
       align: 'center',
       render: (row) => <span className="tabular-nums">{row.unit_count}</span>,
     },
-    { key: 'created_at', header: 'Created', render: (row) => formatDate(row.created_at) },
+    {
+      key: 'created_at',
+      header: 'Created',
+      render: (row) => (row.created_at ? formatDate(row.created_at) : <span className="text-gray-400">—</span>),
+    },
     ...(isAdmin
       ? [
           {

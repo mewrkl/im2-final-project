@@ -6,10 +6,11 @@ import { requireAdmin } from '../middleware/requireAdmin.js';
 
 const router = Router();
 
-// Settings config is Administrator-only — every route needs both.
-router.use(requireAuth, requireAdmin);
+// Reading shop identity (for receipts) is open to any authenticated user;
+// changing config values stays Administrator-only.
+router.use(requireAuth);
 
 router.get('/', asyncHandler(settingsController.get));
-router.put('/', asyncHandler(settingsController.update));
+router.put('/', requireAdmin, asyncHandler(settingsController.update));
 
 export default router;

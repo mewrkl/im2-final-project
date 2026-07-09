@@ -87,6 +87,12 @@ export async function getById(req, res) {
   res.status(200).json(row);
 }
 
+export async function getBySerial(req, res) {
+  const serial = requiredString(req.params.serial, 'serial', 100);
+  const row = await inventoryService.getBySerial(serial);
+  res.status(200).json(row);
+}
+
 export async function create(req, res) {
   const data = validateFields(req.body);
   const row = await inventoryService.create(data);
@@ -113,4 +119,4 @@ export async function history(req, res) {
   res.status(200).json(rows);
 }
 
-export default { list, getById, create, update, setAvailability, history };
+export default { list, getById, getBySerial, create, update, setAvailability, history };

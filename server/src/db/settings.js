@@ -10,16 +10,19 @@
  */
 export async function get(executor) {
   const [rows] = await executor.query(
-    'SELECT setting_id, daily_penalty_rate, updated_at FROM Settings ORDER BY setting_id LIMIT 1'
+    'SELECT setting_id, daily_penalty_rate, shop_name, shop_address, shop_phone, updated_at FROM Settings ORDER BY setting_id LIMIT 1'
   );
   return rows[0];
 }
 
-/** Updates the daily penalty rate on the row identified by `settingId`. Returns affectedRows. */
-export async function update(executor, settingId, dailyPenaltyRate) {
+/**
+ * Updates the daily penalty rate and shop identity fields on the row
+ * identified by `settingId`. Returns affectedRows.
+ */
+export async function update(executor, settingId, data) {
   const [result] = await executor.query(
-    'UPDATE Settings SET daily_penalty_rate = ? WHERE setting_id = ?',
-    [dailyPenaltyRate, settingId]
+    'UPDATE Settings SET daily_penalty_rate = ?, shop_name = ?, shop_address = ?, shop_phone = ? WHERE setting_id = ?',
+    [data.daily_penalty_rate, data.shop_name, data.shop_address, data.shop_phone, settingId]
   );
   return result.affectedRows;
 }

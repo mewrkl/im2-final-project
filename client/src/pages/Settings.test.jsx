@@ -13,6 +13,9 @@ vi.mock('../api/settings.js', () => ({
 const SETTINGS_ROW = {
   setting_id: 1,
   daily_penalty_rate: '150.00',
+  shop_name: 'GGF Rentals',
+  shop_address: '210 Aguirre Ave, BF Homes, Parañaque City',
+  shop_phone: '(02) 8234-5678',
   updated_at: '2026-01-01T00:00:00.000Z',
 };
 
@@ -30,29 +33,53 @@ describe('Settings page', () => {
     settingsApi.getSettings.mockResolvedValue(SETTINGS_ROW);
   });
 
-  it('renders the mocked rate', async () => {
+  it('renders the mocked rate and shop identity fields', async () => {
     renderPage();
 
     expect(await screen.findByDisplayValue('150.00')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('GGF Rentals')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('210 Aguirre Ave, BF Homes, Parañaque City')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('(02) 8234-5678')).toBeInTheDocument();
   });
 
-  it('submits the update with the entered value, fires a success toast, and keeps the last-updated footer', async () => {
+  it('submits the update with the entered values, fires a success toast, and keeps the last-updated footer', async () => {
     const user = userEvent.setup();
     settingsApi.updateSettings.mockResolvedValue({
       ...SETTINGS_ROW,
       daily_penalty_rate: '200.00',
+      shop_name: 'New Shop Name',
       updated_at: '2026-02-01T00:00:00.000Z',
     });
 
     renderPage();
     const input = await screen.findByDisplayValue('150.00');
+    const nameInput = screen.getByDisplayValue('GGF Rentals');
 
     await user.clear(input);
     await user.type(input, '200');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'New Shop Name');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(settingsApi.updateSettings).toHaveBeenCalledWith({ daily_penalty_rate: 200 });
-    expect(await screen.findByRole('status')).toHaveTextContent('Daily penalty rate updated');
+    expect(settingsApi.updateSettings).toHaveBeenCalledWith({
+      daily_penalty_rate: 200,
+      shop_name: 'New Shop Name',
+      shop_address: '210 Aguirre Ave, BF Homes, Parañaque City',
+      shop_phone: '(02) 8234-5678',
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Settings updated');
     expect(screen.getByText(/Last updated/)).toBeInTheDocument();
+  });
+
+  it('rejects an empty shop name without calling the API', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const nameInput = await screen.findByDisplayValue('GGF Rentals');
+
+    await user.clear(nameInput);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Shop name is required.')).toBeInTheDocument();
+    expect(settingsApi.updateSettings).not.toHaveBeenCalled();
   });
 });

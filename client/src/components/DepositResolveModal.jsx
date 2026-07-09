@@ -57,6 +57,10 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  // Forfeited is irreversible (the customer gets nothing back) — a swap-in
+  // confirm pane sits between the form and the actual submit for that one
+  // outcome only. Every other resolution stays one-click.
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!open || !depositId) return;
@@ -69,6 +73,7 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
     setNotes('');
     setDeposit(null);
     setSuggestion(null);
+    setConfirming(false);
 
     let cancelled = false;
     Promise.all([getDeposit(depositId), getDepositSuggestion(depositId)])
@@ -94,8 +99,7 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
   const canResolve =
     deposit && deposit.status === 'Held' && RESOLVABLE_RENTAL_STATUSES.includes(deposit.rental_status);
 
-  async function submit(event) {
-    event.preventDefault();
+  async function doResolve() {
     setFormError('');
     setSubmitting(true);
     try {
@@ -118,6 +122,16 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    if (status === 'Forfeited') {
+      setFormError('');
+      setConfirming(true);
+      return;
+    }
+    doResolve();
   }
 
   return (
@@ -155,7 +169,30 @@ export default function DepositResolveModal({ depositId, open, onClose, onResolv
               {deposit.notes && <Detail label="Notes">{deposit.notes}</Detail>}
             </dl>
 
-            {canResolve ? (
+            {canResolve && confirming ? (
+              <div className="flex flex-col gap-4 border-t border-gray-100 pt-4">
+                <h3 className="text-sm font-semibold text-gray-900">Confirm forfeiture</h3>
+                <p className="text-sm text-gray-600">
+                  The held {formatMoney(deposit.amount)} will be kept by the shop and the customer receives no
+                  refund. This cannot be undone.
+                </p>
+
+                {formError && (
+                  <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-3">
+                  <Button variant="secondary" onClick={() => setConfirming(false)} disabled={submitting}>
+                    Back
+                  </Button>
+                  <Button variant="danger" loading={submitting} onClick={doResolve}>
+                    Confirm forfeiture
+                  </Button>
+                </div>
+              </div>
+            ) : canResolve ? (
               <form onSubmit={submit} noValidate className="flex flex-col gap-4 border-t border-gray-100 pt-4">
                 <h3 className="text-sm font-semibold text-gray-900">Resolve deposit</h3>
 

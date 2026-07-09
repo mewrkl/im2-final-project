@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -90,5 +90,23 @@ describe('Dashboard page', () => {
     renderPage();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Something broke');
+  });
+
+  it('a rental due today appears only in the Due today table, not in Active rentals', async () => {
+    dashboardApi.getDashboard.mockResolvedValue({
+      ...DASHBOARD_DATA,
+      active: [
+        ...DASHBOARD_DATA.active,
+        { rental_id: 5, customer_name: 'Ana Reyes', expected_return_date: '2026-07-08', status: 'Active', item_count: 2, total_amount: '2400.00' },
+      ],
+    });
+    renderPage();
+
+    await screen.findByText('Liza Cruz');
+    const activeSection = screen.getByRole('heading', { name: 'Active rentals' }).closest('div');
+    const dueTodaySection = screen.getByRole('heading', { name: 'Due today' }).closest('div');
+
+    expect(within(dueTodaySection).getByText('Ana Reyes')).toBeInTheDocument();
+    expect(within(activeSection).queryByText('Ana Reyes')).not.toBeInTheDocument();
   });
 });

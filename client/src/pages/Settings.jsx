@@ -5,6 +5,7 @@ import { formatDate } from '../lib/format.js';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import MoneyInput from '../components/form/MoneyInput.jsx';
+import TextInput from '../components/form/TextInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
@@ -28,6 +29,11 @@ export default function Settings() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const [shopNameInput, setShopNameInput] = useState('');
+  const [shopAddressInput, setShopAddressInput] = useState('');
+  const [shopPhoneInput, setShopPhoneInput] = useState('');
+  const [shopNameError, setShopNameError] = useState('');
+
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -35,6 +41,9 @@ export default function Settings() {
       const row = await getSettings();
       setSettings(row);
       setRateInput(String(row.daily_penalty_rate));
+      setShopNameInput(row.shop_name ?? '');
+      setShopAddressInput(row.shop_address ?? '');
+      setShopPhoneInput(row.shop_phone ?? '');
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : 'Could not load settings. Please try again.');
     } finally {
@@ -49,6 +58,7 @@ export default function Settings() {
   async function handleSubmit(event) {
     event.preventDefault();
     setFieldError('');
+    setShopNameError('');
     setFormError('');
 
     const rate = Number(rateInput);
@@ -57,15 +67,29 @@ export default function Settings() {
       return;
     }
 
+    const shopName = shopNameInput.trim();
+    if (shopName === '') {
+      setShopNameError('Shop name is required.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const row = await updateSettings({ daily_penalty_rate: rate });
+      const row = await updateSettings({
+        daily_penalty_rate: rate,
+        shop_name: shopName,
+        shop_address: shopAddressInput.trim(),
+        shop_phone: shopPhoneInput.trim(),
+      });
       setSettings(row);
       setRateInput(String(row.daily_penalty_rate));
-      showToast('Daily penalty rate updated');
+      setShopNameInput(row.shop_name ?? '');
+      setShopAddressInput(row.shop_address ?? '');
+      setShopPhoneInput(row.shop_phone ?? '');
+      showToast('Settings updated');
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
-        setFieldError(err.message);
+        setFormError(err.message);
       } else {
         setFormError('Something went wrong. Please try again.');
       }
@@ -120,6 +144,38 @@ export default function Settings() {
                 Applies to returns processed after saving — penalties already on record keep the rate they were
                 charged at.
               </p>
+
+              <div className="mt-2 border-t border-gray-100 pt-4">
+                <h2 className="text-sm font-semibold text-gray-900">Shop identity</h2>
+                <p className="mt-1 text-sm text-gray-500">Shown on printable receipts.</p>
+
+                <div className="mt-4 flex flex-col gap-4">
+                  <Field label="Shop name" required error={shopNameError}>
+                    <TextInput
+                      value={shopNameInput}
+                      onChange={(e) => {
+                        setShopNameInput(e.target.value);
+                        setShopNameError('');
+                      }}
+                      disabled={submitting}
+                    />
+                  </Field>
+                  <Field label="Shop address">
+                    <TextInput
+                      value={shopAddressInput}
+                      onChange={(e) => setShopAddressInput(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </Field>
+                  <Field label="Shop phone">
+                    <TextInput
+                      value={shopPhoneInput}
+                      onChange={(e) => setShopPhoneInput(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </Field>
+                </div>
+              </div>
 
               <FormActions submitLabel="Save" pending={submitting} />
             </form>
