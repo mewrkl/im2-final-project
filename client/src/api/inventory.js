@@ -1,10 +1,13 @@
 import { apiFetch } from './client.js';
 
-export function listInventory({ availability, category, search } = {}) {
+/** Returns `{ rows, total, page, pageSize }`. */
+export function listInventory({ availability, category, search, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (availability) params.set('availability', availability);
   if (category) params.set('category', category);
   if (search) params.set('search', search);
+  if (page) params.set('page', page);
+  if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();
   return apiFetch(`/inventory${query ? `?${query}` : ''}`);
 }

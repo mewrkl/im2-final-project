@@ -2,13 +2,24 @@ import bcrypt from 'bcryptjs';
 import pool from '../db/pool.js';
 import * as staffDb from '../db/staffUsers.js';
 import { AppError } from '../shared/AppError.js';
+import { parsePagination } from '../shared/pagination.js';
 
 const BCRYPT_COST = 10;
 
 // Nothing in this module ever logs req.body, a password, or a hash.
 
-export async function list() {
-  return staffDb.list(pool);
+/**
+ * `role`/`isActive` are already-validated (enum/boolean) filters from the
+ * controller. Returns the paginated `{ rows, total, page, pageSize }` shape
+ * (Workstream C) — same contract as every other list endpoint, even though
+ * this admin-only, small dataset rarely needs a second page.
+ */
+export async function list({ role, isActive, page, pageSize } = {}) {
+  const pagination = parsePagination({ page, pageSize });
+  const filters = { role, isActive };
+  const rows = await staffDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await staffDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

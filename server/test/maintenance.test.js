@@ -171,16 +171,31 @@ describe('PATCH /api/maintenance/:id/status', () => {
 });
 
 describe('GET /api/maintenance', () => {
-  it('lists logs and honors the inventory filter', async () => {
+  it('returns the paginated shape and honors the inventory filter', async () => {
     const res = await agent.get('/api/maintenance?inventory=9');
     expect(res.status).toBe(200);
-    expect(res.body.every((row) => row.inventory_id === 9)).toBe(true);
-    expect(res.body.some((row) => row.maintenance_id === 2)).toBe(true);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(20);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.rows.every((row) => row.inventory_id === 9)).toBe(true);
+    expect(res.body.rows.some((row) => row.maintenance_id === 2)).toBe(true);
   });
 
   it('junk status filter -> 422', async () => {
     const res = await agent.get('/api/maintenance?status=Bogus');
     expect(res.status).toBe(422);
+  });
+
+  it('?page=&pageSize= paginates and clamps; junk pageSize -> 400', async () => {
+    const res = await agent.get('/api/maintenance?pageSize=1');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBeLessThanOrEqual(1);
+
+    const clamped = await agent.get('/api/maintenance?pageSize=99999');
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junk = await agent.get('/api/maintenance?pageSize=-5');
+    expect(junk.status).toBe(400);
   });
 });
 

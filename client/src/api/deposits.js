@@ -1,8 +1,11 @@
 import { apiFetch } from './client.js';
 
-export function listDeposits({ status } = {}) {
+/** Returns `{ rows, total, page, pageSize }`. */
+export function listDeposits({ status, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
+  if (page) params.set('page', page);
+  if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();
   return apiFetch(`/deposits${query ? `?${query}` : ''}`);
 }

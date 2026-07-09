@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Button from './Button.jsx';
@@ -22,8 +22,6 @@ const ADMIN_LINKS = [
   { to: '/settings', label: 'Settings' },
 ];
 
-const ALL_LINKS = [...OPERATIONS_LINKS, ...ADMIN_LINKS];
-
 function navLinkClass({ isActive }) {
   return `flex items-center rounded-md px-3 py-2 text-sm font-medium transition-colors ${
     isActive
@@ -32,17 +30,8 @@ function navLinkClass({ isActive }) {
   }`;
 }
 
-function useCurrentPageTitle() {
-  const location = useLocation();
-  const match = ALL_LINKS.find((link) =>
-    link.end ? location.pathname === link.to : location.pathname.startsWith(link.to),
-  );
-  return match ? match.label : 'Not found';
-}
-
 export default function Layout() {
   const { user, logout } = useAuth();
-  const pageTitle = useCurrentPageTitle();
   const isAdmin = user?.role === 'Administrator';
   // Sidebar is a fixed off-canvas drawer below `lg`, static in-flow above it.
   // Closed by default on mobile; a link click or the backdrop closes it again
@@ -71,7 +60,6 @@ export default function Layout() {
       >
         <div className="border-b border-gray-100 px-6 py-5">
           <p className="text-lg font-bold tracking-tight text-gray-900">GGF Rentals</p>
-          <p className="text-xs text-gray-500">Photography equipment rental management</p>
         </div>
 
         <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
@@ -105,35 +93,48 @@ export default function Layout() {
             </div>
           )}
         </nav>
-      </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open navigation menu"
-              className="-ml-1 rounded-md p-2 text-gray-600 hover:bg-gray-100 lg:hidden"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-5 w-5">
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <h1 className="text-base font-semibold text-gray-900">{pageTitle}</h1>
+        {/* Pinned account footer — reachable by both roles (Change password
+            is never gated behind admin-only Settings). Separated from nav by
+            a border so it reads as a distinct region, not another nav item. */}
+        <div className="shrink-0 border-t border-gray-200 px-3 py-4">
+          <div className="flex min-w-0 items-center gap-2 px-3 pb-3">
+            <span className="min-w-0 truncate text-sm font-medium text-gray-700" title={user?.full_name}>
+              {user?.full_name}
+            </span>
+            <StatusBadge value={user?.role} kind="role" />
           </div>
-          <div className="flex items-center gap-4">
-            <div className="hidden items-center gap-2 sm:flex">
-              <span className="text-sm font-medium text-gray-700">{user?.full_name}</span>
-              <StatusBadge value={user?.role} kind="role" />
-            </div>
-            <Button variant="ghost" className="px-3 py-2 text-xs" onClick={() => setPasswordModalOpen(true)}>
+          <div className="space-y-1">
+            <Button
+              variant="ghost"
+              className="w-full justify-start px-3 py-2 text-xs"
+              onClick={() => setPasswordModalOpen(true)}
+            >
               Change password
             </Button>
-            <Button variant="secondary" onClick={logout}>
+            <Button
+              variant="ghost"
+              className="w-full justify-start px-3 py-2 text-xs text-gray-500 hover:text-red-600"
+              onClick={logout}
+            >
               Logout
             </Button>
           </div>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center border-b border-gray-200 bg-white px-4 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open navigation menu"
+            className="-ml-1 rounded-md p-2 text-gray-600 hover:bg-gray-100"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-5 w-5">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
         </header>
 
         <main className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">

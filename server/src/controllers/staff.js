@@ -25,8 +25,15 @@ function validateUsername(value) {
 }
 
 export async function list(req, res) {
-  const rows = await staffService.list();
-  res.status(200).json(rows);
+  const role =
+    typeof req.query.role === 'string' && req.query.role !== ''
+      ? enumOf(req.query.role, ENUMS.staffRole, 'role')
+      : undefined;
+  const isActive =
+    req.query.is_active !== undefined && req.query.is_active !== '' ? boolean(req.query.is_active, 'is_active') : undefined;
+
+  const result = await staffService.list({ role, isActive, page: req.query.page, pageSize: req.query.pageSize });
+  res.status(200).json(result);
 }
 
 export async function getById(req, res) {

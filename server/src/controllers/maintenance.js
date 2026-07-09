@@ -5,8 +5,13 @@ export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
   const inventoryId =
     typeof req.query.inventory === 'string' && req.query.inventory !== '' ? req.query.inventory : undefined;
-  const rows = await maintenanceService.list({ status, inventoryId });
-  res.status(200).json(rows);
+  const result = await maintenanceService.list({
+    status,
+    inventoryId,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  });
+  res.status(200).json(result);
 }
 
 export async function create(req, res) {

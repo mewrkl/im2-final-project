@@ -1,52 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listPenalties } from '../api/penalties.js';
-import { ApiError } from '../api/client.js';
+import { usePaginatedList } from '../hooks/usePaginatedList.js';
+import { useSectionList } from '../hooks/useSectionList.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
+import TableSection from '../components/TableSection.jsx';
+import Pagination from '../components/Pagination.jsx';
+import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
-import Spinner from '../components/Spinner.jsx';
-import Field from '../components/form/Field.jsx';
-import Select from '../components/form/Select.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
-import { useEnums } from '../context/EnumsContext.jsx';
 
-export default function Penalties() {
-  const navigate = useNavigate();
-  const enums = useEnums();
-  // Filter options = every penaltyStatus enum value (ADR-0004) plus one
-  // UI-only 'all' sentinel, mirroring Deposits.jsx and the server's
-  // `?status=all` convention.
-  const statusOptions = [...(enums?.penaltyStatus ?? []), { value: 'all', label: 'All' }];
-  const [statusFilter, setStatusFilter] = useState('Pending');
-  const [penalties, setPenalties] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [selectedId, setSelectedId] = useState(null);
-
-  const load = useCallback(async (status) => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const rows = await listPenalties({ status: status === 'Pending' ? undefined : status });
-      setPenalties(rows);
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : 'Could not load penalties. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load(statusFilter);
-  }, [load, statusFilter]);
-
-  function closeModal(resolved) {
-    setSelectedId(null);
-    if (resolved) load(statusFilter);
-  }
-
-  const columns = [
+// Pending is the operational work queue (full section); Resolved/Waived are
+// terminal end-states with unbounded history, so they get a capped preview
+// with "View all ->" drilling into a single paginated table.
+const FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'Pending', label: 'Pending' },
+  { value: 'Resolved', label: 'Resolved' },
+  { value: 'Waived', label: 'Waived' },
+];
+function buildColumns(navigate) {
+  return [
     { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
     {
       key: 'rental_id',
@@ -76,6 +51,66 @@ export default function Penalties() {
     },
     { key: 'assessed_at', header: 'Assessed', render: (row) => formatDate(row.assessed_at) },
   ];
+}
+
+export default function Penalties() {
+  const navigate = useNavigate();
+  const columns = buildColumns(navigate);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Deep-link contract shared with Rentals/Deposits: ?status= pre-selects
+  // the filter pill on load.
+  const [filter, setFilterState] = useState(searchParams.get('status') || '');
+  const [selectedId, setSelectedId] = useState(null);
+
+  // Mirrors Reports.jsx's round-trip idiom: filter changes write ?status=
+  // back to the URL (default '' removes the param).
+  function setFilter(value) {
+    setFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('status', value);
+      else next.delete('status');
+      return next;
+    });
+  }
+  // Bumped every time a penalty is resolved/waived, so the grouped "All"
+  // sections (each fetched once via an empty dep array) refetch — mirrors
+  // what `reload()` already does for the single-status paginated view.
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const goToPenalty = (row) => setSelectedId(row.penalty_id);
+
+  // ---- "All" grouped sections ----------------------------------------------
+  const pendingSection = useSectionList(() => listPenalties({ status: 'Pending', page: 1, pageSize: 100 }), [refreshKey], { pageSize: 100 });
+  const resolvedPreview = useSectionList(() => listPenalties({ status: 'Resolved', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
+  const waivedPreview = useSectionList(() => listPenalties({ status: 'Waived', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
+  const terminalSections = [
+    { status: 'Resolved', section: resolvedPreview },
+    { status: 'Waived', section: waivedPreview },
+  ];
+
+  // ---- single-status full paginated view -----------------------------------
+  const fetchPenalties = useCallback(({ page, pageSize }) => listPenalties({ status: filter, page, pageSize }), [filter]);
+  const {
+    rows: penalties,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    reload,
+  } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 20 });
+
+  function closeModal(resolved) {
+    setSelectedId(null);
+    if (resolved) {
+      reload();
+      setRefreshKey((k) => k + 1);
+    }
+  }
+
+  const showAll = filter === '';
 
   return (
     <div className="flex flex-col gap-5">
@@ -84,30 +119,58 @@ export default function Penalties() {
         <p className="mt-0.5 text-sm text-gray-500">Late-return charges awaiting settlement or waiver.</p>
       </div>
 
-      <div className="w-full sm:w-56">
-        <Field label="Status">
-          <Select options={statusOptions} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} />
-        </Field>
-      </div>
+      <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
 
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
+      {showAll ? (
+        <div className="flex flex-col gap-6">
+          <TableSection
+            title="Pending"
+            count={pendingSection.total}
+            loading={pendingSection.loading}
+            error={pendingSection.error}
+            columns={columns}
+            rows={pendingSection.rows}
+            rowKey="penalty_id"
+            onRowClick={goToPenalty}
+            emptyMessage="No penalties are currently Pending."
+          />
 
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
+          {terminalSections.map(({ status, section }) => (
+            <TableSection
+              key={status}
+              title={status}
+              count={section.total}
+              loading={section.loading}
+              error={section.error}
+              onViewAll={section.total > 0 ? () => setFilter(status) : undefined}
+              columns={columns}
+              rows={section.rows}
+              rowKey="penalty_id"
+              onRowClick={goToPenalty}
+              emptyMessage={`No penalties are ${status} yet.`}
+            />
+          ))}
         </div>
       ) : (
-        <Table
-          columns={columns}
-          rows={penalties}
-          rowKey="penalty_id"
-          onRowClick={(row) => setSelectedId(row.penalty_id)}
-          emptyMessage={statusFilter === 'Pending' ? 'No penalties are currently Pending.' : 'No penalties match the current filter.'}
-        />
+        <>
+          {loadError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {loadError}
+            </div>
+          )}
+          <TableSection title={filter} loading={loading}>
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={columns}
+                rows={penalties}
+                rowKey="penalty_id"
+                onRowClick={goToPenalty}
+                emptyMessage={`No penalties match ${filter}.`}
+              />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+            </div>
+          </TableSection>
+        </>
       )}
 
       <PenaltyResolveModal

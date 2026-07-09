@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { listStaff, createStaff, updateStaff, setStaffActive } from '../api/staff.js';
 import { ApiError } from '../api/client.js';
+import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
+import TableSection from '../components/TableSection.jsx';
+import Pagination from '../components/Pagination.jsx';
+import FilterPills from '../components/FilterPills.jsx';
 import Modal from '../components/Modal.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
-import Spinner from '../components/Spinner.jsx';
+import { PlusIcon } from '../components/icons.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import PasswordInput from '../components/form/PasswordInput.jsx';
@@ -23,13 +28,56 @@ const EMPTY_FORM = {
   confirmPassword: '',
 };
 
+// Owner's "role/status" ask: grouped by role (Administrators, Staff) below,
+// with this active/inactive filter applying orthogonally to both sections —
+// distinct from the other five pages' All-vs-one-status model, since staff
+// accounts are permanent records rather than a workflow with terminal
+// end-states to preview-and-drill into.
+const ACTIVE_FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'inactive', label: 'Inactive' },
+];
+
 export default function Staff() {
   const { user } = useAuth();
   const { showToast } = useToast();
 
-  const [staff, setStaff] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Round-trips the Active/Inactive pill through ?active=active|inactive,
+  // mirroring Reports.jsx's idiom. The 'All' default ('') has no URL
+  // representation — the param is removed rather than written as empty —
+  // so the base /staff URL stays clean.
+  const initialActiveFilter = ['active', 'inactive'].includes(searchParams.get('active'))
+    ? searchParams.get('active')
+    : '';
+  const [activeFilter, setActiveFilterState] = useState(initialActiveFilter);
+  const isActiveParam = activeFilter === '' ? undefined : activeFilter === 'active';
+
+  function setActiveFilter(value) {
+    setActiveFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('active', value);
+      else next.delete('active');
+      return next;
+    });
+  }
+
+  const admins = usePaginatedList(
+    ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: isActiveParam, page, pageSize }),
+    { role: 'Administrator', isActive: isActiveParam },
+    { pageSize: 20 }
+  );
+  const staffRows = usePaginatedList(
+    ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: isActiveParam, page, pageSize }),
+    { role: 'Staff', isActive: isActiveParam },
+    { pageSize: 20 }
+  );
+
+  async function reloadBoth() {
+    await Promise.all([admins.reload(), staffRows.reload()]);
+  }
 
   const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
   const [editingStaff, setEditingStaff] = useState(null);
@@ -42,23 +90,6 @@ export default function Staff() {
   const [confirmTarget, setConfirmTarget] = useState(null); // staff row pending activate/deactivate
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmError, setConfirmError] = useState('');
-
-  const loadStaff = useCallback(async () => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const rows = await listStaff();
-      setStaff(rows);
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : 'Could not load staff accounts. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadStaff();
-  }, [loadStaff]);
 
   function openCreateModal() {
     setEditingStaff(null);
@@ -149,7 +180,7 @@ export default function Staff() {
         showToast('Changes saved');
       }
       setModalMode(null);
-      await loadStaff();
+      await reloadBoth();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setFieldErrors((prev) => ({ ...prev, username: err.message }));
@@ -176,7 +207,7 @@ export default function Staff() {
     try {
       await setStaffActive(confirmTarget.staff_id, !confirmTarget.is_active);
       setConfirmTarget(null);
-      await loadStaff();
+      await reloadBoth();
     } catch (err) {
       setConfirmError(err instanceof ApiError ? err.message : 'Could not update this account. Please try again.');
     } finally {
@@ -217,6 +248,8 @@ export default function Staff() {
     },
   ];
 
+  const rowClassName = (row) => (row.is_active ? '' : 'opacity-60');
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -224,31 +257,42 @@ export default function Staff() {
           <h1 className="text-lg font-semibold text-gray-900">Staff</h1>
           <p className="mt-0.5 text-sm text-gray-500">Accounts, roles, and access for everyone at the shop.</p>
         </div>
-        <Button variant="primary" onClick={openCreateModal}>
+        <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
           New Staff
         </Button>
       </div>
 
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
+      <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
 
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
-        </div>
-      ) : (
-        <Table
-          columns={columns}
-          rows={staff}
-          rowKey="staff_id"
-          onRowClick={openEditModal}
-          rowClassName={(row) => (row.is_active ? '' : 'opacity-60')}
-          emptyMessage="No staff accounts yet."
-        />
-      )}
+      <div className="flex flex-col gap-6">
+        <TableSection title="Administrators" count={admins.total} loading={admins.loading} error={admins.error}>
+          <div className="flex flex-col gap-3">
+            <Table
+              columns={columns}
+              rows={admins.rows}
+              rowKey="staff_id"
+              onRowClick={openEditModal}
+              rowClassName={rowClassName}
+              emptyMessage="No administrator accounts match this filter."
+            />
+            <Pagination page={admins.page} pageSize={admins.pageSize} total={admins.total} onPageChange={admins.setPage} />
+          </div>
+        </TableSection>
+
+        <TableSection title="Staff" count={staffRows.total} loading={staffRows.loading} error={staffRows.error}>
+          <div className="flex flex-col gap-3">
+            <Table
+              columns={columns}
+              rows={staffRows.rows}
+              rowKey="staff_id"
+              onRowClick={openEditModal}
+              rowClassName={rowClassName}
+              emptyMessage="No staff accounts match this filter."
+            />
+            <Pagination page={staffRows.page} pageSize={staffRows.pageSize} total={staffRows.total} onPageChange={staffRows.setPage} />
+          </div>
+        </TableSection>
+      </div>
 
       <Modal
         open={modalMode !== null}

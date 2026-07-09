@@ -52,41 +52,56 @@ describe('GET /api/deposits', () => {
     // Scoped to ids 1/2 rather than the exact global list — vitest runs
     // test files in parallel against the same live DB, and any other file's
     // checkout creates its own Held deposit alongside these.
-    const res = await agent.get('/api/deposits');
+    const res = await agent.get('/api/deposits?pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.every((d) => d.status === 'Held')).toBe(true);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(100);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.rows.every((d) => d.status === 'Held')).toBe(true);
 
-    const ids = res.body.map((d) => d.deposit_id);
+    const ids = res.body.rows.map((d) => d.deposit_id);
     expect(ids).toContain(1);
     expect(ids).toContain(2);
     expect(ids.indexOf(1)).toBeLessThan(ids.indexOf(2));
 
-    const dep1 = res.body.find((d) => d.deposit_id === 1);
+    const dep1 = res.body.rows.find((d) => d.deposit_id === 1);
     expect(dep1.customer_name).toBeTruthy();
     expect(dep1.rental_status).toBe('Active');
 
-    const dep2 = res.body.find((d) => d.deposit_id === 2);
+    const dep2 = res.body.rows.find((d) => d.deposit_id === 2);
     expect(dep2.rental_status).toBe('Overdue');
 
-    const createdAts = res.body.map((d) => d.created_at);
+    const createdAts = res.body.rows.map((d) => d.created_at);
     expect(createdAts).toEqual([...createdAts].sort());
   });
 
   it('?status=all -> all 7 seeded deposits', async () => {
-    const res = await agent.get('/api/deposits?status=all');
+    const res = await agent.get('/api/deposits?status=all&pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(7);
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(7);
   });
 
   it('?status=Forfeited -> exactly deposit 6', async () => {
     const res = await agent.get('/api/deposits?status=Forfeited');
     expect(res.status).toBe(200);
-    expect(res.body.map((d) => d.deposit_id)).toEqual([6]);
+    expect(res.body.rows.map((d) => d.deposit_id)).toEqual([6]);
   });
 
   it('?status=Bogus -> 400', async () => {
     const res = await agent.get('/api/deposits?status=Bogus');
     expect(res.status).toBe(400);
+  });
+
+  it('?page=&pageSize= paginates and clamps; junk -> 400', async () => {
+    const res = await agent.get('/api/deposits?status=all&page=1&pageSize=2');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBe(2);
+
+    const clamped = await agent.get('/api/deposits?pageSize=99999');
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junk = await agent.get('/api/deposits?page=abc');
+    expect(junk.status).toBe(400);
   });
 });
 

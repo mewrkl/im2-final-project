@@ -6,6 +6,7 @@ import * as depositsDb from '../db/deposits.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf, positiveInt } from '../shared/validate.js';
+import { parsePagination } from '../shared/pagination.js';
 
 // Bounded retry ceiling for the checkout transaction (consult finding #3):
 // each attempt is a fresh getConnection -> transaction cycle. Only
@@ -26,14 +27,19 @@ const RETURN_MAX_ATTEMPTS = 3;
 
 /**
  * `status`/`customer` arrive from the controller as raw (possibly
- * undefined) query-string values; validated here.
+ * undefined) query-string values; validated here. Returns the paginated
+ * `{ rows, total, page, pageSize }` shape (Workstream C).
  */
-export async function list({ status, customer } = {}) {
+export async function list({ status, customer, page, pageSize } = {}) {
   const validatedStatus = status !== undefined ? enumOf(status, ENUMS.rentalStatus, 'status') : undefined;
   const customerId = customer !== undefined ? positiveInt(customer, 'customer') : undefined;
+  const pagination = parsePagination({ page, pageSize });
 
   await rentalsDb.markOverdue(pool);
-  return rentalsDb.list(pool, { status: validatedStatus, customerId });
+  const filters = { status: validatedStatus, customerId };
+  const rows = await rentalsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await rentalsDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function overdue() {

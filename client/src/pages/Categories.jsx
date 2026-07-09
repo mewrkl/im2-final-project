@@ -5,6 +5,7 @@ import { ApiError } from '../api/client.js';
 import Table from '../components/Table.jsx';
 import Modal from '../components/Modal.jsx';
 import Button from '../components/Button.jsx';
+import { PlusIcon } from '../components/icons.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
@@ -207,7 +208,7 @@ export default function Categories() {
             Equipment types and their default daily rate for new units.
           </p>
         </div>
-        <Button variant="primary" onClick={openCreateModal}>
+        <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
           New Category
         </Button>
       </div>

@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Inventory from './Inventory.jsx';
 import * as inventoryApi from '../api/inventory.js';
@@ -57,48 +58,68 @@ const ROWS = [
   },
 ];
 
-function renderInventory() {
+// The real server filters by `availability` (plus category/search); the
+// page issues one listInventory() call per availability section in the All
+// view. This fixture filters by availability so each section renders only
+// its own rows, the way the real API would.
+function mockListInventory() {
+  inventoryApi.listInventory.mockImplementation(({ availability, page = 1, pageSize = 20 } = {}) => {
+    const rows = availability ? ROWS.filter((r) => r.availability === availability) : ROWS;
+    return Promise.resolve({ rows, total: rows.length, page, pageSize });
+  });
+}
+
+function renderInventory(initialEntries = ['/inventory']) {
   return render(
-    <ToastProvider>
-      <EnumsContext.Provider value={MOCK_ENUMS}>
-        <Inventory />
-      </EnumsContext.Provider>
-    </ToastProvider>,
+    <MemoryRouter initialEntries={initialEntries}>
+      <ToastProvider>
+        <EnumsContext.Provider value={MOCK_ENUMS}>
+          <Inventory />
+        </EnumsContext.Provider>
+      </ToastProvider>
+    </MemoryRouter>,
   );
 }
 
 describe('Inventory page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    inventoryApi.listInventory.mockResolvedValue(ROWS);
+    mockListInventory();
     categoriesApi.listCategories.mockResolvedValue([
       { category_id: 1, name: 'Camera Bodies', default_daily_rate: '800.00' },
       { category_id: 3, name: 'Lighting Equipment', default_daily_rate: '400.00' },
     ]);
   });
 
-  it('renders mocked rows with the right StatusBadge per availability', async () => {
+  it('All view shows stacked availability sections with the right StatusBadge per row', async () => {
     renderInventory();
 
     expect(await screen.findByText('CN-R6M2-001')).toBeInTheDocument();
     expect(screen.getByText('GDSL60-009')).toBeInTheDocument();
-    const table = within(screen.getByRole('table'));
-    expect(table.getByText('Rented Out')).toBeInTheDocument();
-    expect(table.getByText('Under Maintenance')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Available' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rented Out' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Under Maintenance' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Retired' })).toBeInTheDocument();
   });
 
-  it('changing the availability filter re-calls the API with the query param', async () => {
+  it('selecting the Under Maintenance pill shows a single paginated table for that status', async () => {
     const user = userEvent.setup();
     renderInventory();
-    await screen.findByText('CN-R6M2-001');
+    await screen.findByText('GDSL60-009');
 
     inventoryApi.listInventory.mockClear();
-    inventoryApi.listInventory.mockResolvedValue(ROWS);
+    await user.click(screen.getByRole('button', { name: 'Under Maintenance' }));
 
-    await user.selectOptions(screen.getByLabelText('Availability'), 'Under Maintenance');
+    expect(await screen.findByText('GDSL60-009')).toBeInTheDocument();
+    expect(screen.queryByText('CN-R6M2-001')).not.toBeInTheDocument();
+    expect(inventoryApi.listInventory).toHaveBeenCalledWith(expect.objectContaining({ availability: 'Under Maintenance' }));
+  });
 
-    expect(inventoryApi.listInventory).toHaveBeenCalledWith(
-      expect.objectContaining({ availability: 'Under Maintenance' }),
-    );
+  it('an ?availability= deep-link pre-selects the filter pill on load', async () => {
+    renderInventory(['/inventory?availability=Rented Out']);
+
+    expect(await screen.findByText('CN-R6M2-001')).toBeInTheDocument();
+    expect(inventoryApi.listInventory).toHaveBeenCalledWith(expect.objectContaining({ availability: 'Rented Out' }));
+    expect(screen.getByRole('button', { name: 'Rented Out', pressed: true })).toBeInTheDocument();
   });
 });

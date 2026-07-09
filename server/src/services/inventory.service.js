@@ -4,11 +4,17 @@ import * as categoriesDb from '../db/categories.js';
 import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
+import { parsePagination } from '../shared/pagination.js';
 
 // Single-statement writes only — no transactions needed here (ADR-0005).
 
-export async function list(filters) {
-  return inventoryDb.list(pool, filters);
+/** Returns the paginated `{ rows, total, page, pageSize }` shape (Workstream C). */
+export async function list({ availability, categoryId, search, page, pageSize } = {}) {
+  const pagination = parsePagination({ page, pageSize });
+  const filters = { availability, categoryId, search };
+  const rows = await inventoryDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await inventoryDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

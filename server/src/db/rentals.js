@@ -30,14 +30,10 @@ export async function markOverdue(executor) {
   );
 }
 
-/**
- * Lists rentals, newest first, one row per rental with an aggregated
- * `item_count`. `status` and `customerId` are optional and AND-combine.
- * GROUP BY includes both r.rental_id and c.customer_id (each a primary key)
- * so every non-aggregated selected column is functionally dependent under
- * ONLY_FULL_GROUP_BY.
- */
-export async function list(executor, { status, customerId } = {}) {
+// Shared WHERE builder — list() and count() must never drift. Only
+// references r./c. columns, so it's equally valid against the grouped list
+// query and the ungrouped count query below (see count()'s comment).
+function buildFilter({ status, customerId } = {}) {
   const conditions = [];
   const params = [];
 
@@ -51,16 +47,54 @@ export async function list(executor, { status, customerId } = {}) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
 
-  const [rows] = await executor.query(
-    `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
+/**
+ * Lists rentals, newest first, one row per rental with an aggregated
+ * `item_count`. `status` and `customerId` are optional and AND-combine.
+ * GROUP BY includes both r.rental_id and c.customer_id (each a primary key)
+ * so every non-aggregated selected column is functionally dependent under
+ * ONLY_FULL_GROUP_BY.
+ *
+ * `{ limit, offset }` is optional — omitted returns every matching row
+ * unchanged (dashboard.service.js's `list(pool, { status: 'Active' })` reuse
+ * depends on this); when provided, `LIMIT ? OFFSET ?` is appended after
+ * ORDER BY (Workstream C pagination).
+ */
+export async function list(executor, { status, customerId } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, customerId });
+  const allParams = [...params];
+
+  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
      ${LIST_JOIN}
      ${where}
      GROUP BY r.rental_id, c.customer_id
-     ORDER BY r.rental_date DESC`,
+     ORDER BY r.rental_date DESC`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
+  return rows;
+}
+
+/**
+ * Total matching-rental count for the same filter `list` uses. Deliberately
+ * NOT `SELECT COUNT(*) FROM (list's grouped query)` — the WHERE clause only
+ * ever references r./c. columns, so counting Rentals rows directly (no
+ * Rental_Items join, no GROUP BY) gives the identical number of groups
+ * `list` would produce, without re-deriving item_count. Same WHERE builder
+ * as list(), so the two can't drift on which rentals match.
+ */
+export async function count(executor, { status, customerId } = {}) {
+  const { where, params } = buildFilter({ status, customerId });
+  const [rows] = await executor.query(
+    `SELECT COUNT(*) AS total FROM Rentals r JOIN Customers c ON c.customer_id = r.customer_id ${where}`,
     params
   );
-  return rows;
+  return rows[0].total;
 }
 
 /**
@@ -318,6 +352,7 @@ export async function insertLatePenalty(executor, rentalId) {
 export default {
   markOverdue,
   list,
+  count,
   listDueToday,
   listOverdue,
   getById,

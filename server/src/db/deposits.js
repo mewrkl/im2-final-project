@@ -10,7 +10,8 @@
  * The Held view is sorted oldest-first (`created_at ASC` — longest-held
  * liability first, a work queue); every other view is `resolved_at DESC`.
  */
-export async function list(executor, { status } = {}) {
+// Shared WHERE builder — list() and count() must never drift.
+function buildFilter({ status } = {}) {
   const conditions = [];
   const params = [];
 
@@ -20,20 +21,48 @@ export async function list(executor, { status } = {}) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
+
+/**
+ * `{ limit, offset }` is optional — omitted returns every matching row
+ * unchanged; when provided, `LIMIT ? OFFSET ?` is appended (Workstream C
+ * pagination).
+ */
+export async function list(executor, { status } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status });
+  const allParams = [...params];
   const orderBy = status === 'Held' ? 'd.created_at ASC' : 'd.resolved_at DESC';
 
-  const [rows] = await executor.query(
-    `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+  let sql = `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method,
             d.resolved_at, d.created_at
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
        ${where}
-      ORDER BY ${orderBy}`,
+      ORDER BY ${orderBy}`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
+  return rows;
+}
+
+/** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
+export async function count(executor, { status } = {}) {
+  const { where, params } = buildFilter({ status });
+  const [rows] = await executor.query(
+    `SELECT COUNT(*) AS total
+       FROM Deposits d
+       JOIN Rentals r ON r.rental_id = d.rental_id
+       JOIN Customers c ON c.customer_id = r.customer_id
+       ${where}`,
     params
   );
-  return rows;
+  return rows[0].total;
 }
 
 /**
@@ -134,4 +163,4 @@ export async function create(executor, { rentalId, method, depositOverride, inve
   return result.insertId;
 }
 
-export default { create, list, getById, getSuggestion, resolve };
+export default { create, list, count, getById, getSuggestion, resolve };

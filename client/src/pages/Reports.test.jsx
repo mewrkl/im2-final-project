@@ -121,11 +121,19 @@ describe('Reports page', () => {
     reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
     reportsApi.maintenanceCost.mockResolvedValue(MAINTENANCE_DATA);
     reportsApi.penaltyCollection.mockResolvedValue(PENALTY_DATA);
-    customersApi.listCustomers.mockResolvedValue([{ customer_id: 5, first_name: 'Jane', last_name: 'Doe' }]);
+    customersApi.listCustomers.mockResolvedValue({
+      rows: [{ customer_id: 5, first_name: 'Jane', last_name: 'Doe' }],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
     categoriesApi.listCategories.mockResolvedValue([{ category_id: 2, name: 'Cameras' }]);
-    inventoryApi.listInventory.mockResolvedValue([
-      { inventory_id: 9, serial_number: 'NK-Z6M3-003', brand: 'Nikon', model: 'Z6 III' },
-    ]);
+    inventoryApi.listInventory.mockResolvedValue({
+      rows: [{ inventory_id: 9, serial_number: 'NK-Z6M3-003', brand: 'Nikon', model: 'Z6 III' }],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
   });
 
   it('renders all 5 tabs and defaults to Rental History', async () => {

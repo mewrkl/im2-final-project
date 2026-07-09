@@ -98,32 +98,59 @@ describe('customers CRUD', () => {
     expect(missingLastName.status).toBe(400);
   });
 
-  it('GET ?search= hits name/phone/last4/full-number, misses return []', async () => {
+  it('GET ?search= hits name/phone/last4/full-number, misses return an empty page', async () => {
     const byName = await agent.get('/api/customers?search=Rey');
     expect(byName.status).toBe(200);
-    expect(byName.body.some((c) => c.first_name === 'Ana' && c.last_name === 'Reyes')).toBe(true);
+    expect(byName.body.rows.some((c) => c.first_name === 'Ana' && c.last_name === 'Reyes')).toBe(true);
 
     const byPhone = await agent.get('/api/customers?search=0917');
     expect(byPhone.status).toBe(200);
-    expect(byPhone.body.length).toBeGreaterThan(0);
+    expect(byPhone.body.rows.length).toBeGreaterThan(0);
 
     const byLast4 = await agent.get('/api/customers?search=4821');
     expect(byLast4.status).toBe(200);
-    expect(byLast4.body.some((c) => c.last_name === 'Reyes')).toBe(true);
+    expect(byLast4.body.rows.some((c) => c.last_name === 'Reyes')).toBe(true);
 
     const byFullNumber = await agent.get(`/api/customers?search=${encodeURIComponent(FULL_GOV_ID)}`);
     expect(byFullNumber.status).toBe(200);
-    expect(byFullNumber.body.some((c) => c.customer_id === createdId)).toBe(true);
+    expect(byFullNumber.body.rows.some((c) => c.customer_id === createdId)).toBe(true);
 
     const miss = await agent.get('/api/customers?search=zzzNoSuchMatchzzz');
     expect(miss.status).toBe(200);
-    expect(miss.body).toEqual([]);
+    expect(miss.body.rows).toEqual([]);
+    expect(miss.body.total).toBe(0);
   });
 
   it('GET ?search=% is treated as a literal, not a wildcard -> does not match every customer', async () => {
     const res = await agent.get('/api/customers?search=%25'); // literal "%"
     expect(res.status).toBe(200);
-    expect(res.body.length).toBe(0);
+    expect(res.body.rows.length).toBe(0);
+  });
+
+  it('GET ?page=&pageSize= paginates: shape, slice size, and page-2 differs from page-1', async () => {
+    const res = await agent.get('/api/customers?page=1&pageSize=1');
+    expect(res.status).toBe(200);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(1);
+    expect(res.body.rows.length).toBe(1);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.total).toBeGreaterThan(1);
+
+    const page2 = await agent.get('/api/customers?page=2&pageSize=1');
+    expect(page2.status).toBe(200);
+    expect(page2.body.rows[0].customer_id).not.toBe(res.body.rows[0].customer_id);
+  });
+
+  it('GET ?pageSize= is clamped to the max, and junk page/pageSize -> 400', async () => {
+    const clamped = await agent.get('/api/customers?pageSize=99999');
+    expect(clamped.status).toBe(200);
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junkPage = await agent.get('/api/customers?page=0');
+    expect(junkPage.status).toBe(400);
+
+    const junkPageSize = await agent.get('/api/customers?pageSize=abc');
+    expect(junkPageSize.status).toBe(400);
   });
 
   it('PUT /:id updates phone without gov-ID fields -> stored gov-ID untouched; PUT /9999 -> 404', async () => {

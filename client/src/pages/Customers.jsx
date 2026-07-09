@@ -1,45 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  listCustomers,
-  createCustomer,
-  updateCustomer,
-  setCustomerActive,
-} from '../api/customers.js';
-import { ApiError } from '../api/client.js';
+import { listCustomers, setCustomerActive } from '../api/customers.js';
+import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import Table from '../components/Table.jsx';
+import Pagination from '../components/Pagination.jsx';
 import Modal from '../components/Modal.jsx';
+import CustomerFormModal from '../components/CustomerFormModal.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
+import { PlusIcon } from '../components/icons.jsx';
 import Spinner from '../components/Spinner.jsx';
-import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
-import Select from '../components/form/Select.jsx';
-import FormActions from '../components/form/FormActions.jsx';
-import { useToast } from '../context/ToastContext.jsx';
-
-// Free-text VARCHAR column, not a DB ENUM — deliberately a client-side
-// constant rather than sourced from useEnums() (ADR-0004 governs true enums
-// only; common Philippine ID types, free entry stays possible server-side).
-const GOV_ID_TYPES = [
-  "Driver's License",
-  'Passport',
-  'UMID',
-  'SSS ID',
-  'PhilHealth ID',
-  'National ID (PhilSys)',
-  'Other',
-];
-
-const EMPTY_FORM = {
-  first_name: '',
-  last_name: '',
-  phone: '',
-  email: '',
-  address: '',
-  gov_id_type: '',
-  gov_id_number: '',
-};
 
 function formatGovId(row) {
   if (!row.gov_id_type || !row.gov_id_last4) {
@@ -54,143 +25,58 @@ function formatGovId(row) {
 
 export default function Customers() {
   const navigate = useNavigate();
-  const { showToast } = useToast();
-  const [customers, setCustomers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [searchInput, setSearchInput] = useState('');
+  const [searchFilter, setSearchFilter] = useState('');
 
   const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
   const [editingCustomer, setEditingCustomer] = useState(null);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [formError, setFormError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
 
   const [confirmTarget, setConfirmTarget] = useState(null); // customer row pending activate/deactivate
   const [confirmPending, setConfirmPending] = useState(false);
 
   const debounceRef = useRef(null);
 
-  const loadCustomers = useCallback(async (search) => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const rows = await listCustomers(search);
-      setCustomers(rows);
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : 'Could not load customers. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Initial load.
-  useEffect(() => {
-    loadCustomers('');
-  }, [loadCustomers]);
+  const fetchCustomers = useCallback(
+    ({ page, pageSize }) => listCustomers(searchFilter, { page, pageSize }),
+    [searchFilter]
+  );
+  const {
+    rows: customers,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    reload,
+  } = usePaginatedList(fetchCustomers, { search: searchFilter });
 
   // Debounced search (~300ms).
   function handleSearchChange(value) {
     setSearchInput(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      loadCustomers(value.trim());
+      setSearchFilter(value.trim());
     }, 300);
   }
 
-  useEffect(() => () => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-  }, []);
-
   function openCreateModal() {
     setEditingCustomer(null);
-    setForm(EMPTY_FORM);
-    setFieldErrors({});
-    setFormError('');
     setModalMode('create');
   }
 
   function openEditModal(row) {
     setEditingCustomer(row);
-    setForm({
-      first_name: row.first_name,
-      last_name: row.last_name,
-      phone: row.phone ?? '',
-      email: row.email ?? '',
-      address: row.address ?? '',
-      gov_id_type: '',
-      gov_id_number: '',
-    });
-    setFieldErrors({});
-    setFormError('');
     setModalMode('edit');
   }
 
   function closeModal() {
-    if (submitting) return;
     setModalMode(null);
   }
 
-  function updateField(key, value) {
-    setForm((prev) => ({ ...prev, [key]: value }));
-    setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
-  }
-
-  function validate() {
-    const errors = {};
-    if (!form.first_name.trim()) errors.first_name = 'First name is required.';
-    if (!form.last_name.trim()) errors.last_name = 'Last name is required.';
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+$/.test(form.email.trim())) {
-      errors.email = 'Enter a valid email address.';
-    }
-    const typeGiven = form.gov_id_type.trim() !== '';
-    const numberGiven = form.gov_id_number.trim() !== '';
-    if (typeGiven !== numberGiven) {
-      const message = 'Provide both an ID type and number, or leave both blank.';
-      errors.gov_id_type = message;
-      errors.gov_id_number = message;
-    }
-    return errors;
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setFormError('');
-    const errors = validate();
-    setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
-
-    const payload = {
-      first_name: form.first_name.trim(),
-      last_name: form.last_name.trim(),
-      phone: form.phone.trim(),
-      email: form.email.trim(),
-      address: form.address.trim(),
-      gov_id_type: form.gov_id_type.trim(),
-      gov_id_number: form.gov_id_number.trim(),
-    };
-
-    setSubmitting(true);
-    try {
-      if (modalMode === 'create') {
-        await createCustomer(payload);
-        showToast('Customer added');
-      } else {
-        await updateCustomer(editingCustomer.customer_id, payload);
-        showToast('Changes saved');
-      }
-      setModalMode(null);
-      await loadCustomers(searchInput.trim());
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
-        setFormError(err.message);
-      } else {
-        setFormError('Something went wrong. Please try again.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
+  async function handleCustomerSaved() {
+    setModalMode(null);
+    await reload();
   }
 
   async function handleConfirmToggle() {
@@ -199,7 +85,7 @@ export default function Customers() {
     try {
       await setCustomerActive(confirmTarget.customer_id, !confirmTarget.is_active);
       setConfirmTarget(null);
-      await loadCustomers(searchInput.trim());
+      await reload();
     } catch {
       // Keep the confirm dialog open so the staffer can retry.
     } finally {
@@ -265,7 +151,7 @@ export default function Customers() {
             Search by name, phone, or gov-ID reference (last 4 digits or full number).
           </p>
         </div>
-        <Button variant="primary" onClick={openCreateModal}>
+        <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
           New Customer
         </Button>
       </div>
@@ -291,113 +177,25 @@ export default function Customers() {
           <Spinner size="lg" />
         </div>
       ) : (
-        <Table
-          columns={columns}
-          rows={customers}
-          rowKey="customer_id"
-          onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
-          emptyMessage={searchInput ? 'No customers match your search.' : 'No customers registered yet.'}
-        />
+        <>
+          <Table
+            columns={columns}
+            rows={customers}
+            rowKey="customer_id"
+            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
+            emptyMessage={searchFilter ? 'No customers match your search.' : 'No customers registered yet.'}
+          />
+          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+        </>
       )}
 
-      <Modal
+      <CustomerFormModal
         open={modalMode !== null}
         onClose={closeModal}
-        title={modalMode === 'create' ? 'New Customer' : 'Edit Customer'}
-      >
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-          {formError && (
-            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-              {formError}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="First name" required error={fieldErrors.first_name}>
-              <TextInput
-                value={form.first_name}
-                onChange={(e) => updateField('first_name', e.target.value)}
-                disabled={submitting}
-              />
-            </Field>
-            <Field label="Last name" required error={fieldErrors.last_name}>
-              <TextInput
-                value={form.last_name}
-                onChange={(e) => updateField('last_name', e.target.value)}
-                disabled={submitting}
-              />
-            </Field>
-          </div>
-
-          <Field label="Phone" error={fieldErrors.phone}>
-            <TextInput
-              value={form.phone}
-              onChange={(e) => updateField('phone', e.target.value)}
-              disabled={submitting}
-            />
-          </Field>
-
-          <Field label="Email" error={fieldErrors.email}>
-            <TextInput
-              type="email"
-              value={form.email}
-              onChange={(e) => updateField('email', e.target.value)}
-              disabled={submitting}
-            />
-          </Field>
-
-          <Field label="Address" error={fieldErrors.address}>
-            <TextInput
-              value={form.address}
-              onChange={(e) => updateField('address', e.target.value)}
-              disabled={submitting}
-            />
-          </Field>
-
-          <div className="border-t border-gray-100 pt-4">
-            {modalMode === 'edit' && (
-              <p className="mb-3 text-sm text-gray-500">
-                Current ID on file:{' '}
-                {editingCustomer?.gov_id_type && editingCustomer?.gov_id_last4 ? (
-                  <span className="text-gray-700">
-                    {editingCustomer.gov_id_type} ••••{editingCustomer.gov_id_last4}
-                  </span>
-                ) : (
-                  <span className="text-gray-400">none on file</span>
-                )}
-              </p>
-            )}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Gov-ID type" error={fieldErrors.gov_id_type}>
-                <Select
-                  options={GOV_ID_TYPES}
-                  placeholder="Select type"
-                  value={form.gov_id_type}
-                  onChange={(e) => updateField('gov_id_type', e.target.value)}
-                  disabled={submitting}
-                />
-              </Field>
-              <Field label="Gov-ID number" error={fieldErrors.gov_id_number}>
-                <TextInput
-                  value={form.gov_id_number}
-                  onChange={(e) => updateField('gov_id_number', e.target.value)}
-                  placeholder={
-                    modalMode === 'edit' && editingCustomer?.gov_id_last4
-                      ? `Replace ••••${editingCustomer.gov_id_last4}`
-                      : undefined
-                  }
-                  disabled={submitting}
-                />
-              </Field>
-            </div>
-            <p className="mt-2 text-xs text-gray-500">
-              Stored as last 4 digits + a one-way code — the full number is never saved.
-            </p>
-          </div>
-
-          <FormActions onCancel={closeModal} pending={submitting} submitLabel="Save" />
-        </form>
-      </Modal>
+        mode={modalMode ?? 'create'}
+        initialValues={editingCustomer}
+        onSaved={handleCustomerSaved}
+      />
 
       <Modal
         open={confirmTarget !== null}

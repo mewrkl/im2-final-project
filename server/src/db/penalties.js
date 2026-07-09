@@ -10,7 +10,8 @@
  * The Pending view is sorted oldest-first (`assessed_at ASC` — a work
  * queue); every other view is `assessed_at DESC`.
  */
-export async function list(executor, { status } = {}) {
+// Shared WHERE builder — list() and count() must never drift.
+function buildFilter({ status } = {}) {
   const conditions = [];
   const params = [];
 
@@ -20,20 +21,48 @@ export async function list(executor, { status } = {}) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
+
+/**
+ * `{ limit, offset }` is optional — omitted returns every matching row
+ * unchanged; when provided, `LIMIT ? OFFSET ?` is appended (Workstream C
+ * pagination).
+ */
+export async function list(executor, { status } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status });
+  const allParams = [...params];
   const orderBy = status === 'Pending' ? 'lp.assessed_at ASC' : 'lp.assessed_at DESC';
 
-  const [rows] = await executor.query(
-    `SELECT lp.penalty_id, lp.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+  let sql = `SELECT lp.penalty_id, lp.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             lp.days_overdue, lp.daily_penalty_rate, lp.penalty_amount, lp.status,
             lp.resolution_method, lp.assessed_at
        FROM Late_Penalties lp
        JOIN Rentals r ON r.rental_id = lp.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
        ${where}
-      ORDER BY ${orderBy}`,
+      ORDER BY ${orderBy}`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
+  return rows;
+}
+
+/** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
+export async function count(executor, { status } = {}) {
+  const { where, params } = buildFilter({ status });
+  const [rows] = await executor.query(
+    `SELECT COUNT(*) AS total
+       FROM Late_Penalties lp
+       JOIN Rentals r ON r.rental_id = lp.rental_id
+       JOIN Customers c ON c.customer_id = r.customer_id
+       ${where}`,
     params
   );
-  return rows;
+  return rows[0].total;
 }
 
 /**
@@ -71,4 +100,4 @@ export async function resolve(executor, id, { status, resolutionMethod }) {
   return result.affectedRows;
 }
 
-export default { list, getById, resolve };
+export default { list, count, getById, resolve };

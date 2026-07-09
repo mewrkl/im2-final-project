@@ -13,10 +13,14 @@ import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/customers.js', () => ({
   listCustomers: vi.fn(),
+  createCustomer: vi.fn(),
+  updateCustomer: vi.fn(),
 }));
 
 vi.mock('../api/inventory.js', () => ({
   listInventory: vi.fn(),
+  createUnit: vi.fn(),
+  updateUnit: vi.fn(),
 }));
 
 vi.mock('../api/categories.js', () => ({
@@ -120,8 +124,8 @@ function fillDateAndMethod(method = 'GCash') {
 describe('NewRental wizard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    customersApi.listCustomers.mockResolvedValue(CUSTOMERS);
-    inventoryApi.listInventory.mockResolvedValue(UNITS);
+    customersApi.listCustomers.mockResolvedValue({ rows: CUSTOMERS, total: CUSTOMERS.length, page: 1, pageSize: 100 });
+    inventoryApi.listInventory.mockResolvedValue({ rows: UNITS, total: UNITS.length, page: 1, pageSize: 100 });
     categoriesApi.listCategories.mockResolvedValue(CATEGORIES);
   });
 
@@ -223,5 +227,70 @@ describe('NewRental wizard', () => {
     // Wizard state survives the failed submit — still on the confirm step, customer intact.
     expect(screen.getByText('Confirm rental')).toBeInTheDocument();
     expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
+  });
+
+  it('step 1 "Add customer" creates and auto-selects a new customer without leaving the wizard', async () => {
+    const user = userEvent.setup();
+    customersApi.createCustomer.mockResolvedValue({
+      customer_id: 99,
+      first_name: 'Nico',
+      last_name: 'Santos',
+      phone: '09990001111',
+      is_active: 1,
+      gov_id_type: null,
+      gov_id_last4: null,
+    });
+
+    renderWizard();
+    await screen.findByText('Reyes, Ana');
+
+    await user.click(screen.getByRole('button', { name: 'Add customer' }));
+    expect(await screen.findByRole('dialog', { name: 'New Customer' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/First name/), 'Nico');
+    await user.type(screen.getByLabelText(/Last name/), 'Santos');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(customersApi.createCustomer).toHaveBeenCalled();
+    // Modal closes, the new customer appears in the results list, auto-selected.
+    expect(screen.queryByRole('dialog', { name: 'New Customer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    expect(screen.getByText('Santos, Nico')).toBeInTheDocument();
+  });
+
+  it('step 2 "Add unit" creates and auto-selects a new unit without leaving the wizard', async () => {
+    const user = userEvent.setup();
+    inventoryApi.createUnit.mockResolvedValue({
+      inventory_id: 55,
+      category_id: 1,
+      category_name: 'Camera Bodies',
+      serial_number: 'NEW-UNIT-055',
+      model: 'Test Model',
+      brand: 'TestBrand',
+      daily_rate: '500.00',
+      deposit_amount: '5000.00',
+      availability: 'Available',
+    });
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText('Select units');
+    await user.click(screen.getByRole('button', { name: 'Add unit' }));
+    expect(await screen.findByRole('dialog', { name: 'New Unit' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/Category/), 'Camera Bodies');
+    await user.type(screen.getByLabelText(/Serial number/), 'NEW-UNIT-055');
+    await user.type(screen.getByLabelText(/Model/), 'Test Model');
+    await user.type(screen.getByLabelText(/Daily rate/), '500');
+    await user.type(screen.getByLabelText(/Deposit/), '5000');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(inventoryApi.createUnit).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'New Unit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    // Appears both in the results table and the "Selected units" summary block.
+    expect(screen.getAllByText('NEW-UNIT-055').length).toBeGreaterThan(0);
   });
 });

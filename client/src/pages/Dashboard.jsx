@@ -8,6 +8,7 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import StatTile from '../components/StatTile.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Button from '../components/Button.jsx';
+import { PlusIcon } from '../components/icons.jsx';
 
 const DUE_TODAY_COLUMNS = [
   { key: 'rental_id', header: 'ID', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
@@ -59,7 +60,7 @@ export default function Dashboard() {
           <h1 className="text-lg font-semibold text-gray-900">Dashboard</h1>
           <p className="mt-0.5 text-sm text-gray-500">Today's operational snapshot.</p>
         </div>
-        <Button variant="primary" onClick={() => navigate('/rentals/new')}>
+        <Button variant="primary" icon={<PlusIcon />} onClick={() => navigate('/rentals/new')}>
           New Rental
         </Button>
       </div>
@@ -80,14 +81,42 @@ export default function Dashboard() {
         data && (
           <>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <StatTile label="Active rentals" value={data.stats.active_rentals} />
+              <StatTile
+                label="Active rentals"
+                value={data.stats.active_rentals}
+                caption="Equipment currently checked out"
+                to="/rentals?status=Active"
+              />
               <StatTile
                 label="Overdue"
                 value={data.stats.overdue_rentals}
                 tone={data.stats.overdue_rentals > 0 ? 'alert' : 'default'}
+                caption="Past their expected return date"
+                to="/rentals?status=Overdue"
               />
-              <StatTile label="Available units" value={data.stats.available_units} />
-              <StatTile label="Held deposits" value={formatMoney(data.stats.held_deposit_total)} />
+              <StatTile
+                label="Available units"
+                value={data.stats.available_units}
+                caption="Units ready to rent out now"
+                to="/inventory?availability=Available"
+              />
+              <StatTile
+                label="Held deposits"
+                value={formatMoney(data.stats.held_deposit_total)}
+                caption="Cash currently held across active rentals"
+                to="/deposits?status=Held"
+              />
+            </div>
+
+            <div>
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Active rentals</h2>
+              <Table
+                columns={DUE_TODAY_COLUMNS}
+                rows={data.active}
+                rowKey="rental_id"
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                emptyMessage="No active rentals right now."
+              />
             </div>
 
             <div>

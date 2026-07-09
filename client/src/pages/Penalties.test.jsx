@@ -18,19 +18,29 @@ const ENUMS = {
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
 };
 
-const PENDING_ROWS = [
-  {
-    penalty_id: 9,
-    rental_id: 5,
-    customer_name: 'Paolo Garcia',
-    days_overdue: 2,
-    daily_penalty_rate: '150.00',
-    penalty_amount: '300.00',
-    status: 'Pending',
-    resolution_method: null,
-    assessed_at: '2026-07-01 09:00:00',
-  },
-];
+const PENDING_ROW = {
+  penalty_id: 9,
+  rental_id: 5,
+  customer_name: 'Paolo Garcia',
+  days_overdue: 2,
+  daily_penalty_rate: '150.00',
+  penalty_amount: '300.00',
+  status: 'Pending',
+  resolution_method: null,
+  assessed_at: '2026-07-01 09:00:00',
+};
+
+const WAIVED_ROW = {
+  penalty_id: 10,
+  rental_id: 6,
+  customer_name: 'Nina Cruz',
+  days_overdue: 1,
+  daily_penalty_rate: '150.00',
+  penalty_amount: '150.00',
+  status: 'Waived',
+  resolution_method: null,
+  assessed_at: '2026-06-15 09:00:00',
+};
 
 const PENALTY_9_DETAIL = {
   penalty_id: 9,
@@ -47,6 +57,18 @@ const PENALTY_9_DETAIL = {
   actual_return_date: '2026-06-13 16:00:00',
 };
 
+// The real server filters by `status`; the page issues one listPenalties()
+// call per grouped section in the All view (Pending full, terminal
+// previews). This fixture filters by status so each section renders only
+// its own rows.
+function mockListPenalties() {
+  penaltiesApi.listPenalties.mockImplementation(({ status, page = 1, pageSize = 20 } = {}) => {
+    const all = [PENDING_ROW, WAIVED_ROW];
+    const rows = status ? all.filter((r) => r.status === status) : all;
+    return Promise.resolve({ rows, total: rows.length, page, pageSize });
+  });
+}
+
 function renderPage() {
   return render(
     <MemoryRouter>
@@ -62,14 +84,32 @@ function renderPage() {
 describe('Penalties page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    penaltiesApi.listPenalties.mockResolvedValue(PENDING_ROWS);
+    mockListPenalties();
     penaltiesApi.getPenalty.mockResolvedValue(PENALTY_9_DETAIL);
   });
 
-  it('renders the mocked Pending list by default (status omitted from the request)', async () => {
+  it('All view shows the Pending section in full and Waived as a preview', async () => {
     renderPage();
     expect(await screen.findByText('Paolo Garcia')).toBeInTheDocument();
-    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith({ status: undefined });
+    expect(await screen.findByText('Nina Cruz')).toBeInTheDocument();
+
+    expect(screen.getByRole('heading', { name: 'Pending' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Waived' })).toBeInTheDocument();
+    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending' }));
+    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Waived' }));
+  });
+
+  it('clicking "View all" on Waived switches to a single paginated Waived table', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('Nina Cruz');
+
+    penaltiesApi.listPenalties.mockClear();
+    await user.click(screen.getByRole('button', { name: 'View all →' }));
+
+    expect(await screen.findByText('Nina Cruz')).toBeInTheDocument();
+    expect(screen.queryByText('Paolo Garcia')).not.toBeInTheDocument();
+    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Waived' }));
   });
 
   it('Waive path sends no resolution_method', async () => {

@@ -70,22 +70,41 @@ describe('graded RBAC sweep: all five staff routes -> 403 as Staff', () => {
 });
 
 describe('GET /api/staff as admin', () => {
-  it('returns the 3 seeded accounts, no password_hash key on any row, ordered by full name', async () => {
-    const res = await admin.get('/api/staff');
+  it('returns the paginated shape: 3 seeded accounts, no password_hash key on any row, ordered by full name', async () => {
+    const res = await admin.get('/api/staff?pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(3);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(100);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(3);
 
-    for (const row of res.body) {
+    for (const row of res.body.rows) {
       expect(row.password_hash).toBeUndefined();
     }
 
-    const names = res.body.map((r) => r.full_name);
+    const names = res.body.rows.map((r) => r.full_name);
     const sorted = [...names].sort((a, b) => a.localeCompare(b));
     expect(names).toEqual(sorted);
 
-    expect(res.body.some((r) => r.username === 'admin')).toBe(true);
-    expect(res.body.some((r) => r.username === 'jcruz')).toBe(true);
-    expect(res.body.some((r) => r.username === 'rdela')).toBe(true);
+    expect(res.body.rows.some((r) => r.username === 'admin')).toBe(true);
+    expect(res.body.rows.some((r) => r.username === 'jcruz')).toBe(true);
+    expect(res.body.rows.some((r) => r.username === 'rdela')).toBe(true);
+  });
+
+  it('?role= and ?is_active= filter, AND-combined; ?page=&pageSize= paginate; junk -> 400', async () => {
+    const staffOnly = await admin.get('/api/staff?role=Staff');
+    expect(staffOnly.status).toBe(200);
+    expect(staffOnly.body.rows.every((r) => r.role === 'Staff')).toBe(true);
+
+    const activeAdmins = await admin.get('/api/staff?role=Administrator&is_active=true');
+    expect(activeAdmins.status).toBe(200);
+    expect(activeAdmins.body.rows.every((r) => r.role === 'Administrator' && r.is_active === 1)).toBe(true);
+
+    const badRole = await admin.get('/api/staff?role=SuperAdmin');
+    expect(badRole.status).toBe(400);
+
+    const badPage = await admin.get('/api/staff?page=0');
+    expect(badPage.status).toBe(400);
   });
 });
 
@@ -110,6 +129,14 @@ describe('staff CRUD (admin)', () => {
     const freshAgent = request.agent(app);
     const loginRes = await freshAgent.post('/api/auth/login').send({ username, password: 'password1' });
     expect(loginRes.status).toBe(200);
+
+    // BCRYPT_COST (staff.service.js/auth.service.js) is set to 10 but never
+    // asserted against a real stored hash — read it back directly and parse
+    // the bcrypt cost factor out of the $2a/b/y$<cost>$ prefix.
+    const [[row]] = await pool.query('SELECT password_hash FROM Staff_Users WHERE staff_id = ?', [createdId]);
+    const match = row.password_hash.match(/^\$2[aby]\$(\d+)\$/);
+    expect(match).toBeTruthy();
+    expect(parseInt(match[1], 10)).toBeGreaterThanOrEqual(10);
   });
 
   it('POST duplicate username -> 409', async () => {

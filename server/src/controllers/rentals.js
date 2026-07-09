@@ -21,8 +21,8 @@ export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
   const customer = typeof req.query.customer === 'string' && req.query.customer !== '' ? req.query.customer : undefined;
 
-  const rows = await rentalsService.list({ status, customer });
-  res.status(200).json(rows);
+  const result = await rentalsService.list({ status, customer, page: req.query.page, pageSize: req.query.pageSize });
+  res.status(200).json(result);
 }
 
 export async function overdue(req, res) {

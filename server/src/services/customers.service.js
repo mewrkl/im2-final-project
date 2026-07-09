@@ -3,6 +3,7 @@ import * as customersDb from '../db/customers.js';
 import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { hashGovId, last4 } from '../shared/govId.js';
+import { parsePagination } from '../shared/pagination.js';
 
 /** Derives { last4, hash } from a raw gov-ID number; the raw number itself is discarded by the caller. */
 function deriveGovId(number) {
@@ -11,8 +12,17 @@ function deriveGovId(number) {
 
 // Single-statement writes only — no transactions needed here (ADR-0005).
 
-export async function list(search, searchHash) {
-  return customersDb.list(pool, { search, searchHash });
+/**
+ * Returns the paginated `{ rows, total, page, pageSize }` shape (Workstream
+ * C). `pagination` carries the controller's raw (possibly undefined)
+ * page/pageSize query values — validated here via the shared parser.
+ */
+export async function list(search, searchHash, pagination = {}) {
+  const { page, pageSize, limit, offset } = parsePagination(pagination);
+  const filters = { search, searchHash };
+  const rows = await customersDb.list(pool, filters, { limit, offset });
+  const total = await customersDb.count(pool, filters);
+  return { rows, total, page, pageSize };
 }
 
 export async function getById(id) {

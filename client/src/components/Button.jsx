@@ -17,6 +17,7 @@ export default function Button({
   className = '',
   children,
   type = 'button',
+  icon = null,
   ...rest
 }) {
   return (
@@ -28,6 +29,7 @@ export default function Button({
     >
       {loading && <Spinner size="sm" />}
       {children}
+      {icon}
     </button>
   );
 }

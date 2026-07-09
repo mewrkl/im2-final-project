@@ -84,8 +84,11 @@ export async function list(req, res) {
   const normalized = search ? normalizeGovId(search) : '';
   const searchHash = normalized.length > 4 ? hashGovId(search) : undefined;
 
-  const rows = await customersService.list(search, searchHash);
-  res.status(200).json(rows);
+  const result = await customersService.list(search, searchHash, {
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  });
+  res.status(200).json(result);
 }
 
 export async function getById(req, res) {

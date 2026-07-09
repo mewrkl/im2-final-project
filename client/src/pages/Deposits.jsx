@@ -1,85 +1,123 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listDeposits } from '../api/deposits.js';
-import { ApiError } from '../api/client.js';
+import { usePaginatedList } from '../hooks/usePaginatedList.js';
+import { useSectionList } from '../hooks/useSectionList.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
+import TableSection from '../components/TableSection.jsx';
+import Pagination from '../components/Pagination.jsx';
+import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
-import Spinner from '../components/Spinner.jsx';
-import Field from '../components/form/Field.jsx';
-import Select from '../components/form/Select.jsx';
 import DepositResolveModal from '../components/DepositResolveModal.jsx';
-import { useEnums } from '../context/EnumsContext.jsx';
+
+// Held is the operational work queue (full section); the other three are
+// terminal end-states with unbounded history, so they get a capped preview
+// with "View all ->" drilling into a single paginated table.
+const FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'Held', label: 'Held' },
+  { value: 'Full Refund', label: 'Full Refund' },
+  { value: 'Partial Refund', label: 'Partial Refund' },
+  { value: 'Forfeited', label: 'Forfeited' },
+];
+const COLUMNS_BASE = (navigate) => [
+  { key: 'deposit_id', header: 'Deposit', render: (row) => <span className="font-medium text-gray-900">#{row.deposit_id}</span> },
+  {
+    key: 'rental_id',
+    header: 'Rental',
+    render: (row) => (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          navigate(`/rentals/${row.rental_id}`);
+        }}
+        className="font-medium text-accent-600 hover:text-accent-700"
+      >
+        #{row.rental_id}
+      </button>
+    ),
+  },
+  { key: 'customer_name', header: 'Customer' },
+  { key: 'rental_status', header: 'Rental status', render: (row) => <StatusBadge value={row.rental_status} /> },
+  { key: 'amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.amount) },
+  { key: 'status', header: 'Deposit status', render: (row) => <StatusBadge value={row.status} /> },
+  {
+    key: 'refund_amount',
+    header: 'Refunded',
+    align: 'right',
+    render: (row) => (row.status === 'Held' ? <span className="text-gray-400">—</span> : formatMoney(row.refund_amount)),
+  },
+  {
+    key: 'resolved_at',
+    header: 'Resolved',
+    render: (row) => (row.resolved_at ? formatDate(row.resolved_at) : <span className="text-gray-400">—</span>),
+  },
+];
 
 export default function Deposits() {
   const navigate = useNavigate();
-  const enums = useEnums();
-  // Filter options = every depositStatus enum value (ADR-0004 — never
-  // hard-coded) plus one UI-only 'all' sentinel appended at the end, mirroring
-  // the server's `?status=all` opt-into-history convention.
-  const statusOptions = [...(enums?.depositStatus ?? []), { value: 'all', label: 'All' }];
-  const [statusFilter, setStatusFilter] = useState('Held');
-  const [deposits, setDeposits] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const columns = COLUMNS_BASE(navigate);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Deep-link (e.g. the dashboard "Held deposits" tile → /deposits?status=Held)
+  // pre-selects the matching filter pill, mirroring Rentals/Inventory.
+  const [filter, setFilterState] = useState(searchParams.get('status') || '');
   const [selectedId, setSelectedId] = useState(null);
 
-  const load = useCallback(async (status) => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const rows = await listDeposits({ status: status === 'Held' ? undefined : status });
-      setDeposits(rows);
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : 'Could not load deposits. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // Mirrors Reports.jsx's round-trip idiom: filter changes write ?status=
+  // back to the URL (default '' removes the param) so refresh/back/copy-URL
+  // preserve the selected filter.
+  function setFilter(value) {
+    setFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('status', value);
+      else next.delete('status');
+      return next;
+    });
+  }
+  // Bumped every time a deposit is resolved, so the grouped "All" sections
+  // (which each fetch once via an empty dep array) refetch and reflect the
+  // deposit that just moved out of Held — mirrors what `reload()` already
+  // does for the single-status paginated view below.
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  useEffect(() => {
-    load(statusFilter);
-  }, [load, statusFilter]);
+  const goToDeposit = (row) => setSelectedId(row.deposit_id);
+
+  // ---- "All" grouped sections ----------------------------------------------
+  const heldSection = useSectionList(() => listDeposits({ status: 'Held', page: 1, pageSize: 100 }), [refreshKey], { pageSize: 100 });
+  const fullRefundPreview = useSectionList(() => listDeposits({ status: 'Full Refund', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
+  const partialRefundPreview = useSectionList(() => listDeposits({ status: 'Partial Refund', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
+  const forfeitedPreview = useSectionList(() => listDeposits({ status: 'Forfeited', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
+  const terminalSections = [
+    { status: 'Full Refund', section: fullRefundPreview },
+    { status: 'Partial Refund', section: partialRefundPreview },
+    { status: 'Forfeited', section: forfeitedPreview },
+  ];
+
+  // ---- single-status full paginated view -----------------------------------
+  const fetchDeposits = useCallback(({ page, pageSize }) => listDeposits({ status: filter, page, pageSize }), [filter]);
+  const {
+    rows: deposits,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    reload,
+  } = usePaginatedList(fetchDeposits, { status: filter }, { pageSize: 20 });
 
   function closeModal(resolved) {
     setSelectedId(null);
-    if (resolved) load(statusFilter);
+    if (resolved) {
+      reload();
+      setRefreshKey((k) => k + 1);
+    }
   }
 
-  const columns = [
-    { key: 'deposit_id', header: 'Deposit', render: (row) => <span className="font-medium text-gray-900">#{row.deposit_id}</span> },
-    {
-      key: 'rental_id',
-      header: 'Rental',
-      render: (row) => (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            navigate(`/rentals/${row.rental_id}`);
-          }}
-          className="font-medium text-accent-600 hover:text-accent-700"
-        >
-          #{row.rental_id}
-        </button>
-      ),
-    },
-    { key: 'customer_name', header: 'Customer' },
-    { key: 'rental_status', header: 'Rental status', render: (row) => <StatusBadge value={row.rental_status} /> },
-    { key: 'amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.amount) },
-    { key: 'status', header: 'Deposit status', render: (row) => <StatusBadge value={row.status} /> },
-    {
-      key: 'refund_amount',
-      header: 'Refunded',
-      align: 'right',
-      render: (row) => (row.status === 'Held' ? <span className="text-gray-400">—</span> : formatMoney(row.refund_amount)),
-    },
-    {
-      key: 'resolved_at',
-      header: 'Resolved',
-      render: (row) => (row.resolved_at ? formatDate(row.resolved_at) : <span className="text-gray-400">—</span>),
-    },
-  ];
+  const showAll = filter === '';
 
   return (
     <div className="flex flex-col gap-5">
@@ -88,30 +126,58 @@ export default function Deposits() {
         <p className="mt-0.5 text-sm text-gray-500">Held liabilities awaiting refund, forfeiture, or partial resolution.</p>
       </div>
 
-      <div className="w-full sm:w-56">
-        <Field label="Status">
-          <Select options={statusOptions} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} />
-        </Field>
-      </div>
+      <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
 
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
+      {showAll ? (
+        <div className="flex flex-col gap-6">
+          <TableSection
+            title="Held"
+            count={heldSection.total}
+            loading={heldSection.loading}
+            error={heldSection.error}
+            columns={columns}
+            rows={heldSection.rows}
+            rowKey="deposit_id"
+            onRowClick={goToDeposit}
+            emptyMessage="No deposits are currently Held."
+          />
 
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
+          {terminalSections.map(({ status, section }) => (
+            <TableSection
+              key={status}
+              title={status}
+              count={section.total}
+              loading={section.loading}
+              error={section.error}
+              onViewAll={section.total > 0 ? () => setFilter(status) : undefined}
+              columns={columns}
+              rows={section.rows}
+              rowKey="deposit_id"
+              onRowClick={goToDeposit}
+              emptyMessage={`No deposits are ${status} yet.`}
+            />
+          ))}
         </div>
       ) : (
-        <Table
-          columns={columns}
-          rows={deposits}
-          rowKey="deposit_id"
-          onRowClick={(row) => setSelectedId(row.deposit_id)}
-          emptyMessage={statusFilter === 'Held' ? 'No deposits are currently Held.' : 'No deposits match the current filter.'}
-        />
+        <>
+          {loadError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {loadError}
+            </div>
+          )}
+          <TableSection title={filter} loading={loading}>
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={columns}
+                rows={deposits}
+                rowKey="deposit_id"
+                onRowClick={goToDeposit}
+                emptyMessage={`No deposits match ${filter}.`}
+              />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+            </div>
+          </TableSection>
+        </>
       )}
 
       <DepositResolveModal

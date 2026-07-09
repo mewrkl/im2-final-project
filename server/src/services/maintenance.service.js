@@ -4,6 +4,7 @@ import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf, positiveInt, money } from '../shared/validate.js';
+import { parsePagination } from '../shared/pagination.js';
 
 // POST's optional initial status — only 'Scheduled' or 'In Progress' may be
 // chosen at creation; 'Completed' is rejected 422 (historical work is
@@ -48,7 +49,7 @@ function optionalCost(value) {
  * positive-int shape check (400), consistent with every other list filter
  * in the app.
  */
-export async function list({ status, inventoryId } = {}) {
+export async function list({ status, inventoryId, page, pageSize } = {}) {
   let validatedStatus;
   if (status !== undefined) {
     if (!ENUMS.maintenanceStatus.includes(status)) {
@@ -57,8 +58,12 @@ export async function list({ status, inventoryId } = {}) {
     validatedStatus = status;
   }
   const validatedInventoryId = inventoryId !== undefined ? positiveInt(inventoryId, 'inventory') : undefined;
+  const pagination = parsePagination({ page, pageSize });
 
-  return maintenanceDb.listLogs(pool, { status: validatedStatus, inventoryId: validatedInventoryId });
+  const filters = { status: validatedStatus, inventoryId: validatedInventoryId };
+  const rows = await maintenanceDb.listLogs(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await maintenanceDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

@@ -18,31 +18,49 @@ function escapeLikePrefix(term) {
   return term.replace(/[\\%_]/g, '\\$&');
 }
 
+// Shared WHERE builder — list() and count() must never drift, so both call
+// this instead of duplicating the condition text.
+function buildFilter({ search, searchHash } = {}) {
+  if (!search) {
+    return { where: '', params: [] };
+  }
+  const prefix = `${escapeLikePrefix(search)}%`;
+  return {
+    where: `WHERE first_name LIKE ? OR last_name LIKE ?
+        OR CONCAT(first_name, ' ', last_name) LIKE ?
+        OR phone LIKE ? OR gov_id_last4 = ? OR gov_id_hash = ?`,
+    params: [prefix, prefix, prefix, prefix, search, searchHash ?? null],
+  };
+}
+
 /**
  * Lists customers, optionally filtered by a single search term. With no
  * search, returns everyone ordered by name (uses idx_customers_name).
  * `search` (already trimmed by the controller) prefix-matches name/phone;
  * `searchHash` (HMAC of the term, only when the term could be a full gov-ID)
  * exact-matches gov_id_hash. gov_id_last4 is matched exactly against `search`.
+ *
+ * `{ limit, offset }` is optional — omitted (the internal-reuse shape every
+ * existing caller still uses) returns every matching row unchanged; when
+ * provided, `LIMIT ? OFFSET ?` is appended (Workstream C pagination).
  */
-export async function list(executor, { search, searchHash } = {}) {
-  if (!search) {
-    const [rows] = await executor.query(
-      `SELECT ${EXPOSED_COLUMNS} FROM Customers ORDER BY last_name, first_name`
-    );
-    return rows;
+export async function list(executor, { search, searchHash } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ search, searchHash });
+  const allParams = [...params];
+  let sql = `SELECT ${EXPOSED_COLUMNS} FROM Customers ${where} ORDER BY last_name, first_name`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
   }
-
-  const prefix = `${escapeLikePrefix(search)}%`;
-  const [rows] = await executor.query(
-    `SELECT ${EXPOSED_COLUMNS} FROM Customers
-     WHERE first_name LIKE ? OR last_name LIKE ?
-        OR CONCAT(first_name, ' ', last_name) LIKE ?
-        OR phone LIKE ? OR gov_id_last4 = ? OR gov_id_hash = ?
-     ORDER BY last_name, first_name`,
-    [prefix, prefix, prefix, prefix, search, searchHash ?? null]
-  );
+  const [rows] = await executor.query(sql, allParams);
   return rows;
+}
+
+/** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
+export async function count(executor, { search, searchHash } = {}) {
+  const { where, params } = buildFilter({ search, searchHash });
+  const [rows] = await executor.query(`SELECT COUNT(*) AS total FROM Customers ${where}`, params);
+  return rows[0].total;
 }
 
 /** Single customer by id (exposed columns only), or undefined if no such row. */
@@ -137,4 +155,4 @@ export async function setActive(executor, id, isActive) {
 // the rentals module (it needs the overdue-flip logic that lives there), so
 // the service layer stubs [] directly instead of calling into this module.
 
-export default { list, getById, findByGovIdHash, create, update, setActive };
+export default { list, count, getById, findByGovIdHash, create, update, setActive };

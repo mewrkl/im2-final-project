@@ -99,6 +99,7 @@ describe('GET /api/dashboard', () => {
 
     expect(Array.isArray(res.body.due_today)).toBe(true);
     expect(Array.isArray(res.body.overdue)).toBe(true);
+    expect(Array.isArray(res.body.active)).toBe(true);
   });
 
   it('due_today includes the own fixture rental by id', async () => {
@@ -117,6 +118,21 @@ describe('GET /api/dashboard', () => {
     const row = res.body.overdue.find((r) => r.rental_id === rentalIds.overdue);
     expect(row).toBeTruthy();
     expect(row.days_overdue).toBeGreaterThanOrEqual(1);
+  });
+
+  it('active includes the still-Active dueToday fixture by id, but not the now-Overdue fixture', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    // markOverdue runs before this response is built, so by now the
+    // backdated overdue fixture has flipped to status 'Overdue' and must
+    // not appear in the Active list.
+    const activeRow = res.body.active.find((r) => r.rental_id === rentalIds.dueToday);
+    expect(activeRow).toBeTruthy();
+    expect(activeRow.item_count).toBe(1);
+
+    const overdueRow = res.body.active.find((r) => r.rental_id === rentalIds.overdue);
+    expect(overdueRow).toBeFalsy();
   });
 
   it('held_deposit_total is at least the own fixtures\' deposit total', async () => {

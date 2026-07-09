@@ -71,8 +71,14 @@ export async function list(req, res) {
       : undefined;
   const search = typeof req.query.search === 'string' && req.query.search.trim() !== '' ? req.query.search.trim() : undefined;
 
-  const rows = await inventoryService.list({ availability, categoryId, search });
-  res.status(200).json(rows);
+  const result = await inventoryService.list({
+    availability,
+    categoryId,
+    search,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  });
+  res.status(200).json(result);
 }
 
 export async function getById(req, res) {

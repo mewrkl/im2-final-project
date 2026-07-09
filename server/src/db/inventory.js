@@ -20,15 +20,8 @@ function escapeLikePrefix(term) {
   return term.replace(/[\\%_]/g, '\\$&');
 }
 
-/**
- * Lists units, always joined to Equipment_Categories for `category_name`.
- * Filters AND-combine and are each optional:
- *  - `availability` — exact match (idx_inventory_availability)
- *  - `categoryId` — exact match (FK index)
- *  - `search` — prefix LIKE (`term%`) on serial_number OR model OR brand
- * ORDER BY category_name, model, serial_number.
- */
-export async function list(executor, { availability, categoryId, search } = {}) {
+// Shared WHERE builder — list() and count() must never drift.
+function buildFilter({ availability, categoryId, search } = {}) {
   const conditions = [];
   const params = [];
 
@@ -47,13 +40,41 @@ export async function list(executor, { availability, categoryId, search } = {}) 
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
 
-  const [rows] = await executor.query(
-    `SELECT ${EXPOSED_COLUMNS} ${BASE_JOIN} ${where}
-     ORDER BY category_name, i.model, i.serial_number`,
-    params
-  );
+/**
+ * Lists units, always joined to Equipment_Categories for `category_name`.
+ * Filters AND-combine and are each optional:
+ *  - `availability` — exact match (idx_inventory_availability)
+ *  - `categoryId` — exact match (FK index)
+ *  - `search` — prefix LIKE (`term%`) on serial_number OR model OR brand
+ * ORDER BY category_name, model, serial_number.
+ *
+ * `{ limit, offset }` is optional — omitted returns every matching row
+ * unchanged; when provided, `LIMIT ? OFFSET ?` is appended (Workstream C
+ * pagination).
+ */
+export async function list(executor, { availability, categoryId, search } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ availability, categoryId, search });
+  const allParams = [...params];
+
+  let sql = `SELECT ${EXPOSED_COLUMNS} ${BASE_JOIN} ${where}
+     ORDER BY category_name, i.model, i.serial_number`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
   return rows;
+}
+
+/** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
+export async function count(executor, { availability, categoryId, search } = {}) {
+  const { where, params } = buildFilter({ availability, categoryId, search });
+  const [rows] = await executor.query(`SELECT COUNT(*) AS total ${BASE_JOIN} ${where}`, params);
+  return rows[0].total;
 }
 
 /** Single unit by id (joined shape), or undefined if no such row. */
@@ -250,6 +271,7 @@ export async function revertFromMaintenance(executor, id) {
 
 export default {
   list,
+  count,
   getById,
   findBySerial,
   create,

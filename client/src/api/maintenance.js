@@ -1,9 +1,12 @@
 import { apiFetch } from './client.js';
 
-export function listMaintenance({ status, inventory } = {}) {
+/** Returns `{ rows, total, page, pageSize }`. */
+export function listMaintenance({ status, inventory, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (inventory) params.set('inventory', inventory);
+  if (page) params.set('page', page);
+  if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();
   return apiFetch(`/maintenance${query ? `?${query}` : ''}`);
 }

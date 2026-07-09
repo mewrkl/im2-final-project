@@ -3,6 +3,7 @@ import * as penaltiesDb from '../db/penalties.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf } from '../shared/validate.js';
+import { parsePagination } from '../shared/pagination.js';
 
 // Late_Penalties `status` ENUM minus 'Pending' — 'Pending' is the queue's
 // starting state, not a resolve target. Derived from shared/enums.js rather
@@ -14,7 +15,7 @@ const RESOLVE_TARGETS = ENUMS.penaltyStatus.filter((value) => value !== 'Pending
  * query-string value: omitted -> 'Pending' (default queue view), 'all' ->
  * null (every status), an enum member -> itself, anything else -> 400.
  */
-export async function list({ status } = {}) {
+export async function list({ status, page, pageSize } = {}) {
   let validatedStatus;
   if (status === undefined) {
     validatedStatus = 'Pending';
@@ -24,7 +25,11 @@ export async function list({ status } = {}) {
     validatedStatus = enumOf(status, ENUMS.penaltyStatus, 'status');
   }
 
-  return penaltiesDb.list(pool, { status: validatedStatus });
+  const pagination = parsePagination({ page, pageSize });
+  const filters = { status: validatedStatus };
+  const rows = await penaltiesDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await penaltiesDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

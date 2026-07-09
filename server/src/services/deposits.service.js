@@ -4,6 +4,7 @@ import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf, money } from '../shared/validate.js';
+import { parsePagination } from '../shared/pagination.js';
 
 // Deposits `status` ENUM minus 'Held' — 'Held' is the queue's *starting*
 // state, not a resolve target. Derived from
@@ -35,7 +36,7 @@ function optionalNotes(value) {
  * query-string value: omitted -> 'Held' (default queue view), 'all' -> null
  * (every status), an enum member -> itself, anything else -> 400.
  */
-export async function list({ status } = {}) {
+export async function list({ status, page, pageSize } = {}) {
   let validatedStatus;
   if (status === undefined) {
     validatedStatus = 'Held';
@@ -45,7 +46,11 @@ export async function list({ status } = {}) {
     validatedStatus = enumOf(status, ENUMS.depositStatus, 'status');
   }
 
-  return depositsDb.list(pool, { status: validatedStatus });
+  const pagination = parsePagination({ page, pageSize });
+  const filters = { status: validatedStatus };
+  const rows = await depositsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
+  const total = await depositsDb.count(pool, filters);
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

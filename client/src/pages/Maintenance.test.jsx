@@ -24,41 +24,40 @@ const ENUMS = {
   maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],
 };
 
-const LOG_ROWS = [
-  {
-    maintenance_id: 2,
-    inventory_id: 9,
-    serial_number: 'GDSL60-009',
-    model: 'SL60W LED',
-    brand: 'Godox',
-    maintenance_type: 'Cleaning',
-    status: 'In Progress',
-    description: 'Routine cleaning',
-    cost: '0.00',
-    performed_by: 'Juan Cruz',
-    started_at: '2026-07-06 10:00:00',
-    completed_at: null,
-    created_at: '2026-07-06 09:00:00',
-  },
-  {
-    maintenance_id: 3,
-    inventory_id: 3,
-    serial_number: 'NK-Z6M3-003',
-    model: 'Z6 III',
-    brand: 'Nikon',
-    maintenance_type: 'Preventive',
-    status: 'Completed',
-    description: 'Sensor cleaning',
-    cost: '500.00',
-    performed_by: 'Authorized Service Center',
-    started_at: '2026-05-05 09:00:00',
-    completed_at: '2026-05-05 12:00:00',
-    created_at: '2026-05-05 08:00:00',
-  },
-];
+const IN_PROGRESS_ROW = {
+  maintenance_id: 2,
+  inventory_id: 9,
+  serial_number: 'GDSL60-009',
+  model: 'SL60W LED',
+  brand: 'Godox',
+  maintenance_type: 'Cleaning',
+  status: 'In Progress',
+  description: 'Routine cleaning',
+  cost: '0.00',
+  performed_by: 'Juan Cruz',
+  started_at: '2026-07-06 10:00:00',
+  completed_at: null,
+  created_at: '2026-07-06 09:00:00',
+};
+
+const COMPLETED_ROW = {
+  maintenance_id: 3,
+  inventory_id: 3,
+  serial_number: 'NK-Z6M3-003',
+  model: 'Z6 III',
+  brand: 'Nikon',
+  maintenance_type: 'Preventive',
+  status: 'Completed',
+  description: 'Sensor cleaning',
+  cost: '500.00',
+  performed_by: 'Authorized Service Center',
+  started_at: '2026-05-05 09:00:00',
+  completed_at: '2026-05-05 12:00:00',
+  created_at: '2026-05-05 08:00:00',
+};
 
 const LOG_2_DETAIL = {
-  ...LOG_ROWS[0],
+  ...IN_PROGRESS_ROW,
   assessment_id: null,
   assessment_severity: null,
   assessment_description: null,
@@ -85,6 +84,19 @@ const LOG_1_DAMAGE_DETAIL = {
   assessment_charge_to_customer: '500.00',
 };
 
+// The real server filters by `status` (+ optional `inventory`); the page
+// issues one listMaintenance() call per grouped section in the All view
+// (Scheduled/In Progress full, Completed preview). This fixture filters by
+// status/inventory so each section renders only its own rows.
+function mockListMaintenance(rows = [IN_PROGRESS_ROW, COMPLETED_ROW]) {
+  maintenanceApi.listMaintenance.mockImplementation(({ status, inventory, page = 1, pageSize = 20 } = {}) => {
+    let filtered = rows;
+    if (status) filtered = filtered.filter((r) => r.status === status);
+    if (inventory) filtered = filtered.filter((r) => String(r.inventory_id) === String(inventory));
+    return Promise.resolve({ rows: filtered, total: filtered.length, page, pageSize });
+  });
+}
+
 function renderPage(initialEntries = ['/maintenance']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
@@ -100,33 +112,41 @@ function renderPage(initialEntries = ['/maintenance']) {
 describe('Maintenance page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    maintenanceApi.listMaintenance.mockResolvedValue(LOG_ROWS);
+    mockListMaintenance();
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_2_DETAIL);
-    inventoryApi.listInventory.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
   });
 
-  it('renders the mocked rows by default (status omitted from the request)', async () => {
+  it('All view shows In Progress in full and Completed as a preview', async () => {
     renderPage();
     expect(await screen.findByText('GDSL60-009')).toBeInTheDocument();
-    expect(screen.getByText('NK-Z6M3-003')).toBeInTheDocument();
-    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith({ status: undefined, inventory: undefined });
+    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+
+    expect(screen.getByRole('heading', { name: 'Scheduled' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'In Progress' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument();
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
   });
 
-  it('status filter change re-queries with the selected status', async () => {
+  it('clicking "View all" on Completed switches to a single paginated Completed table', async () => {
+    const user = userEvent.setup();
     renderPage();
-    await screen.findByText('GDSL60-009');
+    await screen.findByText('NK-Z6M3-003');
 
-    const statusSelect = screen.getByLabelText('Status');
-    await userEvent.selectOptions(statusSelect, 'Completed');
+    maintenanceApi.listMaintenance.mockClear();
+    await user.click(screen.getByRole('button', { name: 'View all →' }));
 
-    expect(maintenanceApi.listMaintenance).toHaveBeenLastCalledWith({ status: 'Completed', inventory: undefined });
+    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+    expect(screen.queryByText('GDSL60-009')).not.toBeInTheDocument();
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
   });
 
-  it('an ?inventory= URL param filters the request and shows a clearable chip', async () => {
+  it('an ?inventory= URL param filters every section and shows a clearable chip', async () => {
+    mockListMaintenance([{ ...IN_PROGRESS_ROW, inventory_id: 9 }]);
     renderPage(['/maintenance?inventory=9']);
     await screen.findByText('GDSL60-009');
 
-    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith({ status: undefined, inventory: '9' });
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ inventory: '9' }));
     expect(screen.getByText('Filtered to unit #9')).toBeInTheDocument();
   });
 
@@ -143,7 +163,7 @@ describe('Maintenance page', () => {
   });
 
   it('a Completed log offers neither Start nor Complete', async () => {
-    maintenanceApi.getMaintenance.mockResolvedValue({ ...LOG_ROWS[1], assessment_id: null, assessment_severity: null, assessment_description: null });
+    maintenanceApi.getMaintenance.mockResolvedValue({ ...COMPLETED_ROW, assessment_id: null, assessment_severity: null, assessment_description: null });
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByText('NK-Z6M3-003'));
@@ -153,7 +173,7 @@ describe('Maintenance page', () => {
   });
 
   it('a damage-spawned log shows its origin line', async () => {
-    maintenanceApi.listMaintenance.mockResolvedValue([{ ...LOG_ROWS[1], maintenance_id: 1, serial_number: 'MF055-011' }]);
+    mockListMaintenance([{ ...COMPLETED_ROW, maintenance_id: 1, serial_number: 'MF055-011' }]);
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);
     const user = userEvent.setup();
     renderPage();
@@ -164,9 +184,14 @@ describe('Maintenance page', () => {
   });
 
   it('New Log opens the create modal and submits with the entered fields', async () => {
-    inventoryApi.listInventory.mockResolvedValue([
-      { inventory_id: 4, serial_number: 'RF2470-004', model: 'RF 24-70mm f/2.8L IS USM', brand: 'Canon', availability: 'Available' },
-    ]);
+    inventoryApi.listInventory.mockResolvedValue({
+      rows: [
+        { inventory_id: 4, serial_number: 'RF2470-004', model: 'RF 24-70mm f/2.8L IS USM', brand: 'Canon', availability: 'Available' },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
     maintenanceApi.createMaintenance.mockResolvedValue({ maintenance_id: 99 });
     const user = userEvent.setup();
     renderPage();

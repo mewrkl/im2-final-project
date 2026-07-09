@@ -20,7 +20,8 @@ const LIST_JOIN = `
  * first, then newest — a work-queue ordering, matching the deposits/
  * penalties queues' "unresolved work first" convention.
  */
-export async function listLogs(executor, { status, inventoryId } = {}) {
+// Shared WHERE builder — listLogs() and count() must never drift.
+function buildFilter({ status, inventoryId } = {}) {
   const conditions = [];
   const params = [];
 
@@ -34,13 +35,34 @@ export async function listLogs(executor, { status, inventoryId } = {}) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
 
-  const [rows] = await executor.query(
-    `SELECT ${LIST_COLUMNS} ${LIST_JOIN} ${where}
-     ORDER BY (m.status = 'Completed'), m.created_at DESC, m.maintenance_id DESC`,
-    params
-  );
+/**
+ * `{ limit, offset }` is optional — omitted returns every matching row
+ * unchanged; when provided, `LIMIT ? OFFSET ?` is appended (Workstream C
+ * pagination).
+ */
+export async function listLogs(executor, { status, inventoryId } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, inventoryId });
+  const allParams = [...params];
+
+  let sql = `SELECT ${LIST_COLUMNS} ${LIST_JOIN} ${where}
+     ORDER BY (m.status = 'Completed'), m.created_at DESC, m.maintenance_id DESC`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
   return rows;
+}
+
+/** Total matching-row count for the same filter `listLogs` uses — same WHERE, built once. */
+export async function count(executor, { status, inventoryId } = {}) {
+  const { where, params } = buildFilter({ status, inventoryId });
+  const [rows] = await executor.query(`SELECT COUNT(*) AS total ${LIST_JOIN} ${where}`, params);
+  return rows[0].total;
 }
 
 /**
@@ -118,4 +140,4 @@ export async function markCompleted(executor, id, cost) {
   return result.affectedRows;
 }
 
-export default { listLogs, getLogById, insertLog, markInProgress, markCompleted };
+export default { listLogs, count, getLogById, insertLog, markInProgress, markCompleted };

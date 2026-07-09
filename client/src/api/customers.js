@@ -1,8 +1,16 @@
 import { apiFetch } from './client.js';
 
-export function listCustomers(search) {
-  const query = search ? `?search=${encodeURIComponent(search)}` : '';
-  return apiFetch(`/customers${query}`);
+/**
+ * `search` is the plain search string (back-compat call shape); `page`/
+ * `pageSize` are optional. Returns `{ rows, total, page, pageSize }`.
+ */
+export function listCustomers(search, { page, pageSize } = {}) {
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (page) params.set('page', page);
+  if (pageSize) params.set('pageSize', pageSize);
+  const query = params.toString();
+  return apiFetch(`/customers${query ? `?${query}` : ''}`);
 }
 
 export function getCustomer(id) {

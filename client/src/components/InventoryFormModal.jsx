@@ -1,0 +1,240 @@
+import { useEffect, useState } from 'react';
+import { createUnit, updateUnit } from '../api/inventory.js';
+import { listCategories } from '../api/categories.js';
+import { ApiError } from '../api/client.js';
+import Modal from './Modal.jsx';
+import Field from './form/Field.jsx';
+import TextInput from './form/TextInput.jsx';
+import TextArea from './form/TextArea.jsx';
+import Select from './form/Select.jsx';
+import FormActions from './form/FormActions.jsx';
+import { useToast } from '../context/ToastContext.jsx';
+
+const EMPTY_FORM = {
+  category_id: '',
+  serial_number: '',
+  model: '',
+  brand: '',
+  daily_rate: '',
+  deposit_amount: '',
+  condition_notes: '',
+  acquired_date: '',
+};
+
+// Reusable inventory-unit create/edit form, shared by the Inventory page and
+// the New Rental wizard's inline "Add unit" step. `mode` is 'create' | 'edit';
+// `initialValues` (edit mode) is the unit row being edited. On success,
+// `onSaved(savedUnit)` receives the full row the API returned.
+export default function InventoryFormModal({ open, onClose, mode, initialValues = null, onSaved }) {
+  const { showToast } = useToast();
+  const [categories, setCategories] = useState([]);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [rateTouched, setRateTouched] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    listCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]));
+  }, []);
+
+  // Reset form state whenever the modal is (re)opened for a given mode/target.
+  useEffect(() => {
+    if (!open) return;
+    if (mode === 'edit' && initialValues) {
+      setForm({
+        category_id: String(initialValues.category_id),
+        serial_number: initialValues.serial_number,
+        model: initialValues.model,
+        brand: initialValues.brand ?? '',
+        daily_rate: String(initialValues.daily_rate),
+        deposit_amount: String(initialValues.deposit_amount),
+        condition_notes: initialValues.condition_notes ?? '',
+        acquired_date: initialValues.acquired_date ?? '',
+      });
+      setRateTouched(true); // never auto-prefill on edit
+    } else {
+      setForm(EMPTY_FORM);
+      setRateTouched(false);
+    }
+    setFieldErrors({});
+    setFormError('');
+  }, [open, mode, initialValues]);
+
+  function closeModal() {
+    if (submitting) return;
+    onClose?.();
+  }
+
+  function updateField(key, value) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
+    if (key === 'daily_rate') setRateTouched(true);
+  }
+
+  function handleCategoryChange(value) {
+    setForm((prev) => {
+      const next = { ...prev, category_id: value };
+      // Prefill daily rate from the category's default, but only on create
+      // and only if the rate field hasn't been hand-edited.
+      if (mode === 'create' && !rateTouched) {
+        const category = categories.find((c) => String(c.category_id) === value);
+        if (category) {
+          next.daily_rate = String(category.default_daily_rate);
+        }
+      }
+      return next;
+    });
+    setFieldErrors((prev) => ({ ...prev, category_id: undefined }));
+  }
+
+  function validate() {
+    const errors = {};
+    if (!form.category_id) errors.category_id = 'Category is required.';
+    if (!form.serial_number.trim()) errors.serial_number = 'Serial number is required.';
+    if (!form.model.trim()) errors.model = 'Model is required.';
+
+    const rate = Number(form.daily_rate);
+    if (form.daily_rate.trim() === '' || Number.isNaN(rate) || rate < 0) {
+      errors.daily_rate = 'Enter a non-negative amount.';
+    }
+    const deposit = Number(form.deposit_amount);
+    if (form.deposit_amount.trim() === '' || Number.isNaN(deposit) || deposit < 0) {
+      errors.deposit_amount = 'Enter a non-negative amount.';
+    }
+    return errors;
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFormError('');
+    const errors = validate();
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    const payload = {
+      category_id: Number(form.category_id),
+      serial_number: form.serial_number.trim(),
+      model: form.model.trim(),
+      brand: form.brand.trim(),
+      daily_rate: Number(form.daily_rate),
+      deposit_amount: Number(form.deposit_amount),
+      condition_notes: form.condition_notes.trim(),
+      acquired_date: form.acquired_date || '',
+    };
+
+    setSubmitting(true);
+    try {
+      let saved;
+      if (mode === 'create') {
+        saved = await createUnit(payload);
+        showToast('Unit added');
+      } else {
+        saved = await updateUnit(initialValues.inventory_id, payload);
+        showToast('Changes saved');
+      }
+      onSaved?.(saved);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setFieldErrors((prev) => ({ ...prev, serial_number: err.message }));
+      } else if (err instanceof ApiError && (err.status === 400 || err.status === 422)) {
+        setFormError(err.message);
+      } else {
+        setFormError('Something went wrong. Please try again.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={closeModal} title={mode === 'create' ? 'New Unit' : 'Edit Unit'}>
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        {formError && (
+          <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+            {formError}
+          </div>
+        )}
+
+        <Field label="Category" required error={fieldErrors.category_id}>
+          <Select
+            options={categories.map((c) => ({ value: String(c.category_id), label: c.name }))}
+            placeholder="Select category"
+            value={form.category_id}
+            onChange={(e) => handleCategoryChange(e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Serial number" required error={fieldErrors.serial_number}>
+            <TextInput
+              value={form.serial_number}
+              onChange={(e) => updateField('serial_number', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+          <Field label="Model" required error={fieldErrors.model}>
+            <TextInput
+              value={form.model}
+              onChange={(e) => updateField('model', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+        </div>
+
+        <Field label="Brand" error={fieldErrors.brand}>
+          <TextInput
+            value={form.brand}
+            onChange={(e) => updateField('brand', e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Daily rate" required error={fieldErrors.daily_rate}>
+            <TextInput
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.daily_rate}
+              onChange={(e) => updateField('daily_rate', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+          <Field label="Deposit" required error={fieldErrors.deposit_amount}>
+            <TextInput
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.deposit_amount}
+              onChange={(e) => updateField('deposit_amount', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+        </div>
+
+        <Field label="Condition notes" error={fieldErrors.condition_notes}>
+          <TextArea
+            value={form.condition_notes}
+            onChange={(e) => updateField('condition_notes', e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <Field label="Acquired date" error={fieldErrors.acquired_date}>
+          <TextInput
+            type="date"
+            value={form.acquired_date}
+            onChange={(e) => updateField('acquired_date', e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <FormActions onCancel={closeModal} pending={submitting} submitLabel="Save" />
+      </form>
+    </Modal>
+  );
+}

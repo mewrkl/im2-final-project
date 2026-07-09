@@ -115,18 +115,21 @@ describe('rentals endpoints require auth', () => {
 });
 
 describe('GET /api/rentals', () => {
-  it('returns seeded rentals with customer_name, item_count, total_amount; newest first', async () => {
-    const res = await agent.get('/api/rentals');
+  it('returns the paginated shape: seeded rentals with customer_name, item_count, total_amount; newest first on the page', async () => {
+    const res = await agent.get('/api/rentals?pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(7);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(100);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(7);
 
-    const rental2 = res.body.find((r) => r.rental_id === 2);
+    const rental2 = res.body.rows.find((r) => r.rental_id === 2);
     expect(rental2).toBeTruthy();
     expect(rental2.customer_name).toBe('Mark Villanueva');
     expect(rental2.item_count).toBe(2);
     expect(rental2.total_amount).toBe('12950.00');
 
-    const dates = res.body.map((r) => r.rental_date);
+    const dates = res.body.rows.map((r) => r.rental_date);
     const sorted = [...dates].sort().reverse();
     expect(dates).toEqual(sorted);
   });
@@ -134,15 +137,30 @@ describe('GET /api/rentals', () => {
   it('?status=Returned -> only Returned rows; ?status=Bogus -> 400; ?customer=2 -> exactly rentals 2 and 7', async () => {
     const returned = await agent.get('/api/rentals?status=Returned');
     expect(returned.status).toBe(200);
-    expect(returned.body.length).toBeGreaterThan(0);
-    expect(returned.body.every((r) => r.status === 'Returned')).toBe(true);
+    expect(returned.body.rows.length).toBeGreaterThan(0);
+    expect(returned.body.rows.every((r) => r.status === 'Returned')).toBe(true);
 
     const bogus = await agent.get('/api/rentals?status=Bogus');
     expect(bogus.status).toBe(400);
 
     const byCustomer = await agent.get('/api/rentals?customer=2');
     expect(byCustomer.status).toBe(200);
-    expect(byCustomer.body.map((r) => r.rental_id).sort()).toEqual([2, 7]);
+    expect(byCustomer.body.rows.map((r) => r.rental_id).sort()).toEqual([2, 7]);
+  });
+
+  it('?page=&pageSize= paginates: shape, slice size, and page-2 differs from page-1; pageSize clamps, junk page -> 400', async () => {
+    const res = await agent.get('/api/rentals?page=1&pageSize=2');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBe(2);
+
+    const page2 = await agent.get('/api/rentals?page=2&pageSize=2');
+    expect(page2.body.rows[0].rental_id).not.toBe(res.body.rows[0].rental_id);
+
+    const clamped = await agent.get('/api/rentals?pageSize=99999');
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junk = await agent.get('/api/rentals?page=-1');
+    expect(junk.status).toBe(400);
   });
 });
 
@@ -175,10 +193,12 @@ describe('lazy-flip proof', () => {
     );
     insertedRentalIds.push(activeResult.insertId, reservedResult.insertId, cancelledResult.insertId);
 
-    const res = await agent.get('/api/rentals');
+    // These 2020-dated rows sort to the end of the list — pageSize=100 so
+    // pagination's default 20-row page can't push them off the response.
+    const res = await agent.get('/api/rentals?pageSize=100');
     expect(res.status).toBe(200);
 
-    const byId = Object.fromEntries(res.body.map((r) => [r.rental_id, r]));
+    const byId = Object.fromEntries(res.body.rows.map((r) => [r.rental_id, r]));
     expect(byId[activeResult.insertId].status).toBe('Overdue');
     expect(byId[reservedResult.insertId].status).toBe('Reserved');
     expect(byId[cancelledResult.insertId].status).toBe('Cancelled');
@@ -718,9 +738,10 @@ describe('POST /api/rentals/:id/return (F9)', () => {
 
     it('missing a line (coverage, D6 no partial returns) -> 400, nothing written', async () => {
       const checkout = await checkoutFresh([11, 14], 3);
-      const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
-        checkout.rental_id,
-      ]);
+      const [lineRows] = await pool.query(
+        'SELECT rental_item_id, inventory_id FROM Rental_Items WHERE rental_id = ? ORDER BY inventory_id',
+        [checkout.rental_id]
+      );
 
       const res = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
         items: [{ rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' }],
@@ -732,6 +753,21 @@ describe('POST /api/rentals/:id/return (F9)', () => {
       ]);
       expect(rentalRows[0].status).toBe('Active');
       expect(rentalRows[0].actual_return_date).toBeNull();
+
+      // Transaction atomicity: returnRental() throws on the coverage mismatch
+      // before markReturned()/stampLineReturn() run, so neither line's
+      // returned_at was stamped and neither unit's availability flipped —
+      // checked by specific rental_item_id/inventory_id, not a global count.
+      const [returnItemRows] = await pool.query(
+        'SELECT returned_at FROM Rental_Items WHERE rental_item_id IN (?)',
+        [lineRows.map((l) => l.rental_item_id)]
+      );
+      expect(returnItemRows.every((r) => r.returned_at === null)).toBe(true);
+
+      const [unitRows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id IN (?)', [
+        lineRows.map((l) => l.inventory_id),
+      ]);
+      expect(unitRows.every((r) => r.availability === 'Rented Out')).toBe(true);
     });
 
     it('unknown rental id -> 404', async () => {

@@ -326,9 +326,15 @@ export default function Reports() {
   const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
-    listCustomers().then(setCustomers).catch(() => setCustomers([]));
+    // Filter-select dropdowns, not paginated tables — pageSize maxed out
+    // (100, the server's clamp ceiling) so every option is offered.
+    listCustomers(undefined, { pageSize: 100 })
+      .then(({ rows }) => setCustomers(rows))
+      .catch(() => setCustomers([]));
     listCategories().then(setCategories).catch(() => setCategories([]));
-    listInventory().then(setUnits).catch(() => setUnits([]));
+    listInventory({ pageSize: 100 })
+      .then(({ rows }) => setUnits(rows))
+      .catch(() => setUnits([]));
   }, []);
 
   function syncSearchParams(nextTab, filters) {

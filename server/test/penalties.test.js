@@ -40,20 +40,23 @@ describe('GET /api/penalties', () => {
     // they must never surface in the Pending-only default view regardless.
     const res = await agent.get('/api/penalties');
     expect(res.status).toBe(200);
-    const ids = res.body.map((p) => p.penalty_id);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(20);
+    expect(typeof res.body.total).toBe('number');
+    const ids = res.body.rows.map((p) => p.penalty_id);
     expect(ids).not.toContain(1);
     expect(ids).not.toContain(2);
-    expect(res.body.every((p) => p.status === 'Pending')).toBe(true);
+    expect(res.body.rows.every((p) => p.status === 'Pending')).toBe(true);
   });
 
   it('?status=all -> includes seeded penalties 1 and 2 with generated penalty_amount 450.00 / 600.00', async () => {
     // Presence by id, not an exact row count — vitest runs test files in
     // parallel against the same live DB, and another file's late-return
     // fixture can transiently add its own Pending row to this unfiltered view.
-    const res = await agent.get('/api/penalties?status=all');
+    const res = await agent.get('/api/penalties?status=all&pageSize=100');
     expect(res.status).toBe(200);
-    const p1 = res.body.find((p) => p.penalty_id === 1);
-    const p2 = res.body.find((p) => p.penalty_id === 2);
+    const p1 = res.body.rows.find((p) => p.penalty_id === 1);
+    const p2 = res.body.rows.find((p) => p.penalty_id === 2);
     expect(p1).toBeTruthy();
     expect(p2).toBeTruthy();
     expect(p1.penalty_amount).toBe('450.00');
@@ -63,13 +66,25 @@ describe('GET /api/penalties', () => {
   it('?status=Waived -> penalty 2 with resolution_method null', async () => {
     const res = await agent.get('/api/penalties?status=Waived');
     expect(res.status).toBe(200);
-    expect(res.body.map((p) => p.penalty_id)).toEqual([2]);
-    expect(res.body[0].resolution_method).toBeNull();
+    expect(res.body.rows.map((p) => p.penalty_id)).toEqual([2]);
+    expect(res.body.rows[0].resolution_method).toBeNull();
   });
 
   it('?status=Bogus -> 400', async () => {
     const res = await agent.get('/api/penalties?status=Bogus');
     expect(res.status).toBe(400);
+  });
+
+  it('?page=&pageSize= paginates and clamps; junk -> 400', async () => {
+    const res = await agent.get('/api/penalties?status=all&page=1&pageSize=2');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBeLessThanOrEqual(2);
+
+    const clamped = await agent.get('/api/penalties?pageSize=99999');
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junk = await agent.get('/api/penalties?pageSize=0');
+    expect(junk.status).toBe(400);
   });
 });
 
@@ -102,9 +117,9 @@ describe('POST /api/penalties/:id/resolve', () => {
     const penaltyId = inserted.insertId;
 
     try {
-      const listRes = await agent.get('/api/penalties');
+      const listRes = await agent.get('/api/penalties?pageSize=100');
       expect(listRes.status).toBe(200);
-      const row = listRes.body.find((p) => p.penalty_id === penaltyId);
+      const row = listRes.body.rows.find((p) => p.penalty_id === penaltyId);
       expect(row).toBeTruthy();
       expect(row.penalty_amount).toBe('300.00');
 

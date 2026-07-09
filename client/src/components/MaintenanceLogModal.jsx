@@ -48,8 +48,10 @@ export default function MaintenanceLogModal({ open, onClose, onCreated }) {
     setUnitsLoading(true);
 
     let cancelled = false;
-    listInventory()
-      .then((rows) => {
+    // Unit picker, not a paginated table — pageSize maxed out (100, the
+    // server's clamp ceiling) so every eligible unit is offered.
+    listInventory({ pageSize: 100 })
+      .then(({ rows }) => {
         if (cancelled) return;
         setUnits(rows.filter((row) => ELIGIBLE_AVAILABILITY.includes(row.availability)));
       })

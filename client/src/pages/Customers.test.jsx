@@ -65,7 +65,7 @@ function renderPage() {
 describe('Customers page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    customersApi.listCustomers.mockResolvedValue(ROWS);
+    customersApi.listCustomers.mockResolvedValue({ rows: ROWS, total: ROWS.length, page: 1, pageSize: 20 });
   });
 
   it('renders rows from the mocked API with a masked gov-ID cell and an Inactive badge', async () => {

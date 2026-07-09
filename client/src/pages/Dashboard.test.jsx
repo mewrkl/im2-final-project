@@ -27,6 +27,9 @@ function renderPage() {
 
 const DASHBOARD_DATA = {
   stats: { active_rentals: 3, overdue_rentals: 1, available_units: 12, held_deposit_total: '17300.00' },
+  active: [
+    { rental_id: 9, customer_name: 'Liza Cruz', expected_return_date: '2026-07-15', status: 'Active', item_count: 1, total_amount: '1400.00' },
+  ],
   due_today: [
     { rental_id: 5, customer_name: 'Ana Reyes', expected_return_date: '2026-07-08', status: 'Active', item_count: 2, total_amount: '2400.00' },
   ],
@@ -62,11 +65,24 @@ describe('Dashboard page', () => {
     expect(await screen.findByText('3')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('₱17,300.00')).toBeInTheDocument();
+    expect(screen.getByText('Liza Cruz')).toBeInTheDocument();
     expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
     expect(screen.getByText('Mark Villanueva')).toBeInTheDocument();
 
     await user.click(screen.getByText('Ana Reyes'));
     expect(await screen.findByText('Rental Detail Stub')).toBeInTheDocument();
+  });
+
+  it('stat tiles show a caption and are clickable to a filtered route', async () => {
+    dashboardApi.getDashboard.mockResolvedValue(DASHBOARD_DATA);
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText('Units ready to rent out now')).toBeInTheDocument();
+    expect(screen.getByText('Cash currently held across active rentals')).toBeInTheDocument();
+
+    const availableTile = screen.getByText('Available units').closest('a');
+    expect(availableTile).toHaveAttribute('href', '/inventory?availability=Available');
   });
 
   it('shows an explicit error banner on fetch failure, never a blank page', async () => {

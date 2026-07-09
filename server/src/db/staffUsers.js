@@ -30,12 +30,50 @@ export async function getAuthById(executor, id) {
   return rows[0];
 }
 
-/** All staff accounts (active + inactive), safe columns only, ordered by full name. */
-export async function list(executor) {
-  const [rows] = await executor.query(
-    `SELECT ${SAFE_COLUMNS} FROM Staff_Users ORDER BY full_name`
-  );
+// Shared WHERE builder — list() and count() must never drift.
+function buildFilter({ role, isActive } = {}) {
+  const conditions = [];
+  const params = [];
+
+  if (role) {
+    conditions.push('role = ?');
+    params.push(role);
+  }
+  if (isActive !== undefined) {
+    conditions.push('is_active = ?');
+    params.push(isActive ? 1 : 0);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
+}
+
+/**
+ * Staff accounts, safe columns only, ordered by full name. `role` and
+ * `isActive` are optional and AND-combine (Workstream D's role/status
+ * grouping needs both). `{ limit, offset }` is optional — omitted returns
+ * every matching row unchanged; when provided, `LIMIT ? OFFSET ?` is
+ * appended (Workstream C pagination).
+ */
+export async function list(executor, { role, isActive } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ role, isActive });
+  const allParams = [...params];
+
+  let sql = `SELECT ${SAFE_COLUMNS} FROM Staff_Users ${where} ORDER BY full_name`;
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    allParams.push(limit, offset);
+  }
+
+  const [rows] = await executor.query(sql, allParams);
   return rows;
+}
+
+/** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
+export async function count(executor, { role, isActive } = {}) {
+  const { where, params } = buildFilter({ role, isActive });
+  const [rows] = await executor.query(`SELECT COUNT(*) AS total FROM Staff_Users ${where}`, params);
+  return rows[0].total;
 }
 
 /** Single staff account by id (safe columns only), or undefined if no such row. */
@@ -89,4 +127,4 @@ export async function setActive(executor, id, isActive) {
   return result.affectedRows;
 }
 
-export default { findByUsername, getAuthById, list, getById, create, update, updatePassword, setActive };
+export default { findByUsername, getAuthById, list, count, getById, create, update, updatePassword, setActive };

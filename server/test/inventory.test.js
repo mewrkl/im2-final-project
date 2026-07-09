@@ -29,11 +29,14 @@ describe('GET /api/inventory', () => {
     expect(res.status).toBe(401);
   });
 
-  it('200 unfiltered -> all 14 seeded units, each carrying category_name', async () => {
-    const res = await agent.get('/api/inventory');
+  it('200 unfiltered -> paginated shape, all 14 seeded units carrying category_name', async () => {
+    const res = await agent.get('/api/inventory?pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(14);
-    for (const row of res.body) {
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(100);
+    expect(typeof res.body.total).toBe('number');
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(14);
+    for (const row of res.body.rows) {
       expect(typeof row.category_name).toBe('string');
       expect(row.category_name.length).toBeGreaterThan(0);
     }
@@ -45,29 +48,44 @@ describe('GET /api/inventory', () => {
     // transiently flip units to Under Maintenance or Retired.
     const um = await agent.get('/api/inventory?availability=Under Maintenance');
     expect(um.status).toBe(200);
-    expect(um.body.some((r) => r.serial_number === 'GDSL60-009')).toBe(true);
-    expect(um.body.every((r) => r.availability === 'Under Maintenance')).toBe(true);
+    expect(um.body.rows.some((r) => r.serial_number === 'GDSL60-009')).toBe(true);
+    expect(um.body.rows.every((r) => r.availability === 'Under Maintenance')).toBe(true);
 
     const retired = await agent.get('/api/inventory?availability=Retired');
     expect(retired.status).toBe(200);
-    expect(retired.body.some((r) => r.serial_number === 'SDCF128-013')).toBe(true);
-    expect(retired.body.every((r) => r.availability === 'Retired')).toBe(true);
+    expect(retired.body.rows.some((r) => r.serial_number === 'SDCF128-013')).toBe(true);
+    expect(retired.body.rows.every((r) => r.availability === 'Retired')).toBe(true);
 
     const byCategory = await agent.get('/api/inventory?category=1');
     expect(byCategory.status).toBe(200);
-    expect(byCategory.body.length).toBeGreaterThanOrEqual(3);
-    expect(byCategory.body.every((r) => r.category_name === 'Camera Bodies')).toBe(true);
+    expect(byCategory.body.rows.length).toBeGreaterThanOrEqual(3);
+    expect(byCategory.body.rows.every((r) => r.category_name === 'Camera Bodies')).toBe(true);
 
     const bySearch = await agent.get('/api/inventory?search=CN-R6M2');
     expect(bySearch.status).toBe(200);
-    expect(bySearch.body.some((r) => r.serial_number === 'CN-R6M2-001')).toBe(true);
+    expect(bySearch.body.rows.some((r) => r.serial_number === 'CN-R6M2-001')).toBe(true);
 
     const combined = await agent.get('/api/inventory?availability=Available&category=2');
     expect(combined.status).toBe(200);
-    expect(combined.body.every((r) => r.availability === 'Available' && r.category_name === 'Lenses')).toBe(true);
+    expect(combined.body.rows.every((r) => r.availability === 'Available' && r.category_name === 'Lenses')).toBe(true);
 
     const bogus = await agent.get('/api/inventory?availability=Bogus');
     expect(bogus.status).toBe(400);
+  });
+
+  it('?page=&pageSize= paginates: shape, slice size, page-2 differs from page-1; clamps and rejects junk', async () => {
+    const res = await agent.get('/api/inventory?page=1&pageSize=3');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBe(3);
+
+    const page2 = await agent.get('/api/inventory?page=2&pageSize=3');
+    expect(page2.body.rows[0].inventory_id).not.toBe(res.body.rows[0].inventory_id);
+
+    const clamped = await agent.get('/api/inventory?pageSize=99999');
+    expect(clamped.body.pageSize).toBe(100);
+
+    const junk = await agent.get('/api/inventory?pageSize=abc');
+    expect(junk.status).toBe(400);
   });
 });
 

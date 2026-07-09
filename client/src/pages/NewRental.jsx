@@ -15,6 +15,9 @@ import MoneyInput from '../components/form/MoneyInput.jsx';
 import TextArea from '../components/form/TextArea.jsx';
 import Select from '../components/form/Select.jsx';
 import Checkbox from '../components/form/Checkbox.jsx';
+import { PlusIcon } from '../components/icons.jsx';
+import CustomerFormModal from '../components/CustomerFormModal.jsx';
+import InventoryFormModal from '../components/InventoryFormModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 const STEPS = [
@@ -94,6 +97,7 @@ export default function NewRental() {
   const [customerResults, setCustomerResults] = useState([]);
   const [customersLoading, setCustomersLoading] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
   const customerDebounce = useRef(null);
 
   // Step 2 — units
@@ -103,6 +107,7 @@ export default function NewRental() {
   const [unitResults, setUnitResults] = useState([]);
   const [unitsLoading, setUnitsLoading] = useState(false);
   const [selectedUnits, setSelectedUnits] = useState([]); // [{ inventory_id, serial_number, brand, model, daily_rate, deposit_amount, checkout_condition }]
+  const [showAddUnit, setShowAddUnit] = useState(false);
   const unitDebounce = useRef(null);
 
   // Step 3 — dates & payment
@@ -118,7 +123,9 @@ export default function NewRental() {
   const loadCustomers = useCallback(async (search) => {
     setCustomersLoading(true);
     try {
-      const rows = await listCustomers(search);
+      // Search-select, not a paginated table — pageSize maxed out (100, the
+      // server's clamp ceiling) so the picker still shows every match.
+      const { rows } = await listCustomers(search, { pageSize: 100 });
       setCustomerResults(rows);
     } catch {
       setCustomerResults([]);
@@ -143,7 +150,9 @@ export default function NewRental() {
   const loadUnits = useCallback(async (filters) => {
     setUnitsLoading(true);
     try {
-      const rows = await listInventory({ availability: 'Available', ...filters });
+      // Search-select, not a paginated table — pageSize maxed out (100, the
+      // server's clamp ceiling) so the picker still shows every match.
+      const { rows } = await listInventory({ availability: 'Available', pageSize: 100, ...filters });
       setUnitResults(rows);
     } catch {
       setUnitResults([]);
@@ -200,6 +209,25 @@ export default function NewRental() {
     setSelectedUnits((prev) =>
       prev.map((u) => (u.inventory_id === inventoryId ? { ...u, checkout_condition: value } : u)),
     );
+  }
+
+  // Step 1 "Add customer": the new row is active by definition, so it's
+  // always selectable — inject it at the top of the results and select it.
+  function handleCustomerCreated(newCustomer) {
+    setShowAddCustomer(false);
+    setCustomerResults((prev) => [newCustomer, ...prev.filter((c) => c.customer_id !== newCustomer.customer_id)]);
+    setSelectedCustomer(newCustomer);
+  }
+
+  // Step 2 "Add unit": a freshly created unit is always Available, so it
+  // matches the step's availability filter — inject it and auto-select via
+  // the same toggleUnit path the table rows use.
+  function handleUnitCreated(newUnit) {
+    setShowAddUnit(false);
+    setUnitResults((prev) => [newUnit, ...prev.filter((u) => u.inventory_id !== newUnit.inventory_id)]);
+    if (!selectedUnits.some((u) => u.inventory_id === newUnit.inventory_id)) {
+      toggleUnit(newUnit);
+    }
   }
 
   const dailyRateSum = selectedUnits.reduce((sum, u) => sum + Number(u.daily_rate), 0);
@@ -267,13 +295,25 @@ export default function NewRental() {
       {step === 1 && (
         <Card title="Select a customer" description="Search by name, phone, or gov-ID reference.">
           <div className="flex flex-col gap-4">
-            <TextInput
-              type="search"
-              placeholder="Search customers…"
-              value={customerSearch}
-              onChange={(e) => handleCustomerSearchChange(e.target.value)}
-              aria-label="Search customers"
-            />
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="flex-1">
+                <TextInput
+                  type="search"
+                  placeholder="Search customers…"
+                  value={customerSearch}
+                  onChange={(e) => handleCustomerSearchChange(e.target.value)}
+                  aria-label="Search customers"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                icon={<PlusIcon />}
+                onClick={() => setShowAddCustomer(true)}
+              >
+                Add customer
+              </Button>
+            </div>
 
             {customersLoading ? (
               <div className="flex justify-center py-10">
@@ -341,6 +381,14 @@ export default function NewRental() {
                   onChange={(e) => setCategoryFilter(e.target.value)}
                 />
               </div>
+              <Button
+                type="button"
+                variant="secondary"
+                icon={<PlusIcon />}
+                onClick={() => setShowAddUnit(true)}
+              >
+                Add unit
+              </Button>
             </div>
 
             {unitsLoading ? (
@@ -582,6 +630,20 @@ export default function NewRental() {
           </Button>
         )}
       </div>
+
+      <CustomerFormModal
+        open={showAddCustomer}
+        onClose={() => setShowAddCustomer(false)}
+        mode="create"
+        onSaved={handleCustomerCreated}
+      />
+
+      <InventoryFormModal
+        open={showAddUnit}
+        onClose={() => setShowAddUnit(false)}
+        mode="create"
+        onSaved={handleUnitCreated}
+      />
     </div>
   );
 }
