@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.js';
+import { DEFAULT_PAGE_SIZE, readRowsPerPage, writeRowsPerPage } from '../lib/rowsPerPage.js';
 
 /**
  * Encapsulates a server-paginated list fetch against the shared
@@ -18,6 +19,12 @@ import { ApiError } from '../api/client.js';
  * caller wire up Pagination's rows-per-page control — changing it resets
  * back to page 1 too (the same "the filter changed under you" reasoning:
  * whatever page 3 meant at 20/page is meaningless at 50/page).
+ *
+ * `persist` remembers that choice app-wide, across navigation and reload.
+ * It is opt-in rather than automatic because it is only coherent for a list
+ * that actually renders the control: Staff's sections dropped their select,
+ * so they must stay at the page size they ask for instead of inheriting one
+ * the operator can neither see nor change from that screen.
  *
  * A monotonic request id (the same pattern as `useSectionList`) discards a
  * response that a newer fetch has already superseded — without it the last
@@ -38,9 +45,16 @@ import { ApiError } from '../api/client.js';
  * green. It would also buy nothing, since React no-ops a setState on an
  * unmounted component and the request id already drops stale responses.
  */
-export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageSize = 20 } = {}) {
+export function usePaginatedList(
+  fetcher,
+  filters = {},
+  { pageSize: initialPageSize = DEFAULT_PAGE_SIZE, persist = false } = {}
+) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeState] = useState(initialPageSize);
+  // Lazy initializer: reads storage once on mount, not on every render.
+  const [pageSize, setPageSizeState] = useState(() =>
+    persist ? readRowsPerPage() ?? initialPageSize : initialPageSize
+  );
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -49,6 +63,7 @@ export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageS
   function setPageSize(nextPageSize) {
     setPageSizeState(nextPageSize);
     setPage(1);
+    if (persist) writeRowsPerPage(nextPageSize);
   }
 
   const fetcherRef = useRef(fetcher);

@@ -136,7 +136,11 @@ export default function Rentals() {
         : listRentals({ status: filter, search: searchFilter || undefined, page, pageSize }),
     [filter, isOverdueOnly, searchFilter]
   );
-  const singleList = usePaginatedList(singleFetch, { status: filter, search: searchFilter }, { pageSize: 20 });
+  const singleList = usePaginatedList(
+    singleFetch,
+    { status: filter, search: searchFilter },
+    { pageSize: 20, persist: true }
+  );
 
   const showAll = filter === '';
   const singleColumns = isOverdueOnly ? OVERDUE_COLUMNS : BASE_COLUMNS;

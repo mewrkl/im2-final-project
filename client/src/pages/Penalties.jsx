@@ -101,7 +101,7 @@ export default function Penalties() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 20 });
+  } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 20, persist: true });
 
   function closeModal(resolved) {
     setSelectedId(null);

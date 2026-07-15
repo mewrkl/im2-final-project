@@ -122,7 +122,7 @@ export default function Deposits() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchDeposits, { status: filter }, { pageSize: 20 });
+  } = usePaginatedList(fetchDeposits, { status: filter }, { pageSize: 20, persist: true });
 
   function closeModal(resolved) {
     setSelectedId(null);

@@ -125,7 +125,11 @@ export default function Inventory() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchUnits, { availability: filter, category: categoryFilter, search: searchFilter });
+  } = usePaginatedList(
+    fetchUnits,
+    { availability: filter, category: categoryFilter, search: searchFilter },
+    { persist: true }
+  );
 
   // Category list for the filter bar and the form dropdown.
   useEffect(() => {

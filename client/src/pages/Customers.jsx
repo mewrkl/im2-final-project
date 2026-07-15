@@ -82,7 +82,7 @@ export default function Customers() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchCustomers, { search: searchFilter, isActive: isActiveParam });
+  } = usePaginatedList(fetchCustomers, { search: searchFilter, isActive: isActiveParam }, { persist: true });
 
   // Debounced search (~300ms), round-tripped to ?search=.
   function handleSearchChange(value) {

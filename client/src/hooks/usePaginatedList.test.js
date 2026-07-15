@@ -3,6 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { usePaginatedList } from './usePaginatedList.js';
 import { ApiError } from '../api/client.js';
 
+const STORAGE_KEY = 'ggf.rowsPerPage';
+
 function deferred() {
   let resolve;
   let reject;
@@ -89,5 +91,63 @@ describe('usePaginatedList request-id guard', () => {
 
     expect(result.current.loading).toBe(true);
     expect(result.current.rows).toEqual([]);
+  });
+});
+
+describe('usePaginatedList rows-per-page persistence', () => {
+  function renderWith(options) {
+    const fetcher = vi.fn().mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 20 });
+    const view = renderHook(() => usePaginatedList(fetcher, { status: 'Held' }, options));
+    return { fetcher, ...view };
+  }
+
+  it('starts at a remembered page size and asks the server for it', async () => {
+    window.localStorage.setItem(STORAGE_KEY, '50');
+    const { result, fetcher } = renderWith({ persist: true });
+
+    expect(result.current.pageSize).toBe(50);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 50 })));
+  });
+
+  it('remembers a new choice for the next page that opts in', async () => {
+    const { result } = renderWith({ persist: true });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.setPageSize(10);
+    });
+
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('10');
+  });
+
+  it('falls back to its own page size when the remembered value is not one the select offers', async () => {
+    window.localStorage.setItem(STORAGE_KEY, '999');
+    const { result, fetcher } = renderWith({ pageSize: 20, persist: true });
+
+    expect(result.current.pageSize).toBe(20);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 20 })));
+  });
+
+  // Staff's sections have no rows-per-page control, so they must not inherit
+  // a size the operator cannot see or change from that screen. This is the
+  // test that stops `persist` being "simplified" into always-on later.
+  it('ignores a remembered value when the caller did not opt in', async () => {
+    window.localStorage.setItem(STORAGE_KEY, '50');
+    const { result, fetcher } = renderWith({ pageSize: 20 });
+
+    expect(result.current.pageSize).toBe(20);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 20 })));
+  });
+
+  it('does not write through when the caller did not opt in', async () => {
+    const { result } = renderWith({ pageSize: 20 });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.setPageSize(50);
+    });
+
+    expect(result.current.pageSize).toBe(50);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 });

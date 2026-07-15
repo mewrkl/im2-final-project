@@ -122,7 +122,7 @@ export default function Maintenance() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchLogs, { status: filter, inventory: inventoryFilter }, { pageSize: 20 });
+  } = usePaginatedList(fetchLogs, { status: filter, inventory: inventoryFilter }, { pageSize: 20, persist: true });
 
   function clearInventoryFilter() {
     setSearchParams((prev) => {

@@ -1,4 +1,4 @@
-const PAGE_SIZE_OPTIONS = [10, 20, 50];
+import { PAGE_SIZE_OPTIONS } from '../lib/rowsPerPage.js';
 
 // Shared pagination control for the paginated list pages. Renders nothing
 // when there is nothing to act on:
