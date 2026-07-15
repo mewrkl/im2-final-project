@@ -1,23 +1,29 @@
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
-// Shared pagination control for the seven paginated list pages. Renders
-// nothing when there's nothing to page through at all (total === 0 — the
-// table's own empty state already says so). Otherwise it always renders:
-// the rows-per-page select must stay reachable even when the current page
-// fits everything on one screen, or a staffer who picks 50 on a short list
-// has no way back to 10 (that control living *inside* the thing that used
-// to disappear was the bug). Prev/Next and the "Page x of y"
-// counter are the only pieces hidden on a single page; the range label and
-// the rows-per-page select are always shown together.
+// Shared pagination control for the paginated list pages. Renders nothing
+// when there is nothing to act on:
+//   - no rows at all (total === 0) — the table's own empty state says so;
+//   - a single page with no rows-per-page control (Staff's role sections),
+//     where the range label alone would only restate the count badge
+//     TableSection already renders in the heading, wrapped in an otherwise
+//     empty bordered strip.
+//
+// When the rows-per-page select IS wired up it stays reachable even when
+// the current page fits everything on one screen, or a staffer who picks
+// 50 on a short list has no way back to 10 (that control living *inside*
+// the thing that used to disappear was the bug). Prev/Next and the
+// "Page x of y" counter are the only pieces hidden on a single page;
+// whenever this renders at all, the range label shows.
 export default function Pagination({ page, pageSize, total, onPageChange, onPageSizeChange }) {
-  if (total <= 0) {
+  const totalPages = Math.max(Math.ceil(total / pageSize), 1);
+  const showNav = totalPages > 1;
+
+  if (total <= 0 || (!showNav && !onPageSizeChange)) {
     return null;
   }
 
-  const totalPages = Math.max(Math.ceil(total / pageSize), 1);
   const rangeStart = (page - 1) * pageSize + 1;
   const rangeEnd = Math.min(page * pageSize, total);
-  const showNav = totalPages > 1;
 
   return (
     <div className="flex flex-col gap-3 border-t border-gray-100 pt-3 sm:flex-row sm:items-center sm:justify-between">

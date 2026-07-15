@@ -295,7 +295,6 @@ export default function Staff() {
               pageSize={admins.pageSize}
               total={admins.total}
               onPageChange={admins.setPage}
-              onPageSizeChange={admins.setPageSize}
             />
           </div>
         </TableSection>
@@ -314,7 +313,6 @@ export default function Staff() {
               pageSize={staffRows.pageSize}
               total={staffRows.total}
               onPageChange={staffRows.setPage}
-              onPageSizeChange={staffRows.setPageSize}
             />
           </div>
         </TableSection>
@@ -358,7 +356,6 @@ export default function Staff() {
                     pageSize={inactiveStaff.pageSize}
                     total={inactiveStaff.total}
                     onPageChange={inactiveStaff.setPage}
-                    onPageSizeChange={inactiveStaff.setPageSize}
                   />
                 </>
               )}

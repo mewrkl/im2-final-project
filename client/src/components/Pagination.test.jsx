@@ -10,11 +10,19 @@ describe('Pagination', () => {
   });
 
   it('hides Prev/Next/page-count when every row already fits on one page, but still shows the range', () => {
-    render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} />);
+    render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />);
     expect(screen.getByText('1–20 of 20')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prev' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
+  });
+
+  // Staff's role sections: no rows-per-page control, and their TableSection
+  // heading already carries the count badge, so a lone range label would be
+  // an empty bordered strip restating it.
+  it('renders nothing when a single page has no rows-per-page control to offer', () => {
+    const { container } = render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('keeps the rows-per-page select reachable even on a single-page result, so a larger page size can be undone', () => {
