@@ -8,7 +8,7 @@ import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
-import FilterPills from '../components/FilterPills.jsx';
+import Spinner from '../components/Spinner.jsx';
 import Modal from '../components/Modal.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
@@ -28,45 +28,19 @@ const EMPTY_FORM = {
   confirmPassword: '',
 };
 
-// Owner's "role/status" ask: grouped by role (Administrators, Staff) below,
-// with this active/inactive filter applying orthogonally to both sections —
-// distinct from the other five pages' All-vs-one-status model, since staff
-// accounts are permanent records rather than a workflow with terminal
-// end-states to preview-and-drill into.
-const ACTIVE_FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'inactive', label: 'Inactive' },
-];
-
 export default function Staff() {
   const { user } = useAuth();
   const { showToast } = useToast();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  // Round-trips the Active/Inactive pill through ?active=active|inactive,
-  // mirroring Reports.jsx's idiom. The 'All' default ('') has no URL
-  // representation — the param is removed rather than written as empty —
-  // so the base /staff URL stays clean.
-  const initialActiveFilter = ['active', 'inactive'].includes(searchParams.get('active'))
-    ? searchParams.get('active')
-    : '';
-  const [activeFilter, setActiveFilterState] = useState(initialActiveFilter);
-  const isActiveParam = activeFilter === '' ? undefined : activeFilter === 'active';
 
-  function setActiveFilter(value) {
-    setActiveFilterState(value);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (value) next.set('active', value);
-      else next.delete('active');
-      return next;
-    });
-  }
+  // Inactive accounts are hidden behind a collapsed disclosure, mirroring
+  // Rentals' "Other (Reserved, Cancelled)" section — not URL-synced, same
+  // as that precedent (not meant to be deep-linkable).
+  const [inactiveOpen, setInactiveOpen] = useState(false);
 
-  // Search (full name or username), round-tripped through ?search= the same
-  // way ?active= already is — mirrors Customers/Inventory's debounced
-  // search-box idiom.
+  // Search (full name or username), round-tripped through ?search= —
+  // mirrors Customers/Inventory's debounced search-box idiom.
   const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
   const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
   const debounceRef = useRef(null);
@@ -87,18 +61,28 @@ export default function Staff() {
   }
 
   const admins = usePaginatedList(
-    ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: isActiveParam, search: searchFilter, page, pageSize }),
-    { role: 'Administrator', isActive: isActiveParam, search: searchFilter },
+    ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: true, search: searchFilter, page, pageSize }),
+    { role: 'Administrator', isActive: true, search: searchFilter },
     { pageSize: 20 }
   );
   const staffRows = usePaginatedList(
-    ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: isActiveParam, search: searchFilter, page, pageSize }),
-    { role: 'Staff', isActive: isActiveParam, search: searchFilter },
+    ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: true, search: searchFilter, page, pageSize }),
+    { role: 'Staff', isActive: true, search: searchFilter },
+    { pageSize: 20 }
+  );
+  // Spans both roles in one merged section — to an operator a deactivated
+  // admin and a deactivated staffer are the same thing (a person without
+  // access), and the Role column already tells them apart. Fetches
+  // unconditionally (not gated on inactiveOpen) so the count badge on the
+  // collapsed toggle is accurate before it's ever expanded.
+  const inactiveStaff = usePaginatedList(
+    ({ page, pageSize }) => listStaff({ isActive: false, search: searchFilter, page, pageSize }),
+    { isActive: false, search: searchFilter },
     { pageSize: 20 }
   );
 
-  async function reloadBoth() {
-    await Promise.all([admins.reload(), staffRows.reload()]);
+  async function reloadAll() {
+    await Promise.all([admins.reload(), staffRows.reload(), inactiveStaff.reload()]);
   }
 
   const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
@@ -202,7 +186,7 @@ export default function Staff() {
         showToast('Changes saved');
       }
       setModalMode(null);
-      await reloadBoth();
+      await reloadAll();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setFieldErrors((prev) => ({ ...prev, username: err.message }));
@@ -229,7 +213,7 @@ export default function Staff() {
     try {
       await setStaffActive(confirmTarget.staff_id, !confirmTarget.is_active);
       setConfirmTarget(null);
-      await reloadBoth();
+      await reloadAll();
     } catch (err) {
       setConfirmError(err instanceof ApiError ? err.message : 'Could not update this account. Please try again.');
     } finally {
@@ -270,8 +254,6 @@ export default function Staff() {
     },
   ];
 
-  const rowClassName = (row) => (row.is_active ? '' : 'opacity-60');
-
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -284,9 +266,8 @@ export default function Staff() {
         </Button>
       </div>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
-        <div className="max-w-sm sm:w-64">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <div className="max-w-sm min-w-[220px] flex-1">
           <Field label="Search">
             <TextInput
               type="search"
@@ -307,7 +288,6 @@ export default function Staff() {
               rows={admins.rows}
               rowKey="staff_id"
               onRowClick={openEditModal}
-              rowClassName={rowClassName}
               emptyMessage="No administrator accounts match this filter."
             />
             <Pagination
@@ -327,7 +307,6 @@ export default function Staff() {
               rows={staffRows.rows}
               rowKey="staff_id"
               onRowClick={openEditModal}
-              rowClassName={rowClassName}
               emptyMessage="No staff accounts match this filter."
             />
             <Pagination
@@ -339,6 +318,53 @@ export default function Staff() {
             />
           </div>
         </TableSection>
+
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => setInactiveOpen((open) => !open)}
+            aria-expanded={inactiveOpen}
+            className="flex items-center gap-2 self-start text-sm font-medium text-gray-600 hover:text-gray-900"
+          >
+            <span aria-hidden="true">{inactiveOpen ? '▾' : '▸'}</span>
+            Inactive staff
+            <span className="inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 ring-1 ring-inset ring-gray-500/15">
+              {inactiveStaff.total}
+            </span>
+          </button>
+
+          {inactiveOpen && (
+            <div className="flex flex-col gap-3 pl-4">
+              {inactiveStaff.error && (
+                <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                  {inactiveStaff.error}
+                </div>
+              )}
+              {inactiveStaff.loading ? (
+                <div className="flex justify-center rounded-lg border border-gray-200 bg-white py-8 shadow-card">
+                  <Spinner size="md" />
+                </div>
+              ) : (
+                <>
+                  <Table
+                    columns={columns}
+                    rows={inactiveStaff.rows}
+                    rowKey="staff_id"
+                    onRowClick={openEditModal}
+                    emptyMessage="No inactive accounts match this filter."
+                  />
+                  <Pagination
+                    page={inactiveStaff.page}
+                    pageSize={inactiveStaff.pageSize}
+                    total={inactiveStaff.total}
+                    onPageChange={inactiveStaff.setPage}
+                    onPageSizeChange={inactiveStaff.setPageSize}
+                  />
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <Modal
