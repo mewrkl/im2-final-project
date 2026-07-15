@@ -173,7 +173,7 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 | **categories** | S: `GET /api/categories` · `POST /api/categories` · `PUT /api/categories/:id` — A: `DELETE /api/categories/:id` (FK RESTRICT blocks if referenced) |
 | **inventory** | S: `GET /api/inventory?availability=&category=&search=` · `POST /api/inventory` · `GET /api/inventory/:id` · `PUT /api/inventory/:id` · `PATCH /api/inventory/:id/availability` (manual Under Maintenance / Retired only) · `GET /api/inventory/:id/history` |
 | **rentals** | S: `GET /api/rentals?status=&customer=` ★ · `GET /api/rentals/overdue` ★ · `GET /api/rentals/:id` ★ · `POST /api/rentals` (checkout, txn) · `POST /api/rentals/:id/return` (txn, §3.1) |
-| **deposits** | S: `GET /api/deposits?status=` (default Held view) · `GET /api/deposits/:id` · `GET /api/deposits/:id/suggestion` (A7: `amount − penalty − damage charges`) · `POST /api/deposits/:id/resolve`. *Deposits are created inside the checkout txn — no standalone POST.* |
+| **deposits** | S: `GET /api/deposits?status=` (default Held view) · `GET /api/deposits/:id` · `GET /api/deposits/:id/suggestion` (A7: `amount − penalty − damage charges`) · `POST /api/deposits/:id/resolve` (rental must be closed out — Returned/Cancelled, D13; Full Refund refused while charges stand; blocked while a `Lost` line has no assessment) · `POST /api/deposits/:id/settle-balance` (`{uncovered_status:'Paid'` or `'Written Off'}` — D12, ADR-0012). *Deposits are created inside the checkout txn — no standalone POST.* |
 | **damage** | S: `POST /api/damage` (body may set `spawnMaintenance: true`) · `GET /api/damage/:id` · `GET /api/damage?rental_item=` |
 | **maintenance** | S: `GET /api/maintenance?status=&inventory=` · `POST /api/maintenance` (flips unit → Under Maintenance) · `GET /api/maintenance/:id` · `PATCH /api/maintenance/:id/status` (→ Completed reverts unit → Available) |
 | **penalties** | S: `GET /api/penalties?status=` · `GET /api/penalties/:id` · `POST /api/penalties/:id/resolve` (`{status:'Resolved', resolution_method}` or `{status:'Waived'}`). *Created Pending inside the late-return txn — no standalone POST.* |
@@ -190,7 +190,13 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
    returns) and record each line's `return_condition` from the request body.
 4. Availability per line: `Good`/`Damaged` → `'Available'`; `Lost` →
    `'Retired'`. (A Damaged unit goes back to Available until staff create a
-   maintenance log, which flips it — matching seed data semantics.)
+   maintenance log, which flips it — matching seed data semantics. A later
+   `Total Loss` assessment retires it instead.)
+   **This is also the loss-declaration path** (ADR-0012): a customer who never
+   comes back is closed out here, with the missing units marked `Lost`. There
+   is no separate declare-loss endpoint and no `Lost` rental status — the
+   rental still ends `Returned` per D5, and its deposit only becomes
+   resolvable once it does (D13).
 5. If `DATE(actual_return_date) > expected_return_date`: insert one
    `Late_Penalties` row — `status 'Pending'`,
    `days_overdue = DATEDIFF(DATE(actual_return_date), expected_return_date)`,
@@ -205,6 +211,23 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 one transaction): insert the assessment; insert a `Maintenance_Logs` row
 (`maintenance_type 'Corrective'`, `assessment_id` linked); flip the unit to
 `'Under Maintenance'`.
+
+**Deposit resolution** (`POST /api/deposits/:id/resolve`, one transaction,
+ADR-0012) is the one resolve-style endpoint that is **not** a lone guarded
+UPDATE: it X-locks the `Deposits` row (`FOR UPDATE`), then reads the rental's
+charges and writes the shortfall snapshot from them in the same transaction.
+`POST /api/damage` locks that same row, so a charge can never land between the
+two. Lock order: damage takes `Rental_Items → Deposits`; resolution takes
+`Deposits` only and reads everything else non-locking — locking `Rentals` here
+would close a deadlock cycle with the return flow.
+
+**Total Loss / Lost** (ADR-0012): a `Lost` line's assessment must be
+`severity 'Total Loss'` (422 otherwise); the converse is open — an item can come
+back `Damaged` and still be beyond repair. `Total Loss` retires the unit inside
+the same transaction and cannot spawn maintenance (409): a written-off unit is
+not repaired. An assessment is refused once the rental's deposit is resolved
+(409) — the shortfall is snapshotted there, so a later charge could never reach
+it.
 
 ### Lazy overdue flip (ADR-0009)
 
@@ -310,7 +333,7 @@ export their on-screen columns to CSV client-side (no server change).
 | categories | Equipment_Categories | PRD §5.2 |
 | inventory | Inventory | PRD §5.3 |
 | rentals | Rentals, Rental_Items, Deposits, Inventory.availability, Late_Penalties (on late return) | PRD §5.4–5.6, §5.9 |
-| deposits | Deposits (resolution only) | PRD §5.6 |
+| deposits | Deposits (resolution + shortfall settlement only) | PRD §5.6 |
 | damage | Damage_Assessments, Maintenance_Logs (spawn), Inventory.availability | PRD §5.7 |
 | maintenance | Maintenance_Logs, Inventory.availability | PRD §5.8 |
 | penalties | Late_Penalties (resolution only) | PRD §5.9 |

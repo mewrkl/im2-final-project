@@ -1,5 +1,6 @@
 import pool from '../db/pool.js';
 import * as depositsDb from '../db/deposits.js';
+import * as damageDb from '../db/damage.js';
 import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
@@ -11,9 +12,21 @@ import { parsePagination } from '../shared/pagination.js';
 // shared/enums.js rather than hard-coded, per ADR-0004.
 const RESOLVE_TARGETS = ENUMS.depositStatus.filter((value) => value !== 'Held');
 
-// A deposit can only be resolved once its rental is no longer "still out on
-// time" — Returned, Overdue (forfeiture for non-return), or Cancelled.
-const RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Overdue', 'Cancelled'];
+// A deposit can only be resolved once its rental is closed out — Returned, or
+// Cancelled (never went out).
+//
+// 'Overdue' was deliberately removed. It used to allow forfeiting against a
+// customer who never came back, but that path was a dead end: the units stay
+// 'Rented Out' forever and no assessment can be filed on an unreturned line, so
+// the shop kept the money with no record of what it was for. Closing the rental
+// out through the return flow — marking the missing units Lost — retires them,
+// opens the assessment path, and arrives here with a settlement that can be
+// justified.
+const RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Cancelled'];
+
+// `uncoveredStatus` minus 'Outstanding' — the balance's *starting* state, not
+// somewhere staff can move it back to. Derived from shared/enums.js (ADR-0004).
+const SETTLE_TARGETS = ENUMS.uncoveredStatus.filter((value) => value !== 'Outstanding');
 
 const MAX_NOTES_LENGTH = 255;
 
@@ -61,13 +74,23 @@ export async function getById(id) {
   return row;
 }
 
-/** A7 refund suggestion — readable for any deposit regardless of status. */
+/**
+ * A7 refund suggestion — readable for any deposit regardless of status.
+ *
+ * `unassessed_lost_serials` rides along because the suggestion is what the
+ * resolve screen is built from, and a Lost unit with no assessment blocks every
+ * resolve target (see `resolve` below). Without it the screen reads 0.00 in
+ * charges and offers a Full Refund that the server can only reject — the number
+ * looks settled precisely because the loss has not been priced yet.
+ */
 export async function suggestion(id) {
   const existing = await depositsDb.getById(pool, id);
   if (!existing) {
     throw new AppError(404, 'Deposit not found');
   }
-  return depositsDb.getSuggestion(pool, id);
+  const row = await depositsDb.getSuggestion(pool, id);
+  const unassessedLost = await damageDb.listUnassessedLostLines(pool, existing.rental_id);
+  return { ...row, unassessed_lost_serials: unassessedLost.map((line) => line.serial_number) };
 }
 
 /**
@@ -129,18 +152,105 @@ export async function resolve(id, body = {}) {
 
   const notes = optionalNotes(body.notes);
 
+  // Runs on the pool, before the transaction opens — markOverdue is an
+  // idempotent correction of a time-derived fact and must never sit inside
+  // another transaction (ADR-0009).
   await rentalsDb.markOverdue(pool);
-  const fresh = await depositsDb.getById(pool, id);
-  if (!fresh || !RESOLVABLE_RENTAL_STATUSES.includes(fresh.rental_status)) {
-    throw new AppError(409, 'Deposit cannot be resolved while its rental is still out (Reserved/Active)');
+
+  // Resolution is a transaction, not a lone guarded UPDATE. The shortfall
+  // stored below is derived from the rental's charges, so reading those charges
+  // and writing the snapshot has to be atomic against a concurrent
+  // `POST /api/damage`. Without the lock both calls succeeded and the
+  // assessment landed after the snapshot was computed — charges on record, no
+  // balance owed, the money gone. damage.service.js locks this same row.
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const locked = await depositsDb.lockById(conn, id);
+    if (!locked) {
+      throw new AppError(404, 'Deposit not found');
+    }
+    // Re-checked under the lock, so it also covers the double-resolve race the
+    // old `WHERE status = 'Held'` guard used to catch on its own.
+    if (locked.status !== 'Held') {
+      throw new AppError(409, 'Deposit was already resolved');
+    }
+
+    // Non-locking read: the rental's status must not be locked here, or this
+    // would deadlock against the return flow (which locks Rentals first).
+    const fresh = await depositsDb.getById(conn, id);
+    if (!RESOLVABLE_RENTAL_STATUSES.includes(fresh.rental_status)) {
+      throw new AppError(
+        409,
+        'Deposit cannot be resolved until its rental is closed out — process the return first, marking any unit that will not come back as Lost'
+      );
+    }
+
+    // A Lost unit is gone for good, so what it cost is not optional. Without
+    // this the deposit could be forfeited against a loss the records never
+    // priced — exactly the deposit dispute this system exists to prevent.
+    const unassessedLost = await damageDb.listUnassessedLostLines(conn, fresh.rental_id);
+    if (unassessedLost.length > 0) {
+      const serials = unassessedLost.map((line) => line.serial_number).join(', ');
+      throw new AppError(
+        422,
+        `Record a damage assessment for every Lost unit before settling this deposit — still unassessed: ${serials}`
+      );
+    }
+
+    const suggestion = await depositsDb.getSuggestion(conn, id);
+    const chargesTotal = Number(suggestion.penalty_due) + Number(suggestion.damage_charges);
+    if (status === 'Full Refund' && chargesTotal > 0) {
+      throw new AppError(
+        422,
+        `This rental carries ${suggestion.penalty_due} in penalty and ${suggestion.damage_charges} in damage charges — a Full Refund would contradict them. Use Partial Refund or Forfeited.`
+      );
+    }
+
+    // The shortfall follows the refund staff actually chose, not the
+    // suggestion, and is frozen here (ADR-0007): it is the record of what was
+    // owed at settlement. computeUncovered returns null when nothing is owed —
+    // the paired CHECK keeps amount and status NULL together.
+    const uncoveredAmount = await depositsDb.computeUncovered(conn, id, refundAmount);
+
+    await depositsDb.resolve(conn, id, { status, refundAmount, method, notes, uncoveredAmount });
+    const row = await depositsDb.getById(conn, id);
+    await conn.commit();
+    return row;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+/**
+ * Close out a shortfall the customer owed: Outstanding -> Paid or Written Off.
+ * Guarded UPDATE, no transaction — the WHERE clause is the concurrency control
+ * (same shape as `resolve` and penalties' resolve). `uncovered_amount` is never
+ * touched: what was owed at settlement is a financial record (ADR-0007), so
+ * this only moves where it stands.
+ */
+export async function settleBalance(id, body = {}) {
+  const existing = await depositsDb.getById(pool, id);
+  if (!existing) {
+    throw new AppError(404, 'Deposit not found');
   }
 
-  const affectedRows = await depositsDb.resolve(pool, id, { status, refundAmount, method, notes });
+  const uncoveredStatus = enumOf(body.uncovered_status, SETTLE_TARGETS, 'uncovered_status');
+
+  if (existing.uncovered_amount === null) {
+    throw new AppError(422, 'This deposit has no uncovered balance to settle');
+  }
+
+  const affectedRows = await depositsDb.settleBalance(pool, id, { uncoveredStatus });
   if (affectedRows === 0) {
-    throw new AppError(409, 'Deposit was already resolved');
+    throw new AppError(409, `This balance is already ${existing.uncovered_status}`);
   }
 
   return depositsDb.getById(pool, id);
 }
 
-export default { list, getById, suggestion, resolve };
+export default { list, getById, suggestion, resolve, settleBalance };

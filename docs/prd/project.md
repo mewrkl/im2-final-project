@@ -145,10 +145,15 @@ requirement (FR table) or objective.
 
 ### 5.3 Inventory (`Inventory`)
 - **Serialized tracking** — each physical unit has a unique, non-null serial number; record
-  brand, model, category, daily rate, deposit amount, condition notes, acquired date.
-  **[Decided, D7]** `deposit_amount` is the per-unit security deposit — there is no separate
-  "replacement value" column; Lost/Total-Loss charges are staff-entered in
-  `Damage_Assessments.charge_to_customer`.
+  brand, model, category, daily rate, deposit amount, replacement cost, condition notes,
+  acquired date.
+  **[Decided, D7 — amended]** `deposit_amount` is the per-unit security deposit and
+  `replacement_cost` is what the shop pays to replace the unit. They are different
+  numbers: a deposit is what a customer will plausibly hand over, not what the gear is
+  worth. Lost/Total-Loss charges remain staff-entered in
+  `Damage_Assessments.charge_to_customer`; `replacement_cost` anchors that figure by
+  pre-filling it, and is never charged automatically. (D7 originally concluded that no
+  replacement column was needed — see D11.)
 - **Availability status** — `Available / Rented Out / Under Maintenance / Retired`. System
   **auto-sets** to *Rented Out* on checkout and reverts to *Available* on confirmed return.
   Staff can manually flag *Under Maintenance* or *Retired*.
@@ -196,11 +201,22 @@ requirement (FR table) or objective.
   *Held*.
 - **[Decided, D7]** **Deposit amount rule** — auto-computed as the sum of the rented units'
   `deposit_amount`s, **staff-overridable at checkout**.
-- **Resolution** — on return, set to *Full Refund* (on-time, original condition), *Partial
-  Refund* (minor damage or late), or *Forfeited* (significant damage or non-return); record
-  refund amount, resolution date, resolution notes.
+- **Resolution** — once the rental is **closed out** (Returned or Cancelled — **[Decided,
+  D13]**), set to *Full Refund* (on-time, original condition), *Partial Refund* (minor
+  damage or late), or *Forfeited* (significant damage or non-return); record refund amount,
+  resolution date, resolution notes.
 - **[Assumption, A7]** `refund_amount` is **staff-entered**, with a server-computed
   *suggestion* of `deposit.amount − penalty − damage charges` shown alongside it.
+- **Charges must be honoured** — a *Full Refund* is rejected while a penalty or damage
+  charge stands, and a deposit cannot be settled while any `Lost` line has no assessment
+  saying what the loss cost. A forfeit with no recorded basis is precisely the deposit
+  dispute this system exists to prevent.
+- **[Decided, D12] Balance owed beyond the deposit** — when penalty + damage charges
+  exceed the deposit, the refund floors at 0 and the remainder is recorded as
+  `uncovered_amount` with status *Outstanding*, snapshotted at resolution from the refund
+  staff actually chose. Staff later mark it *Paid* or *Written Off*. Collection itself is
+  outside the system (§4 — these are ledger entries, not real money movement), but what is
+  owed is no longer lost.
 - **Method** — constrained to **Cash / GCash** (`ENUM`).
 - **Held/unresolved-deposit report** — list all deposits still *Held* so the admin can
   monitor current financial liability.
@@ -343,10 +359,13 @@ Written as verifiable checks. **DB criteria are the graded core.**
 | D4 | Receipt/agreement printing | **Deferred (non-goal)** | Absent from functional requirements; browser print is the fallback. |
 | D5 | `Rentals.status = 'Overdue'` meaning | **While-out state** | Overdue = still out past `expected_return_date` (system-flipped). On return, status always becomes `Returned`; lateness is recorded via `Late_Penalties`. |
 | D6 | Partial returns | **Not in v1** | A rental's items are returned together, in one transaction; per-line `returned_at` shares a timestamp, per-line condition still recorded individually. |
-| D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. No separate `replacement_value` column; Lost/Total-Loss charges are staff-entered in `Damage_Assessments.charge_to_customer`. |
+| D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** *(amended by D11)* | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. Lost/Total-Loss charges are staff-entered in `Damage_Assessments.charge_to_customer`. **Amended:** the separation of deposit from replacement value stands, but D7's further conclusion that no replacement column was needed did not — see D11. |
 | D8 | Billing day count | **Expected duration, minimum 1 day** | `line_subtotal` = (`rental_date` → `expected_return_date`, min 1 day) × snapshot `daily_rate`, set **at checkout**. Late days monetized only via the late penalty — no double-charging. |
 | D9 | Per-line checkout condition | **Add `Rental_Items.checkout_condition`** | Schema delta **applied** — each line snapshots the condition it left in, for dispute evidence. |
 | D10 | Customer account status | **Add `Customers.is_active` (default 1)** | Schema delta **applied**, plus business rule: block checkout for inactive customers. |
+| D11 | Anchoring the Lost/Total-Loss charge | **Add `Inventory.replacement_cost`** *(amends D7)* | D7 was right that a deposit is not a replacement value, but wrong that the column was therefore unnecessary: a staff-typed loss charge had nothing to anchor to, so "where did ₱50,000 come from?" had no answer on record. `replacement_cost` pre-fills `charge_to_customer` and is staff-overridable; the assessment's `charge_to_customer` remains the snapshot (ADR-0007), so no second snapshot column is needed. Never auto-charged. Schema delta **applied**. |
+| D12 | Balance owed beyond the deposit | **Add `Deposits.uncovered_amount` + `uncovered_status`** | A loss can cost more than the deposit held. The shortfall was computed and shown but never stored, so the money owed vanished on resolution. Recorded on the Deposits row — already the settlement record and 1:1 with the rental — rather than in a new receivable table, keeping 10 domain tables and the ERD unchanged. Give-up: no partial payments, one shortfall per rental. Schema delta **applied**. See the ADR on customer liability beyond the deposit. |
+| D13 | Settling a deposit on a rental still out | **Rental must be closed out first (Returned/Cancelled)** | Reverses the earlier allowance of Forfeiting an `Overdue` rental's deposit. That path was a dead end: units stayed `Rented Out` forever and no assessment could be filed on an unreturned line, so the shop kept the money with no record of what was lost. A customer who never returns is now closed out through the return flow with the missing units marked `Lost`. |
 
 ### Assumptions (proceeding unless corrected)
 - **A1 — Stack.** Follow the project stack spec (Node.js + Express + `mysql2/promise` + React/Vite/Tailwind,

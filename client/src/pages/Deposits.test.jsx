@@ -12,6 +12,7 @@ vi.mock('../api/deposits.js', () => ({
   getDeposit: vi.fn(),
   getDepositSuggestion: vi.fn(),
   resolveDeposit: vi.fn(),
+  settleBalance: vi.fn(),
 }));
 
 const ENUMS = {
@@ -49,7 +50,9 @@ const DEPOSIT_2_DETAIL = {
   deposit_id: 2,
   rental_id: 2,
   customer_name: 'Mark Villanueva',
-  rental_status: 'Overdue',
+  // Returned, not Overdue — a Held deposit can only be resolved once its
+  // rental is closed out (deposits.service.js's RESOLVABLE_RENTAL_STATUSES).
+  rental_status: 'Returned',
   amount: '23000.00',
   status: 'Held',
   refund_amount: null,
@@ -61,11 +64,14 @@ const DEPOSIT_2_DETAIL = {
   actual_return_date: null,
 };
 
+// Zero charges here so this page-level suite's default (Full Refund) stays
+// selectable — the charges>0 blocking rule and the resulting Partial Refund
+// default are covered in DepositResolveModal.test.jsx.
 const SUGGESTION = {
   deposit_amount: '23000.00',
-  penalty_due: '1500.00',
+  penalty_due: '0.00',
   damage_charges: '0.00',
-  suggested_refund: '21500.00',
+  suggested_refund: '23000.00',
   uncovered: '0.00',
 };
 
@@ -131,8 +137,8 @@ describe('Deposits page', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Resolve deposit' })).toBeInTheDocument();
-    expect(within(dialog).getByText('Suggested refund')).toBeInTheDocument();
-    expect(within(dialog).getByText('₱21,500.00')).toBeInTheDocument();
+    const suggestedRow = within(dialog).getByText('Suggested refund').closest('div');
+    expect(within(suggestedRow).getByText('₱23,000.00')).toBeInTheDocument();
   });
 
   it('choosing Full Refund disables the refund input', async () => {
@@ -157,7 +163,7 @@ describe('Deposits page', () => {
     await user.click(within(dialog).getByRole('radio', { name: 'Partial Refund' }));
 
     expect(refundInput).toBeEnabled();
-    expect(refundInput).toHaveValue(21500);
+    expect(refundInput).toHaveValue(23000);
   });
 
   it('submit calls the resolve API with the chosen status', async () => {

@@ -121,7 +121,10 @@ export async function depositSummary(executor, { start, end }) {
        COUNT(*)                            AS deposit_count,
        SUM(d.amount)                       AS total_held_amount,
        SUM(COALESCE(d.refund_amount, 0))   AS total_refunded_amount,
-       SUM(d.amount - COALESCE(d.refund_amount, 0)) AS total_retained_amount
+       SUM(d.amount - COALESCE(d.refund_amount, 0)) AS total_retained_amount,
+       SUM(COALESCE(d.uncovered_amount, 0)) AS total_uncovered_amount,
+       SUM(CASE WHEN d.uncovered_status = 'Outstanding'
+                THEN d.uncovered_amount ELSE 0 END) AS still_outstanding_amount
      FROM Deposits d
      JOIN Rentals r ON r.rental_id = d.rental_id
      WHERE r.rental_date >= ?

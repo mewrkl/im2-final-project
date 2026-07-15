@@ -30,6 +30,16 @@ const EMPTY_FORM = {
   spawnMaintenance: false,
 };
 
+// A charge_to_customer of exactly 0.00 is indistinguishable from "not priced
+// yet" (replacement_cost defaults to 0.00, Inventory.jsx's controller
+// comment) — presenting it as a real prefill would silently under-charge a
+// lost unit. Only a positive replacement_cost is offered as a starting
+// value; staff still type the amount themselves when it's unset.
+function chargeSuggestion(line) {
+  const cost = Number(line?.replacement_cost);
+  return Number.isFinite(cost) && cost > 0 ? String(line.replacement_cost) : '';
+}
+
 /**
  * Record-damage form, or a read-only assessment detail — the mode depends
  * on whether `assessmentId` is supplied. `line` (rental_item_id, serial
@@ -38,12 +48,20 @@ const EMPTY_FORM = {
  */
 export default function DamageModal({ open, onClose, onCreated, line, assessmentId }) {
   const viewMode = assessmentId != null;
+  // A Lost line's severity must be Total Loss — the server 422s otherwise
+  // (damage.service.js) — so the field is forced rather than offering a
+  // choice that can only fail.
+  const isLostLine = line?.return_condition === 'Lost';
 
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
 
   const [form, setForm] = useState(EMPTY_FORM);
+  // Tracks a hand-edit to charge_to_customer so the replacement-cost prefill
+  // (on Lost, or on switching severity to Total Loss) never clobbers a value
+  // staff already typed — mirrors InventoryFormModal's rateTouched.
+  const [chargeTouched, setChargeTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -51,7 +69,12 @@ export default function DamageModal({ open, onClose, onCreated, line, assessment
     if (!open) return undefined;
 
     setFormError('');
-    setForm(EMPTY_FORM);
+    setChargeTouched(false);
+    setForm(
+      isLostLine
+        ? { ...EMPTY_FORM, severity: 'Total Loss', charge_to_customer: chargeSuggestion(line) }
+        : EMPTY_FORM,
+    );
 
     if (!viewMode) return undefined;
 
@@ -74,10 +97,23 @@ export default function DamageModal({ open, onClose, onCreated, line, assessment
     return () => {
       cancelled = true;
     };
-  }, [open, viewMode, assessmentId]);
+  }, [open, viewMode, assessmentId, isLostLine, line]);
 
   function updateField(key, value) {
     setForm((prev) => ({ ...prev, [key]: value }));
+    if (key === 'charge_to_customer') setChargeTouched(true);
+  }
+
+  // Elevating a Damaged line's severity to Total Loss carries the same
+  // replacement-cost anchor as a Lost line — prefill it the same way,
+  // unless staff already hand-typed a charge.
+  function updateSeverity(value) {
+    setForm((prev) => ({
+      ...prev,
+      severity: value,
+      charge_to_customer:
+        value === 'Total Loss' && !chargeTouched ? chargeSuggestion(line) : prev.charge_to_customer,
+    }));
   }
 
   async function handleSubmit(event) {
@@ -179,16 +215,27 @@ export default function DamageModal({ open, onClose, onCreated, line, assessment
             </div>
           )}
 
-          <Field label="Severity" required>
-            <Select
-              enumKey="damageSeverity"
-              placeholder="Select a severity"
-              value={form.severity}
-              onChange={(e) => updateField('severity', e.target.value)}
-              disabled={submitting}
-              required
-            />
-          </Field>
+          {isLostLine ? (
+            <Field label="Severity">
+              <div className="flex items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
+                <StatusBadge value="Total Loss" />
+                <span className="text-xs text-gray-500">
+                  Fixed — a Lost unit is always assessed as a Total Loss.
+                </span>
+              </div>
+            </Field>
+          ) : (
+            <Field label="Severity" required>
+              <Select
+                enumKey="damageSeverity"
+                placeholder="Select a severity"
+                value={form.severity}
+                onChange={(e) => updateSeverity(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </Field>
+          )}
 
           <Field label="Description" required>
             <TextArea
@@ -219,9 +266,13 @@ export default function DamageModal({ open, onClose, onCreated, line, assessment
             </Field>
           </div>
 
-          {line?.return_condition === 'Lost' ? (
+          {isLostLine ? (
             <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
               This unit was Lost and is already Retired — it cannot be sent to maintenance.
+            </p>
+          ) : form.severity === 'Total Loss' ? (
+            <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
+              A Total Loss unit is written off, not repaired — it will be retired instead of sent to maintenance.
             </p>
           ) : (
             <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">

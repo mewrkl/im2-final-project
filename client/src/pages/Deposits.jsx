@@ -54,6 +54,20 @@ const COLUMNS_BASE = (navigate) => [
     header: 'Resolved',
     render: (row) => (row.resolved_at ? formatDate(row.resolved_at) : <span className="text-gray-400">—</span>),
   },
+  {
+    key: 'uncovered_amount',
+    header: 'Balance owed',
+    align: 'right',
+    render: (row) =>
+      row.uncovered_amount !== null && row.uncovered_amount !== undefined ? (
+        <span className="inline-flex items-center gap-2">
+          {formatMoney(row.uncovered_amount)}
+          <StatusBadge value={row.uncovered_status} />
+        </span>
+      ) : (
+        <span className="text-gray-400">—</span>
+      ),
+  },
 ];
 
 export default function Deposits() {

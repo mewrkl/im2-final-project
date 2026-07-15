@@ -265,9 +265,18 @@ separate export or nightly job.
 - **If something breaks live:** reseed and restart is under 2 minutes —
   repeat Act 0, steps 1–4. The seed data alone already contains every
   lifecycle state this script demonstrates (active, overdue, returned
-  on-time, returned late, returned damaged, a lost item, all four deposit
-  resolutions, a waived penalty, and a maintenance history) — worst case,
-  narrate over the seed data instead of the live actions.
+  on-time, returned late, returned damaged, a lost item written off at its
+  replacement cost, a returned rental still awaiting settlement, all four
+  deposit resolutions, a waived penalty, and a maintenance history) — worst
+  case, narrate over the seed data instead of the live actions.
+- **If the panel asks what happens when the loss costs more than the
+  deposit** (the memory card, rental 6): open **Deposits → rental 6**. The
+  card's ₱6,500.00 replacement charge outran the ₱5,000.00 held, so the
+  deposit was forfeited in full and the remaining **₱1,500.00 is recorded as
+  Outstanding** against the customer — settled later as *Paid* or *Written
+  Off*. The Deposit Summary report totals it under **Still owed**. The point
+  to make: the refund floors at zero, so the balance is recorded as its own
+  fact rather than as a negative refund, and it does not vanish.
 - **After any rehearsal or the real demo:** reseed the database again
   (Act 0, step 2) to restore the canonical state before the next run —
   since the database already exists at this point, that reseed only needs

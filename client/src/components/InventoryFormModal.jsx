@@ -17,6 +17,7 @@ const EMPTY_FORM = {
   brand: '',
   daily_rate: '',
   deposit_amount: '',
+  replacement_cost: '',
   condition_notes: '',
   acquired_date: '',
 };
@@ -51,6 +52,7 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
         brand: initialValues.brand ?? '',
         daily_rate: String(initialValues.daily_rate),
         deposit_amount: String(initialValues.deposit_amount),
+        replacement_cost: String(initialValues.replacement_cost ?? '0.00'),
         condition_notes: initialValues.condition_notes ?? '',
         acquired_date: initialValues.acquired_date ?? '',
       });
@@ -104,6 +106,15 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
     if (form.deposit_amount.trim() === '' || Number.isNaN(deposit) || deposit < 0) {
       errors.deposit_amount = 'Enter a non-negative amount.';
     }
+
+    // Optional — an unset replacement cost defaults to 0.00 server-side
+    // (not yet priced), but a value staff DID type must still be sane.
+    if (form.replacement_cost.trim() !== '') {
+      const replacement = Number(form.replacement_cost);
+      if (Number.isNaN(replacement) || replacement < 0) {
+        errors.replacement_cost = 'Enter a non-negative amount.';
+      }
+    }
     return errors;
   }
 
@@ -121,6 +132,7 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       brand: form.brand.trim(),
       daily_rate: Number(form.daily_rate),
       deposit_amount: Number(form.deposit_amount),
+      replacement_cost: form.replacement_cost.trim() === '' ? 0 : Number(form.replacement_cost),
       condition_notes: form.condition_notes.trim(),
       acquired_date: form.acquired_date || '',
     };
@@ -214,6 +226,23 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
               disabled={submitting}
             />
           </Field>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Field label="Replacement cost" error={fieldErrors.replacement_cost}>
+            <TextInput
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="0.00"
+              value={form.replacement_cost}
+              onChange={(e) => updateField('replacement_cost', e.target.value)}
+              disabled={submitting}
+            />
+          </Field>
+          <p className="text-xs text-gray-500">
+            What replacing this unit costs if it's lost — separate from the customer's refundable Deposit above.
+          </p>
         </div>
 
         <Field label="Condition notes" error={fieldErrors.condition_notes}>

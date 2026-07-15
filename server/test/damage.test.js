@@ -35,11 +35,22 @@ beforeAll(async () => {
   const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
   expect(res.status).toBe(200);
 
-  const names = ['nonspawn', 'spawn', 'rentedout', 'lost', 'stillout', 'good'];
+  const names = [
+    'nonspawn',
+    'spawn',
+    'rentedout',
+    'lost',
+    'stillout',
+    'good',
+    'lostwrongseverity',
+    'totallossdamaged',
+    'totallossspawn',
+    'settled',
+  ];
   for (const name of names) {
     const [result] = await pool.query(
-      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
-       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, 500.00, '2026-01-01')`,
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
+       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, 500.00, 2500.00, '2026-01-01')`,
       [`DAMAGE-TEST-${name}-${Date.now()}`]
     );
     UNIT_IDS[name] = result.insertId;
@@ -101,6 +112,12 @@ async function freshReturnedLine(unitKey, returnCondition) {
 async function unitAvailability(inventoryId) {
   const [rows] = await pool.query('SELECT availability FROM Inventory WHERE inventory_id = ?', [inventoryId]);
   return rows[0]?.availability;
+}
+
+/** The 1:1 deposit created by this rental's checkout. */
+async function depositIdFor(rentalId) {
+  const [rows] = await pool.query('SELECT deposit_id FROM Deposits WHERE rental_id = ?', [rentalId]);
+  return rows[0].deposit_id;
 }
 
 describe('damage endpoints require auth', () => {
@@ -246,6 +263,85 @@ describe('POST /api/damage', () => {
     createdAssessmentIds.push(nonSpawn.body.assessment_id);
     expect(nonSpawn.body.maintenance_id).toBeNull();
     expect(await unitAvailability(UNIT_IDS.lost)).toBe('Retired');
+  });
+
+  it("a Lost line assessed anything but 'Total Loss' -> 422, nothing written", async () => {
+    const { rentalItemId } = await freshReturnedLine('lostwrongseverity', 'Lost');
+
+    const res = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Minor',
+      description: 'A unit that never came back cannot be a minor problem',
+      charge_to_customer: 100,
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toMatch(/Total Loss/);
+
+    const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+      rentalItemId,
+    ]);
+    expect(rows[0].n).toBe(0);
+  });
+
+  it("a Damaged line assessed 'Total Loss' retires the unit — beyond repair never goes back on the shelf", async () => {
+    // The converse of the rule above: an item CAN come back and still be
+    // written off. Before this rule such a unit went straight to Available.
+    const { rentalItemId } = await freshReturnedLine('totallossdamaged', 'Damaged');
+    expect(await unitAvailability(UNIT_IDS.totallossdamaged)).toBe('Available');
+
+    const res = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Total Loss',
+      description: 'Water damage through the mount; beyond economical repair',
+      charge_to_customer: 2500,
+    });
+    expect(res.status).toBe(201);
+    createdAssessmentIds.push(res.body.assessment_id);
+    expect(await unitAvailability(UNIT_IDS.totallossdamaged)).toBe('Retired');
+  });
+
+  it("'Total Loss' + spawnMaintenance -> 409, and the unit is not retired by the rejected call", async () => {
+    const { rentalItemId } = await freshReturnedLine('totallossspawn', 'Damaged');
+
+    const res = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Total Loss',
+      description: 'Written off, so there is nothing to repair',
+      spawnMaintenance: true,
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/written off, not repaired/i);
+
+    // Atomicity: the whole transaction rolled back, so the retire never landed.
+    expect(await unitAvailability(UNIT_IDS.totallossspawn)).toBe('Available');
+    const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+      rentalItemId,
+    ]);
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('an assessment on a rental whose deposit is already settled -> 409, nothing written', async () => {
+    // The shortfall is snapshotted at resolution, so a charge arriving after
+    // it could never reach the refund or the balance owed.
+    const { rentalId, rentalItemId } = await freshReturnedLine('settled', 'Damaged');
+    const resolve = await agent
+      .post(`/api/deposits/${(await depositIdFor(rentalId))}/resolve`)
+      .send({ status: 'Full Refund', method: 'Cash' });
+    expect(resolve.status).toBe(200);
+
+    const res = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Minor',
+      description: 'Scuff noticed after the money was already handed back',
+      charge_to_customer: 250,
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/already settled/i);
+
+    const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+      rentalItemId,
+    ]);
+    expect(rows[0].n).toBe(0);
   });
 
   describe('validation', () => {

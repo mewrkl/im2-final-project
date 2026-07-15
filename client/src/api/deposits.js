@@ -21,3 +21,8 @@ export function getDepositSuggestion(id) {
 export function resolveDeposit(id, payload) {
   return apiFetch(`/deposits/${id}/resolve`, { method: 'POST', body: payload });
 }
+
+/** Settle a resolved deposit's uncovered balance: { uncovered_status: 'Paid' | 'Written Off' }. */
+export function settleBalance(id, payload) {
+  return apiFetch(`/deposits/${id}/settle-balance`, { method: 'POST', body: payload });
+}

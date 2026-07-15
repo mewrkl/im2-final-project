@@ -30,6 +30,16 @@ const LOST_LINE = {
   brand: 'SanDisk',
   model: 'Extreme Pro 128GB CFexpress',
   return_condition: 'Lost',
+  replacement_cost: '9500.00',
+};
+
+const LOST_LINE_UNPRICED = {
+  rental_item_id: 9,
+  serial_number: 'SDCF128-014',
+  brand: 'SanDisk',
+  model: 'Extreme Pro 128GB CFexpress',
+  return_condition: 'Lost',
+  replacement_cost: '0.00',
 };
 
 function renderModal(props) {
@@ -101,6 +111,67 @@ describe('DamageModal — record damage (create mode)', () => {
     await user.click(screen.getByRole('button', { name: 'Record damage' }));
 
     expect(await screen.findByText('This line already has a damage assessment')).toBeInTheDocument();
+  });
+});
+
+describe('DamageModal — Total Loss forcing and replacement-cost prefill', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('a Lost line has no Severity dropdown — it is fixed to Total Loss', () => {
+    renderModal({ line: LOST_LINE });
+    expect(screen.queryByLabelText(/Severity/)).not.toBeInTheDocument();
+    // Two "Total Loss" occurrences would be ambiguous; scope to the fixed badge.
+    expect(screen.getByText(/Fixed — a Lost unit/)).toBeInTheDocument();
+  });
+
+  it('prefills Charge to customer from the line\'s replacement_cost on a Lost line', () => {
+    renderModal({ line: LOST_LINE });
+    expect(screen.getByLabelText('Charge to customer')).toHaveValue(9500);
+  });
+
+  it('does NOT prefill a 0.00 replacement_cost — leaves the charge blank', () => {
+    renderModal({ line: LOST_LINE_UNPRICED });
+    expect(screen.getByLabelText('Charge to customer')).toHaveValue(null);
+  });
+
+  it('submits severity Total Loss for a Lost line without any manual selection', async () => {
+    const user = userEvent.setup();
+    damageApi.createDamage.mockResolvedValue({ assessment_id: 50 });
+    renderModal({ line: LOST_LINE });
+
+    await user.type(screen.getByLabelText(/Description/), 'Never returned');
+    await user.click(screen.getByRole('button', { name: 'Record damage' }));
+
+    await waitFor(() =>
+      expect(damageApi.createDamage).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'Total Loss', charge_to_customer: 9500 }),
+      ),
+    );
+  });
+
+  it('switching a Damaged line\'s severity to Total Loss prefills the charge and swaps the maintenance checkbox for a hint', async () => {
+    const user = userEvent.setup();
+    renderModal({ line: { ...DAMAGED_LINE, replacement_cost: '12000.00' } });
+
+    expect(screen.getByRole('checkbox', { name: 'Send unit to maintenance' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/Severity/), 'Total Loss');
+
+    expect(screen.getByLabelText('Charge to customer')).toHaveValue(12000);
+    expect(screen.queryByRole('checkbox', { name: 'Send unit to maintenance' })).not.toBeInTheDocument();
+    expect(screen.getByText(/written off, not repaired/)).toBeInTheDocument();
+  });
+
+  it('a hand-typed charge survives switching severity to Total Loss', async () => {
+    const user = userEvent.setup();
+    renderModal({ line: { ...DAMAGED_LINE, replacement_cost: '12000.00' } });
+
+    await user.type(screen.getByLabelText('Charge to customer'), '750');
+    await user.selectOptions(screen.getByLabelText(/Severity/), 'Total Loss');
+
+    expect(screen.getByLabelText('Charge to customer')).toHaveValue(750);
   });
 });
 

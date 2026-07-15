@@ -43,6 +43,16 @@ function validateFields(body) {
   const deposit_amount = money(body.deposit_amount, 'deposit_amount');
   const condition_notes = trimmedOrNull(body.condition_notes, 'condition_notes', 255);
 
+  // Optional, mirroring the column's DEFAULT 0.00: a unit whose replacement
+  // cost the shop has not priced yet is still a valid unit, and 0 reads as "no
+  // anchor recorded" — staff then type the Lost charge themselves, exactly as
+  // before this column existed. Like every other field here, PUT replaces it
+  // wholesale, so an omitted value resets it.
+  let replacement_cost = 0;
+  if (body.replacement_cost !== undefined && body.replacement_cost !== null && body.replacement_cost !== '') {
+    replacement_cost = money(body.replacement_cost, 'replacement_cost');
+  }
+
   let acquired_date = null;
   if (body.acquired_date !== undefined && body.acquired_date !== null && body.acquired_date !== '') {
     acquired_date = dateString(body.acquired_date, 'acquired_date');
@@ -55,6 +65,7 @@ function validateFields(body) {
     brand,
     daily_rate,
     deposit_amount,
+    replacement_cost,
     condition_notes,
     acquired_date,
   };

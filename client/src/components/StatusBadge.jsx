@@ -12,6 +12,7 @@ const TONE_BY_VALUE = {
   Completed: 'green',
   Resolved: 'green',
   Good: 'green',
+  Paid: 'green',
   // amber
   'Rented Out': 'amber',
   Held: 'amber',
@@ -22,6 +23,7 @@ const TONE_BY_VALUE = {
   Damaged: 'amber',
   Minor: 'amber',
   Moderate: 'amber',
+  Outstanding: 'amber',
   // red
   Overdue: 'red',
   Forfeited: 'red',
@@ -35,6 +37,7 @@ const TONE_BY_VALUE = {
   Waived: 'gray',
   'Under Maintenance': 'gray',
   Inactive: 'gray',
+  'Written Off': 'gray',
 };
 
 const ROLE_TONE = {

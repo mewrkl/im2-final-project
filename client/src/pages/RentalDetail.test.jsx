@@ -24,6 +24,7 @@ vi.mock('../api/deposits.js', () => ({
   getDeposit: vi.fn(),
   getDepositSuggestion: vi.fn(),
   resolveDeposit: vi.fn(),
+  settleBalance: vi.fn(),
 }));
 vi.mock('../api/penalties.js', () => ({
   getPenalty: vi.fn(),

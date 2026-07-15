@@ -5,7 +5,7 @@ import app from '../src/app.js';
 import pool from '../src/db/pool.js';
 import sessionStore from '../src/shared/sessionStore.js';
 
-// Literal copy of the 11 enum arrays (NOT imported from shared/enums.js) —
+// Literal copy of the 12 enum arrays (NOT imported from shared/enums.js) —
 // intentional duplication so this test pins the byte-exact wire values.
 // manualAvailabilityTargets is a derived business subset, not
 // a DB ENUM, but it rides the same payload — see shared/enums.js.
@@ -16,6 +16,7 @@ const EXPECTED_ENUMS = {
   returnCondition: ['Good', 'Damaged', 'Lost'],
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],
+  uncoveredStatus: ['Outstanding', 'Paid', 'Written Off'],
   damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
   maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],

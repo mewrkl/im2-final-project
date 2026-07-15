@@ -10,6 +10,7 @@ const raw = {
   returnCondition: ['Good', 'Damaged', 'Lost'],
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],
+  uncoveredStatus: ['Outstanding', 'Paid', 'Written Off'],
   damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
   maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],

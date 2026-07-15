@@ -4,8 +4,8 @@
 
 const EXPOSED_COLUMNS = `
   i.inventory_id, i.category_id, c.name AS category_name, i.serial_number,
-  i.model, i.brand, i.daily_rate, i.deposit_amount, i.availability,
-  i.condition_notes, i.acquired_date, i.created_at, i.updated_at
+  i.model, i.brand, i.daily_rate, i.deposit_amount, i.replacement_cost,
+  i.availability, i.condition_notes, i.acquired_date, i.created_at, i.updated_at
 `;
 
 const BASE_JOIN = `
@@ -100,8 +100,8 @@ export async function create(executor, data) {
   const [result] = await executor.query(
     `INSERT INTO Inventory
        (category_id, serial_number, model, brand, daily_rate, deposit_amount,
-        condition_notes, acquired_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        replacement_cost, condition_notes, acquired_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.category_id,
       data.serial_number,
@@ -109,6 +109,7 @@ export async function create(executor, data) {
       data.brand,
       data.daily_rate,
       data.deposit_amount,
+      data.replacement_cost,
       data.condition_notes,
       data.acquired_date,
     ]
@@ -125,7 +126,8 @@ export async function update(executor, id, data) {
   const [result] = await executor.query(
     `UPDATE Inventory
         SET category_id = ?, serial_number = ?, model = ?, brand = ?,
-            daily_rate = ?, deposit_amount = ?, condition_notes = ?, acquired_date = ?
+            daily_rate = ?, deposit_amount = ?, replacement_cost = ?,
+            condition_notes = ?, acquired_date = ?
       WHERE inventory_id = ?`,
     [
       data.category_id,
@@ -134,6 +136,7 @@ export async function update(executor, id, data) {
       data.brand,
       data.daily_rate,
       data.deposit_amount,
+      data.replacement_cost,
       data.condition_notes,
       data.acquired_date,
       id,

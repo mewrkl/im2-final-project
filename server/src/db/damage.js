@@ -53,17 +53,39 @@ export async function findByRentalItem(executor, rentalItemId) {
 
 /**
  * Locks the line (POST step 1) — only the columns the eligibility checks
- * need. Returns undefined when no such line exists.
+ * need. Single-table on purpose: a JOIN here would drag the joined rows into
+ * the same X-lock. Returns undefined when no such line exists.
  */
 export async function lockRentalItem(executor, rentalItemId) {
   const [rows] = await executor.query(
-    `SELECT rental_item_id, returned_at, return_condition, inventory_id
+    `SELECT rental_item_id, rental_id, returned_at, return_condition, inventory_id
        FROM Rental_Items
       WHERE rental_item_id = ?
       FOR UPDATE`,
     [rentalItemId]
   );
   return rows[0];
+}
+
+/**
+ * Lost lines on a rental that carry no assessment. A Lost unit leaves the
+ * shop's hands for good, so the charge for it is not optional — the deposit
+ * cannot be settled until every Lost line says what it cost (services/
+ * deposits.service.js). Returns [] when the rental is clean.
+ */
+export async function listUnassessedLostLines(executor, rentalId) {
+  const [rows] = await executor.query(
+    `SELECT ri.rental_item_id, i.serial_number
+       FROM Rental_Items ri
+       JOIN Inventory i ON i.inventory_id = ri.inventory_id
+       LEFT JOIN Damage_Assessments da ON da.rental_item_id = ri.rental_item_id
+      WHERE ri.rental_id = ?
+        AND ri.return_condition = 'Lost'
+        AND da.assessment_id IS NULL
+      ORDER BY ri.rental_item_id`,
+    [rentalId]
+  );
+  return rows;
 }
 
 /** Inserts a new assessment; assessed_at defaults to CURRENT_TIMESTAMP (ADR-0006). Returns insertId. */
@@ -80,4 +102,11 @@ export async function insertAssessment(
   return result.insertId;
 }
 
-export default { getById, listByRentalItem, findByRentalItem, lockRentalItem, insertAssessment };
+export default {
+  getById,
+  listByRentalItem,
+  findByRentalItem,
+  lockRentalItem,
+  listUnassessedLostLines,
+  insertAssessment,
+};

@@ -159,7 +159,8 @@ export async function listItems(executor, rentalId) {
   const [rows] = await executor.query(
     `SELECT ri.rental_item_id, ri.inventory_id, i.serial_number, i.brand, i.model,
             ec.name AS category_name, ri.daily_rate, ri.line_subtotal,
-            ri.checkout_condition, ri.returned_at, ri.return_condition
+            ri.checkout_condition, ri.returned_at, ri.return_condition,
+            i.replacement_cost
        FROM Rental_Items ri
        JOIN Inventory i ON i.inventory_id = ri.inventory_id
        JOIN Equipment_Categories ec ON ec.category_id = i.category_id
@@ -173,7 +174,8 @@ export async function listItems(executor, rentalId) {
 /** The 1:1 deposit row for a rental, or undefined if none exists. */
 export async function getDeposit(executor, rentalId) {
   const [rows] = await executor.query(
-    `SELECT deposit_id, rental_id, amount, status, refund_amount, method, resolved_at, notes
+    `SELECT deposit_id, rental_id, amount, status, refund_amount, method, resolved_at,
+            uncovered_amount, uncovered_status, notes
        FROM Deposits
       WHERE rental_id = ?`,
     [rentalId]

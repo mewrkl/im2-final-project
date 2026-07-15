@@ -1,5 +1,6 @@
 import pool from '../db/pool.js';
 import * as damageDb from '../db/damage.js';
+import * as depositsDb from '../db/deposits.js';
 import * as maintenanceDb from '../db/maintenance.js';
 import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
@@ -120,18 +121,56 @@ export async function create(sessionUser, payload = {}) {
       throw new AppError(409, 'Line was returned Good — an assessment on it would contradict the recorded condition');
     }
 
+    // The deposit's shortfall is snapshotted when it resolves, so a charge
+    // filed afterwards would never reach the refund or the balance owed — it
+    // would silently make that settlement a lie. Settle last, or not at all.
+    //
+    // The X-lock is what makes this a real guard rather than a hopeful one: a
+    // plain read let this check and a concurrent resolution pass each other,
+    // and the charge inserted here landed after that resolution had already
+    // computed its shortfall. Lock order is Rental_Items -> Deposits (the line
+    // above, then this), matching deposits.service.js, which locks only
+    // Deposits.
+    const deposit = await depositsDb.lockByRentalId(conn, line.rental_id);
+    if (deposit && deposit.status !== 'Held') {
+      throw new AppError(
+        409,
+        "This rental's deposit is already settled — a charge recorded now could not be deducted from it"
+      );
+    }
+
+    // A unit that never came back cannot be anything but a total loss; any
+    // lesser severity would contradict the condition the return recorded. The
+    // converse is deliberately allowed: an item can come back Damaged and still
+    // be beyond repair.
+    if (line.return_condition === 'Lost' && severity !== 'Total Loss') {
+      throw new AppError(422, "Line was returned Lost — its severity must be 'Total Loss'");
+    }
+
     const duplicate = await damageDb.findByRentalItem(conn, rentalItemId);
     if (duplicate) {
       throw new AppError(409, 'This line already has a damage assessment');
     }
 
-    if (spawnMaintenance) {
-      const [unit] = await inventoryDb.lockByIds(conn, [line.inventory_id]);
+    // Both a maintenance booking and a Total Loss write-off turn on the unit's
+    // current state, so lock it once for either.
+    let unit = null;
+    if (spawnMaintenance || severity === 'Total Loss') {
+      [unit] = await inventoryDb.lockByIds(conn, [line.inventory_id]);
       if (!unit) {
         throw new AppError(404, 'Unit not found');
       }
       if (unit.availability === 'Rented Out') {
         throw new AppError(409, 'Unit is Rented Out — it was re-rented before this damage was recorded');
+      }
+    }
+
+    if (spawnMaintenance) {
+      // Checked before the Retired branch: on a Lost line the unit is already
+      // Retired, and "cannot be sent to maintenance" would explain the symptom
+      // rather than the reason.
+      if (severity === 'Total Loss') {
+        throw new AppError(409, 'A Total Loss unit is written off, not repaired — it cannot be sent to maintenance');
       }
       if (unit.availability === 'Retired') {
         throw new AppError(409, 'Unit is Retired — it cannot be sent to maintenance');
@@ -146,6 +185,16 @@ export async function create(sessionUser, payload = {}) {
       repairCost,
       chargeToCustomer,
     });
+
+    // A Total Loss is the end of the unit's working life, so it leaves the
+    // rentable pool here. Lost lines arrive already Retired (the return flow
+    // did it) — this catches the other road to a write-off: an item that came
+    // back Damaged but beyond repair, which until now went straight back to
+    // Available. A unit sitting 'Under Maintenance' retires too; the guard in
+    // revertFromMaintenance means completing its open log can never resurrect it.
+    if (severity === 'Total Loss' && unit.availability !== 'Retired') {
+      await inventoryDb.setAvailability(conn, line.inventory_id, 'Retired');
+    }
 
     if (spawnMaintenance) {
       // Spawned-log fields are derived, not client-supplied (decision 5):

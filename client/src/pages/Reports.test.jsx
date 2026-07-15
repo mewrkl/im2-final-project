@@ -58,8 +58,11 @@ const UTILIZATION_DATA = {
 };
 
 const DEPOSIT_ROWS = [
-  { status: 'Held', deposit_count: 2, total_held_amount: '3000.00', total_refunded_amount: '0.00', total_retained_amount: '0.00' },
-  { status: 'Full Refund', deposit_count: 1, total_held_amount: '0.00', total_refunded_amount: '1500.00', total_retained_amount: '0.00' },
+  { status: 'Held', deposit_count: 2, total_held_amount: '3000.00', total_refunded_amount: '0.00', total_retained_amount: '0.00', total_uncovered_amount: '0.00', still_outstanding_amount: '0.00' },
+  { status: 'Full Refund', deposit_count: 1, total_held_amount: '0.00', total_refunded_amount: '1500.00', total_retained_amount: '0.00', total_uncovered_amount: '0.00', still_outstanding_amount: '0.00' },
+  // A Forfeited deposit that still left a balance owed — the case the two new
+  // columns exist for.
+  { status: 'Forfeited', deposit_count: 1, total_held_amount: '5000.00', total_refunded_amount: '0.00', total_retained_amount: '5000.00', total_uncovered_amount: '1500.00', still_outstanding_amount: '1500.00' },
 ];
 
 const MAINTENANCE_DATA = {

@@ -175,6 +175,10 @@ const DEPOSIT_COLUMNS = [
   { key: 'total_held_amount', header: 'Held', align: 'right', render: (row) => formatMoney(row.total_held_amount) },
   { key: 'total_refunded_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.total_refunded_amount) },
   { key: 'total_retained_amount', header: 'Retained', align: 'right', render: (row) => formatMoney(row.total_retained_amount) },
+  // What the deposit could not cover. 'Still owed' is the actionable half —
+  // uncovered balances not yet paid or written off.
+  { key: 'total_uncovered_amount', header: 'Uncovered', align: 'right', render: (row) => formatMoney(row.total_uncovered_amount) },
+  { key: 'still_outstanding_amount', header: 'Still owed', align: 'right', render: (row) => formatMoney(row.still_outstanding_amount) },
 ];
 
 function DepositSummaryView({ rows }) {
@@ -187,16 +191,18 @@ function DepositSummaryView({ rows }) {
       held: acc.held + Number(row.total_held_amount),
       refunded: acc.refunded + Number(row.total_refunded_amount),
       retained: acc.retained + Number(row.total_retained_amount),
+      stillOwed: acc.stillOwed + Number(row.still_outstanding_amount ?? 0),
     }),
-    { count: 0, held: 0, refunded: 0, retained: 0 },
+    { count: 0, held: 0, refunded: 0, retained: 0, stillOwed: 0 },
   );
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <StatTile label="Deposits" value={totals.count} />
         <StatTile label="Total held" value={formatMoney(totals.held)} />
         <StatTile label="Total refunded" value={formatMoney(totals.refunded)} />
         <StatTile label="Total retained" value={formatMoney(totals.retained)} />
+        <StatTile label="Still owed" value={formatMoney(totals.stillOwed)} />
       </div>
       <Table columns={DEPOSIT_COLUMNS} rows={rows} rowKey="status" />
     </div>

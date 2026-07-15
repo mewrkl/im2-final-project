@@ -1,0 +1,220 @@
+import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import DepositResolveModal from './DepositResolveModal.jsx';
+import * as depositsApi from '../api/deposits.js';
+import { ApiError } from '../api/client.js';
+import { EnumsContext } from '../context/EnumsContext.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
+
+vi.mock('../api/deposits.js', () => ({
+  getDeposit: vi.fn(),
+  getDepositSuggestion: vi.fn(),
+  resolveDeposit: vi.fn(),
+  settleBalance: vi.fn(),
+}));
+
+const ENUMS = {
+  depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
+  depositMethod: ['Cash', 'GCash'],
+};
+
+// A Held deposit whose rental carries a penalty — chargesTotal > 0, so a
+// Full Refund would 422 server-side.
+const HELD_WITH_CHARGES = {
+  deposit_id: 7,
+  rental_id: 7,
+  customer_name: 'Liza Domingo',
+  rental_status: 'Returned',
+  amount: '23000.00',
+  status: 'Held',
+  refund_amount: null,
+  method: null,
+  resolved_at: null,
+  notes: null,
+  uncovered_amount: null,
+  uncovered_status: null,
+};
+
+const SUGGESTION_WITH_CHARGES = {
+  deposit_amount: '23000.00',
+  penalty_due: '1500.00',
+  damage_charges: '0.00',
+  suggested_refund: '21500.00',
+  uncovered: '0.00',
+};
+
+// A resolved deposit that still has an Outstanding shortfall — the shape
+// that shows the settle (Mark paid / Write off) actions.
+const RESOLVED_WITH_BALANCE = {
+  deposit_id: 8,
+  rental_id: 8,
+  customer_name: 'Rico Alonzo',
+  rental_status: 'Returned',
+  amount: '5000.00',
+  status: 'Forfeited',
+  refund_amount: '0.00',
+  method: null,
+  resolved_at: '2026-07-10 10:00:00',
+  notes: null,
+  uncovered_amount: '3200.00',
+  uncovered_status: 'Outstanding',
+};
+
+const SUGGESTION_FOR_RESOLVED = {
+  deposit_amount: '5000.00',
+  penalty_due: '0.00',
+  damage_charges: '8200.00',
+  suggested_refund: '0.00',
+  uncovered: '3200.00',
+};
+
+function renderModal(props) {
+  return render(
+    <MemoryRouter>
+      <ToastProvider>
+        <EnumsContext.Provider value={ENUMS}>
+          <DepositResolveModal open onClose={() => {}} {...props} />
+        </EnumsContext.Provider>
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('DepositResolveModal — a Lost unit that has not been priced', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    depositsApi.getDeposit.mockResolvedValue({ ...HELD_WITH_CHARGES, amount: '3000.00' });
+    // The trap: charges read 0.00 *because* the loss has not been priced, so a
+    // Full Refund of the whole 3,000.00 looks reasonable — and 422s.
+    depositsApi.getDepositSuggestion.mockResolvedValue({
+      deposit_amount: '3000.00',
+      penalty_due: '0.00',
+      damage_charges: '0.00',
+      suggested_refund: '3000.00',
+      uncovered: '0.00',
+      unassessed_lost_serials: ['NK-Z6M3-003'],
+    });
+  });
+
+  it('replaces the refund form with the missing step, naming the unit', async () => {
+    renderModal({ depositId: 7 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Record the loss first');
+
+    expect(within(dialog).getByText(/NK-Z6M3-003/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('radio', { name: 'Full Refund' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument();
+  });
+
+  it('cannot resolve at all while a loss is unpriced', async () => {
+    renderModal({ depositId: 7 });
+    await screen.findByText('Record the loss first');
+    expect(depositsApi.resolveDeposit).not.toHaveBeenCalled();
+  });
+});
+
+describe('DepositResolveModal — Full Refund blocked by outstanding charges', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    depositsApi.getDeposit.mockResolvedValue(HELD_WITH_CHARGES);
+    depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION_WITH_CHARGES);
+  });
+
+  it('disables the Full Refund option and defaults to Partial Refund, with the reason explained', async () => {
+    renderModal({ depositId: 7 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+
+    const fullRefundRadio = within(dialog).getByRole('radio', { name: 'Full Refund' });
+    expect(fullRefundRadio).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Partial Refund' })).toBeChecked();
+    expect(within(dialog).getByText(/Full Refund is unavailable/)).toBeInTheDocument();
+  });
+
+  it('never calls resolveDeposit with Full Refund when charges are outstanding', async () => {
+    const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...HELD_WITH_CHARGES, status: 'Partial Refund' });
+    renderModal({ depositId: 7 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalled());
+    expect(depositsApi.resolveDeposit.mock.calls[0][1].status).not.toBe('Full Refund');
+  });
+});
+
+describe('DepositResolveModal — settling an outstanding balance', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    depositsApi.getDeposit.mockResolvedValue(RESOLVED_WITH_BALANCE);
+    depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION_FOR_RESOLVED);
+  });
+
+  it('shows the recorded balance and status once resolved', async () => {
+    renderModal({ depositId: 8 });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Outstanding balance')).toBeInTheDocument();
+    expect(within(dialog).getByText(/still owes/)).toBeInTheDocument();
+    expect(within(dialog).getByText('₱3,200.00')).toBeInTheDocument();
+  });
+
+  it('"Mark paid" calls settleBalance directly, no confirm pane', async () => {
+    const user = userEvent.setup();
+    const onResolved = vi.fn();
+    depositsApi.settleBalance.mockResolvedValue({ ...RESOLVED_WITH_BALANCE, uncovered_status: 'Paid' });
+    renderModal({ depositId: 8, onResolved });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+
+    await waitFor(() => expect(depositsApi.settleBalance).toHaveBeenCalledWith(8, { uncovered_status: 'Paid' }));
+    expect(onResolved).toHaveBeenCalled();
+  });
+
+  it('"Write off" requires a confirm step naming the forgiven amount before settleBalance is called', async () => {
+    const user = userEvent.setup();
+    const onResolved = vi.fn();
+    depositsApi.settleBalance.mockResolvedValue({ ...RESOLVED_WITH_BALANCE, uncovered_status: 'Written Off' });
+    renderModal({ depositId: 8, onResolved });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.click(within(dialog).getByRole('button', { name: 'Write off' }));
+
+    expect(depositsApi.settleBalance).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/forgiven/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/3,200.00/).length).toBeGreaterThan(0);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    expect(within(dialog).queryByText(/forgiven/)).not.toBeInTheDocument();
+    expect(depositsApi.settleBalance).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Write off' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm write-off' }));
+
+    await waitFor(() =>
+      expect(depositsApi.settleBalance).toHaveBeenCalledWith(8, { uncovered_status: 'Written Off' }),
+    );
+    expect(onResolved).toHaveBeenCalled();
+  });
+
+  it('a settle failure surfaces inline, never silently', async () => {
+    const user = userEvent.setup();
+    depositsApi.settleBalance.mockRejectedValue(new ApiError(409, 'This balance is already Paid'));
+    renderModal({ depositId: 8 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+
+    expect(await within(dialog).findByText('This balance is already Paid')).toBeInTheDocument();
+  });
+});

@@ -35,9 +35,10 @@ One row per physical, serialized equipment unit — the core asset ledger.
 | serial_number | VARCHAR(100) | NO | — | UNIQUE (`uq_inventory_serial`), NOT NULL | Physical serial; prevents double-tracking the same unit |
 | model | VARCHAR(150) | NO | — | — | Model name |
 | brand | VARCHAR(100) | YES | NULL | — | Manufacturer |
-| daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Per-day rental rate for this specific unit |
-| deposit_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Per-unit security deposit (D7 — no separate "replacement value" column) |
-| availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules |
+| daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_rate`) | Per-day rental rate for this specific unit |
+| deposit_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_deposit`) | Per-unit security deposit (D7) — refundable, and deliberately distinct from `replacement_cost` |
+| replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Anchors the charge staff record in `Damage_Assessments.charge_to_customer` when a unit is Lost or written off as a Total Loss; never auto-charged. Typically far above `deposit_amount` — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
+| availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules; a Lost line or a Total Loss assessment retires the unit |
 | condition_notes | VARCHAR(255) | YES | NULL | — | Current stored condition summary |
 | acquired_date | DATE | YES | NULL | — | Date unit entered inventory |
 | created_at / updated_at | DATETIME | NO | CURRENT_TIMESTAMP | `updated_at` auto-updates | Audit timestamps |
@@ -117,17 +118,22 @@ Line items — one serialized unit per line; composition child of Rentals.
 ---
 
 ## 7. Deposits
-Security deposit, 1:1 with a rental.
+Security deposit, 1:1 with a rental — and the rental's **settlement record**: what the
+shop gives back (`status` / `refund_amount` / `method`) and, when the charges outrun the
+deposit, what the customer still owes (`uncovered_amount` / `uncovered_status`). Those
+are two sides of one settlement event, written together in the same resolution.
 
 | Column | Type | Null | Default | Constraints / FK | Meaning |
 |---|---|---|---|---|---|
 | deposit_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
 | rental_id | INT | NO | — | FK → Rentals, `ON DELETE RESTRICT`; UNIQUE (`uq_deposit_rental`) | 1:1 with the rental; RESTRICT protects a financial record from disappearing with its parent |
 | amount | DECIMAL(10,2) | NO | — | CHECK >= 0 | D7: auto-computed as the sum of the rented units' `deposit_amount`s, staff-overridable at checkout |
-| status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state on return |
-| refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it |
+| status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state once the rental is closed out (Returned/Cancelled) |
+| refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) (`chk_deposit_refund`) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it. Floored at 0 — a refund can never go negative, so a shortfall is recorded separately rather than as a negative refund |
 | method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected/refunded |
 | resolved_at | DATETIME | YES | NULL | — | Timestamp of resolution |
+| uncovered_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or > 0 (`chk_deposit_uncovered`); paired with `uncovered_status` (`chk_deposit_uncovered_pair`) | The balance the customer still owes when penalty + damage charges exceed the deposit: `charges − (amount − refund_amount)`, floored at 0. Snapshotted at resolution and never recomputed (ADR-0007) — it records what was owed at settlement, keyed off the refund staff actually chose rather than the suggestion. NULL is the only representation of "nothing owed"; `> 0` exists so a meaningless 0.00 balance cannot be stored |
+| uncovered_status | ENUM('Outstanding','Paid','Written Off') | YES | NULL | Paired with `uncovered_amount` (`chk_deposit_uncovered_pair`) | Where that balance stands. Set to 'Outstanding' at resolution, then moved once via `POST /api/deposits/:id/settle-balance`. NULL if and only if `uncovered_amount` is NULL — the paired CHECK refuses a half-populated row in either direction, including half-*clearing* one |
 | notes | VARCHAR(255) | YES | NULL | — | Resolution notes, e.g. override rationale |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
 

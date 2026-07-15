@@ -26,10 +26,12 @@ const RETURNABLE_STATUSES = ['Active', 'Overdue'];
 // table) — a Good line never shows the affordance.
 const DAMAGE_ELIGIBLE_CONDITIONS = ['Damaged', 'Lost'];
 
-// Mirrors the server's rental-state guard
-// on deposit resolution (a Held deposit can't be resolved while the
-// equipment is still out on time).
-const DEPOSIT_RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Overdue', 'Cancelled'];
+// Mirrors the server's rental-state guard on deposit resolution
+// (deposits.service.js's RESOLVABLE_RENTAL_STATUSES) — a Held deposit can
+// only be resolved once the rental is closed out (Returned/Cancelled), not
+// while it's merely Overdue. A customer who never returns is closed out
+// through the return flow below, marking the missing units Lost.
+const DEPOSIT_RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Cancelled'];
 
 function Card({ title, children, className = '' }) {
   return (
@@ -378,6 +380,12 @@ export default function RentalDetail() {
           title={`Process return — Rental #${rental.rental_id}`}
         >
           <form onSubmit={submitReturn} noValidate className="flex flex-col gap-4">
+            <p className="text-sm text-gray-600">
+              If a unit is never coming back, mark it <span className="font-medium text-gray-900">Lost</span> below
+              instead of leaving the rental open — this is also how a customer who never returns gets closed out, so
+              the deposit can be settled.
+            </p>
+
             {rental.status === 'Overdue' && (
               <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 ring-1 ring-inset ring-amber-600/20">
                 This rental is past its expected return date — a late penalty will be recorded automatically.

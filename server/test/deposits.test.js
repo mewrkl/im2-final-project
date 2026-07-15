@@ -19,16 +19,33 @@ afterAll(async () => {
 });
 
 /**
- * Restores seeded Deposit 2 (rental 2, Overdue) to its exact seed row —
- * several tests below resolve it and must leave the pre-commit reseed
- * backstop unnecessary for the common case.
+ * today + `offsetDays` as YYYY-MM-DD on the LOCAL calendar — checkout compares
+ * it against MySQL's CURDATE(), a local-time function, so building this on the
+ * UTC calendar runs a day behind for the 00:00-08:00 window in the Philippines
+ * (UTC+8) and the rental is rejected as back-dated.
  */
-async function restoreDeposit2() {
+function localIsoDate(offsetDays) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Restores seeded Deposit 8 (rental 8, Returned) to its exact seed row —
+ * several tests below resolve it and must leave the pre-commit reseed
+ * backstop unnecessary for the common case. Deposit 8 is the only seeded
+ * deposit whose rental is closed out, so it is the only one a happy-path
+ * resolve can run against.
+ */
+async function restoreDeposit8() {
   await pool.query(
     `UPDATE Deposits
-        SET status = 'Held', refund_amount = NULL, method = 'GCash', resolved_at = NULL,
-            notes = 'Staff override: rounded up from computed 23,000.00 sum to cover combined high-value pair'
-      WHERE deposit_id = 2`
+        SET status = 'Held', refund_amount = NULL, method = 'Cash', resolved_at = NULL,
+            uncovered_amount = NULL, uncovered_status = NULL, notes = NULL
+      WHERE deposit_id = 8`
   );
 }
 
@@ -75,10 +92,10 @@ describe('GET /api/deposits', () => {
     expect(createdAts).toEqual([...createdAts].sort());
   });
 
-  it('?status=all -> all 7 seeded deposits', async () => {
+  it('?status=all -> all 8 seeded deposits', async () => {
     const res = await agent.get('/api/deposits?status=all&pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.rows.length).toBeGreaterThanOrEqual(7);
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(8);
   });
 
   it('?status=Forfeited -> exactly deposit 6', async () => {
@@ -142,6 +159,24 @@ describe('GET /api/deposits/:id/suggestion (A7 ground truth)', () => {
     expect(res.body.suggested_refund).toBe('1500.00');
   });
 
+  it('reports the Lost units still to be priced, so the screen cannot offer a settlement that would be rejected', async () => {
+    const clean = await agent.get('/api/deposits/8/suggestion');
+    expect(clean.status).toBe(200);
+    expect(clean.body.unassessed_lost_serials).toEqual([]);
+
+    await pool.query(`UPDATE Rental_Items SET return_condition = 'Lost' WHERE rental_item_id = 9`);
+    try {
+      const res = await agent.get('/api/deposits/8/suggestion');
+      expect(res.status).toBe(200);
+      expect(res.body.unassessed_lost_serials).toEqual(['NK-Z6M3-003']);
+      // The trap this closes: charges still read 0.00, so the ledger alone
+      // would make a Full Refund look perfectly reasonable.
+      expect(res.body.damage_charges).toBe('0.00');
+    } finally {
+      await pool.query(`UPDATE Rental_Items SET return_condition = 'Good' WHERE rental_item_id = 9`);
+    }
+  });
+
   it('deposit 7 (waived penalty must not reduce refund) -> penalty_due 0.00, suggested 1000.00', async () => {
     const res = await agent.get('/api/deposits/7/suggestion');
     expect(res.status).toBe(200);
@@ -175,17 +210,26 @@ describe('POST /api/deposits/:id/resolve', () => {
     expect(rows[0].status).toBe('Held');
   });
 
-  it('deposit 2 (rental 2 Overdue): Forfeited -> 200, refund 0.00, resolved_at set; re-resolve -> 409', async () => {
+  it('rental-state guard: deposit 2 (rental 2 Overdue) -> 409 — an absconded rental must be closed out first', async () => {
     const res = await agent.post('/api/deposits/2/resolve').send({ status: 'Forfeited' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/closed out/i);
+
+    const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 2');
+    expect(rows[0].status).toBe('Held');
+  });
+
+  it('deposit 8 (rental 8 Returned): Forfeited -> 200, refund 0.00, resolved_at set; re-resolve -> 409', async () => {
+    const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('Forfeited');
     expect(res.body.refund_amount).toBe('0.00');
     expect(res.body.resolved_at).toBeTruthy();
 
-    const again = await agent.post('/api/deposits/2/resolve').send({ status: 'Forfeited' });
+    const again = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
     expect(again.status).toBe(409);
 
-    await restoreDeposit2();
+    await restoreDeposit8();
   });
 
   describe('validation', () => {
@@ -238,8 +282,194 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
   });
 
-  it('happy Partial path on deposit 2: mid refund + method + notes -> response matches; restored after', async () => {
-    const res = await agent.post('/api/deposits/2/resolve').send({
+  describe('charges must be honoured', () => {
+    // Deposit 8's rental is clean, so a charge has to be introduced to test
+    // the rules that fire against one. Each case adds its own row and removes
+    // it in `finally` — never asserting on global counts, since vitest runs
+    // test files in parallel against this one live DB.
+    it('Full Refund while charges stand -> 422, naming both figures; row still Held', async () => {
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 3, 150.00, 'Pending')`
+      );
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/450\.00/);
+
+        const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+        expect(rows[0].status).toBe('Held');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+      }
+    });
+
+    it('Forfeited against charges beyond the deposit -> shortfall snapshotted Outstanding', async () => {
+      // 20 x 150 = 3,000 penalty against a 13,000 deposit is still covered, so
+      // push the charge past it: 16,000 owed - 13,000 kept = 3,000 uncovered.
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 160, 100.00, 'Pending')`
+      );
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+        expect(res.status).toBe(200);
+        expect(res.body.refund_amount).toBe('0.00');
+        expect(res.body.uncovered_amount).toBe('3000.00');
+        expect(res.body.uncovered_status).toBe('Outstanding');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+        await restoreDeposit8();
+      }
+    });
+
+    it('a goodwill Partial refund against charges raises the shortfall, it does not hide it', async () => {
+      // 16,000 owed; staff hand back 1,000 anyway, so only 12,000 of the
+      // deposit is applied and the customer owes 4,000 — not the 3,000 the
+      // suggestion assumed. The stored figure must follow the real refund.
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 160, 100.00, 'Pending')`
+      );
+      try {
+        const res = await agent
+          .post('/api/deposits/8/resolve')
+          .send({ status: 'Partial Refund', refund_amount: 1000.0, method: 'Cash' });
+        expect(res.status).toBe(200);
+        expect(res.body.uncovered_amount).toBe('4000.00');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+        await restoreDeposit8();
+      }
+    });
+
+    it('an assessment racing a resolution cannot slip a charge past the shortfall snapshot', async () => {
+      // Regression: both calls used to succeed and the charge landed after the
+      // snapshot was computed, so a rental with 50,000.00 of recorded damage
+      // resolved with uncovered_amount NULL — the money owed simply vanished.
+      // Whichever order the lock grants, the outcome must be coherent: either
+      // the assessment is refused (deposit resolved first), or it is counted
+      // (assessment first). Never "charged, but nobody owes it".
+      const [{ insertId: unitId }] = await pool.query(
+        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
+         VALUES (5, ?, 'Race Test Unit', 'Test Brand', 100.00, 8000.00, 50000.00, '2026-01-01')`,
+        [`DEP-RACE-${Date.now()}`]
+      );
+      const checkout = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: unitId }],
+        expected_return_date: localIsoDate(2),
+        deposit_method: 'Cash',
+      });
+      expect(checkout.status).toBe(201);
+      const rentalId = checkout.body.rental_id;
+      const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [rentalId]);
+      const rentalItemId = lineRows[0].rental_item_id;
+      await agent
+        .post(`/api/rentals/${rentalId}/return`)
+        .send({ items: [{ rental_item_id: rentalItemId, return_condition: 'Damaged' }] });
+      const [depRows] = await pool.query('SELECT deposit_id FROM Deposits WHERE rental_id = ?', [rentalId]);
+      const depositId = depRows[0].deposit_id;
+
+      try {
+        const [damageRes, resolveRes] = await Promise.all([
+          agent.post('/api/damage').send({
+            rental_item_id: rentalItemId,
+            severity: 'Severe',
+            description: 'Charge racing the settlement',
+            charge_to_customer: 50000,
+          }),
+          agent.post(`/api/deposits/${depositId}/resolve`).send({ status: 'Forfeited' }),
+        ]);
+
+        const [rows] = await pool.query(
+          `SELECT d.status, d.uncovered_amount,
+                  COALESCE((SELECT SUM(da.charge_to_customer)
+                              FROM Damage_Assessments da
+                              JOIN Rental_Items ri ON ri.rental_item_id = da.rental_item_id
+                             WHERE ri.rental_id = d.rental_id), 0) AS charges
+             FROM Deposits d WHERE d.deposit_id = ?`,
+          [depositId]
+        );
+        const { uncovered_amount: uncovered, charges } = rows[0];
+
+        expect(resolveRes.status).toBe(200);
+        if (damageRes.status === 201) {
+          // The assessment won the lock, so its charge had to be counted:
+          // 50,000 owed - 8,000 kept back = 42,000 still owed.
+          expect(Number(charges)).toBe(50000);
+          expect(uncovered).toBe('42000.00');
+        } else {
+          // The resolution won, so the assessment must have been refused —
+          // never accepted and then ignored.
+          expect(damageRes.status).toBe(409);
+          expect(Number(charges)).toBe(0);
+          expect(uncovered).toBeNull();
+        }
+      } finally {
+        await pool.query(
+          'DELETE FROM Damage_Assessments WHERE rental_item_id IN (SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?)',
+          [rentalId]
+        );
+        await pool.query('DELETE FROM Late_Penalties WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Deposits WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Rentals WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Inventory WHERE inventory_id = ?', [unitId]);
+      }
+    });
+
+    it('a Lost line with no assessment blocks settlement -> 422 naming the serial', async () => {
+      // Rental 8's line came back Good; make it Lost with no assessment to
+      // stand in for a loss nobody priced.
+      await pool.query(`UPDATE Rental_Items SET return_condition = 'Lost' WHERE rental_item_id = 9`);
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/NK-Z6M3-003/);
+
+        const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+        expect(rows[0].status).toBe('Held');
+      } finally {
+        await pool.query(`UPDATE Rental_Items SET return_condition = 'Good' WHERE rental_item_id = 9`);
+      }
+    });
+  });
+
+  describe('POST /api/deposits/:id/settle-balance', () => {
+    it('401 without a session', async () => {
+      const res = await request(app).post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Paid' });
+      expect(res.status).toBe(401);
+    });
+
+    it('deposit 6 (1500.00 Outstanding): Paid -> 200; re-settle -> 409; amount never moves', async () => {
+      const res = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Paid' });
+      expect(res.status).toBe(200);
+      expect(res.body.uncovered_status).toBe('Paid');
+      // What was owed at settlement is a financial record — settling it says
+      // where it stands, never rewrites the figure (ADR-0007).
+      expect(res.body.uncovered_amount).toBe('1500.00');
+
+      const again = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Written Off' });
+      expect(again.status).toBe(409);
+
+      await pool.query(`UPDATE Deposits SET uncovered_status = 'Outstanding' WHERE deposit_id = 6`);
+    });
+
+    it("'Outstanding' is not a settle target -> 400", async () => {
+      const res = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Outstanding' });
+      expect(res.status).toBe(400);
+    });
+
+    it('a deposit with no shortfall -> 422', async () => {
+      const res = await agent.post('/api/deposits/3/settle-balance').send({ uncovered_status: 'Paid' });
+      expect(res.status).toBe(422);
+    });
+
+    it('unknown deposit -> 404', async () => {
+      const res = await agent.post('/api/deposits/999999/settle-balance').send({ uncovered_status: 'Paid' });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  it('happy Partial path on deposit 8: mid refund + method + notes -> response matches; restored after', async () => {
+    const res = await agent.post('/api/deposits/8/resolve').send({
       status: 'Partial Refund',
       refund_amount: 10000.0,
       method: 'Cash',
@@ -252,6 +482,18 @@ describe('POST /api/deposits/:id/resolve', () => {
     expect(res.body.notes).toBe('Partial refund test');
     expect(res.body.resolved_at).toBeTruthy();
 
-    await restoreDeposit2();
+    await restoreDeposit8();
+  });
+
+  it('a clean settlement records no shortfall — uncovered_amount and uncovered_status stay NULL together', async () => {
+    const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+    expect(res.status).toBe(200);
+    // Regression guard for chk_deposit_uncovered: the shortfall SQL floors at
+    // 0, and a stored 0.00 would violate the CHECK and 500 this — the commonest
+    // path of all. NULL is the only legal way to say "nothing owed".
+    expect(res.body.uncovered_amount).toBeNull();
+    expect(res.body.uncovered_status).toBeNull();
+
+    await restoreDeposit8();
   });
 });

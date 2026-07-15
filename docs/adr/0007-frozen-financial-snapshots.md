@@ -26,6 +26,13 @@ Financial values are **point-in-time snapshots, written once**:
 | `Rental_Items.checkout_condition` | checkout (D9) | unit's physical condition |
 | `Late_Penalties.days_overdue` | penalty assessment | the rental's dates |
 | `Late_Penalties.daily_penalty_rate` | penalty assessment | `Settings.daily_penalty_rate` |
+| `Damage_Assessments.charge_to_customer` | damage assessment (D11) | what staff charged for the loss/damage — anchored by, but not equal to, `Inventory.replacement_cost` |
+| `Deposits.uncovered_amount` | deposit resolution (D12) | claimable penalty + damage charges − the deposit actually kept back (ADR-0012) |
+
+The last two are why no *second* snapshot column was added for a lost unit's price:
+`charge_to_customer` already is that snapshot. `replacement_cost` is a live attribute
+that merely pre-fills it, so re-pricing a model later cannot rewrite what a past customer
+was charged.
 
 The one **live derivation kept in the schema** is
 `Late_Penalties.penalty_amount`, a `STORED GENERATED` column

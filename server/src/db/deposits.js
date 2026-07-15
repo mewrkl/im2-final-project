@@ -1,8 +1,13 @@
 // Executor-first (ADR-0005): pool for reads, connection for anything inside a
-// transaction. `create` (F8) writes inside the checkout transaction; the
-// list/getById/getSuggestion/resolve functions below (F10) are read/resolve
-// paths that always run on the pool — resolution is a single guarded UPDATE,
-// never a multi-statement transaction.
+// transaction. `create` writes inside the checkout transaction; list/getById/
+// count run on the pool.
+//
+// Resolution used to be a lone guarded UPDATE on the pool. It is now a
+// transaction (services/deposits.service.js): the shortfall it stores is
+// computed from the rental's charges, so reading those charges and writing the
+// snapshot must be one atomic step against a concurrent assessment. The
+// `WHERE status = 'Held'` guard alone could not do that — it serializes two
+// resolutions, but an INSERT into Damage_Assessments is invisible to it.
 
 /**
  * Deposit queue rows, joined to Rentals + Customers. `status` is `'Held'`
@@ -36,7 +41,7 @@ export async function list(executor, { status } = {}, { limit, offset } = {}) {
 
   let sql = `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method,
-            d.resolved_at, d.created_at
+            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.created_at
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
@@ -73,7 +78,7 @@ export async function getById(executor, id) {
   const [rows] = await executor.query(
     `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method,
-            d.resolved_at, d.created_at, d.notes,
+            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.created_at, d.notes,
             r.rental_date, r.expected_return_date, r.actual_return_date
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
@@ -85,30 +90,84 @@ export async function getById(executor, id) {
 }
 
 /**
- * A7 refund suggestion. `penalty_due` only counts a
- * penalty still claimable against the deposit (Pending, or Resolved via
- * Deposit Deduction) — a Waived or separately-paid penalty must not reduce
- * the refund twice. `damage_charges` sums every Damage_Assessment attached
- * to the rental's lines. All arithmetic is DECIMAL, computed in SQL — never
- * JS floats. Returns undefined when no such deposit exists.
+ * X-locks the deposit row (resolution step 1). Deliberately single-table: a
+ * JOIN to Rentals would drag that row into the same lock, and the return flow
+ * (Rentals -> Rental_Items) plus the damage flow (Rental_Items -> Deposits)
+ * would then close a deadlock cycle against it. Lock Deposits only; read the
+ * rental's status with a plain, non-locking SELECT afterwards.
+ * Returns undefined when no such deposit exists.
+ */
+export async function lockById(executor, id) {
+  const [rows] = await executor.query(
+    'SELECT deposit_id, rental_id, amount, status FROM Deposits WHERE deposit_id = ? FOR UPDATE',
+    [id]
+  );
+  return rows[0];
+}
+
+/**
+ * X-locks the rental's deposit, by rental_id (1:1 — uq_deposit_rental). Used
+ * by the damage module to refuse an assessment once settlement has closed: the
+ * shortfall is snapshotted at resolution, so a charge filed afterwards would
+ * silently make that snapshot a lie.
+ *
+ * The lock — not the status read — is what makes that guard hold. A plain
+ * SELECT here left the two critical sections mutually invisible: an assessment
+ * and a resolution running at the same instant both succeeded, and the charge
+ * landed after the snapshot had already been computed, so the balance owed was
+ * recorded as NULL and the money simply vanished. Locking the same row both
+ * flows contend on serializes them. Callers must already hold the line's lock
+ * (Rental_Items -> Deposits ordering).
+ * Returns undefined when no such rental.
+ */
+export async function lockByRentalId(executor, rentalId) {
+  const [rows] = await executor.query(
+    'SELECT deposit_id, status, resolved_at FROM Deposits WHERE rental_id = ? FOR UPDATE',
+    [rentalId]
+  );
+  return rows[0];
+}
+
+// One definition of what a deposit is answerable for, shared by getSuggestion
+// and computeUncovered so the on-screen suggestion and the stored shortfall can
+// never drift apart. `lp` only joins a penalty still claimable against the
+// deposit (Pending, or Resolved via Deposit Deduction) — a Waived or
+// separately-paid penalty must not reduce the refund twice.
+//
+// These two constants are the only interpolation into SQL in this file. They
+// are module-level literals, never user input, and every value in the queries
+// below is still bound with `?`.
+const CHARGES_FROM = `
+  FROM Deposits d
+  LEFT JOIN Late_Penalties lp
+         ON lp.rental_id = d.rental_id
+        AND (lp.status = 'Pending' OR (lp.status = 'Resolved' AND lp.resolution_method = 'Deposit Deduction'))
+  LEFT JOIN (
+         SELECT ri.rental_id, SUM(da.charge_to_customer) AS total_damage
+           FROM Damage_Assessments da
+           JOIN Rental_Items ri ON ri.rental_item_id = da.rental_item_id
+          GROUP BY ri.rental_id
+       ) dmg ON dmg.rental_id = d.rental_id
+`;
+
+// Everything the customer owes: the claimable penalty plus every damage charge.
+const CHARGES_TOTAL = '(COALESCE(lp.penalty_amount, 0.00) + COALESCE(dmg.total_damage, 0.00))';
+
+/**
+ * A7 refund suggestion — what staff see before choosing. `uncovered` here is
+ * the shortfall *if* they deduct the full amount suggested; the figure actually
+ * stored at resolution comes from computeUncovered, which follows the refund
+ * they really chose. All arithmetic is DECIMAL, computed in SQL — never JS
+ * floats. Returns undefined when no such deposit exists.
  */
 export async function getSuggestion(executor, depositId) {
   const [rows] = await executor.query(
     `SELECT d.amount AS deposit_amount,
             COALESCE(lp.penalty_amount, 0.00) AS penalty_due,
             COALESCE(dmg.total_damage, 0.00) AS damage_charges,
-            GREATEST(d.amount - COALESCE(lp.penalty_amount, 0.00) - COALESCE(dmg.total_damage, 0.00), 0) AS suggested_refund,
-            GREATEST(COALESCE(lp.penalty_amount, 0.00) + COALESCE(dmg.total_damage, 0.00) - d.amount, 0) AS uncovered
-       FROM Deposits d
-       LEFT JOIN Late_Penalties lp
-              ON lp.rental_id = d.rental_id
-             AND (lp.status = 'Pending' OR (lp.status = 'Resolved' AND lp.resolution_method = 'Deposit Deduction'))
-       LEFT JOIN (
-              SELECT ri.rental_id, SUM(da.charge_to_customer) AS total_damage
-                FROM Damage_Assessments da
-                JOIN Rental_Items ri ON ri.rental_item_id = da.rental_item_id
-               GROUP BY ri.rental_id
-            ) dmg ON dmg.rental_id = d.rental_id
+            GREATEST(d.amount - ${CHARGES_TOTAL}, 0) AS suggested_refund,
+            GREATEST(${CHARGES_TOTAL} - d.amount, 0) AS uncovered
+       ${CHARGES_FROM}
       WHERE d.deposit_id = ?`,
     [depositId]
   );
@@ -116,18 +175,74 @@ export async function getSuggestion(executor, depositId) {
 }
 
 /**
+ * The shortfall implied by the settlement staff actually recorded:
+ * charges - (deposit kept back), floored at 0. Keyed off the real
+ * `refundAmount` rather than the suggestion, so a goodwill partial refund on a
+ * rental with charges correctly *raises* what the customer still owes instead
+ * of quietly vanishing.
+ *
+ * CAST(? AS DECIMAL(10,2)) is load-bearing: mysql2 sends a JS number as a
+ * DOUBLE, and DECIMAL - DOUBLE yields DOUBLE — float contamination in a money
+ * column.
+ *
+ * Returns the DECIMAL as a string, or null when nothing is owed. NULLIF (not a
+ * caller-side zero test) is what guarantees that: chk_deposit_uncovered admits
+ * only NULL or > 0, so a returned '0.00' would be a live grenade — truthy, and
+ * fatal to the CHECK on the commonest path of all, an ordinary clean return.
+ * `?? null` closes the same hole for a missing deposit, where the optional
+ * chain would otherwise yield undefined.
+ */
+export async function computeUncovered(executor, depositId, refundAmount) {
+  const [rows] = await executor.query(
+    `SELECT NULLIF(GREATEST(${CHARGES_TOTAL} - (d.amount - CAST(? AS DECIMAL(10,2))), 0), 0) AS uncovered
+       ${CHARGES_FROM}
+      WHERE d.deposit_id = ?`,
+    [refundAmount, depositId]
+  );
+  return rows[0]?.uncovered ?? null;
+}
+
+/**
  * Guarded UPDATE: resolves a Held deposit to one of Full Refund /
  * Partial Refund / Forfeited. The `WHERE status = 'Held'` clause is the only
  * concurrency control needed — a double-resolution race leaves the loser's
  * UPDATE matching zero rows. `resolved_at = NOW()` in SQL (ADR-0006).
+ *
+ * `uncoveredAmount` is the shortfall snapshot (ADR-0007) — the service passes
+ * null when charges did not exceed the deposit, and the paired
+ * chk_deposit_uncovered_pair keeps amount and status NULL together.
  * Returns `affectedRows` (0 means already resolved, or missing).
  */
-export async function resolve(executor, id, { status, refundAmount, method, notes }) {
+export async function resolve(executor, id, { status, refundAmount, method, notes, uncoveredAmount }) {
   const [result] = await executor.query(
     `UPDATE Deposits
-        SET status = ?, refund_amount = ?, method = ?, notes = ?, resolved_at = NOW()
+        SET status = ?, refund_amount = ?, method = ?, notes = ?, resolved_at = NOW(),
+            uncovered_amount = ?, uncovered_status = ?
       WHERE deposit_id = ? AND status = 'Held'`,
-    [status, refundAmount, method, notes, id]
+    // Loose == on purpose: belt and braces against undefined as well as null,
+    // so a caller that skips computeUncovered entirely still writes a legal
+    // NULL/NULL pair rather than tripping chk_deposit_uncovered_pair.
+    [status, refundAmount, method, notes, uncoveredAmount ?? null, uncoveredAmount == null ? null : 'Outstanding', id]
+  );
+  return result.affectedRows;
+}
+
+/**
+ * Guarded UPDATE closing out a shortfall the customer owed: Outstanding ->
+ * Paid (they settled) or Written Off (the shop gave up). Same pattern as
+ * `resolve` above and penalties' resolve — the `WHERE uncovered_status =
+ * 'Outstanding'` clause IS the concurrency control, so a double-settle race
+ * leaves the loser matching zero rows. Deliberately cannot touch
+ * `uncovered_amount`: the snapshot of what was owed is a financial record and
+ * stays as written (ADR-0007).
+ * Returns `affectedRows` (0 means already settled, no shortfall, or missing).
+ */
+export async function settleBalance(executor, id, { uncoveredStatus }) {
+  const [result] = await executor.query(
+    `UPDATE Deposits
+        SET uncovered_status = ?
+      WHERE deposit_id = ? AND uncovered_status = 'Outstanding'`,
+    [uncoveredStatus, id]
   );
   return result.affectedRows;
 }
@@ -163,4 +278,15 @@ export async function create(executor, { rentalId, method, depositOverride, inve
   return result.insertId;
 }
 
-export default { create, list, count, getById, getSuggestion, resolve };
+export default {
+  create,
+  list,
+  count,
+  getById,
+  lockById,
+  lockByRentalId,
+  getSuggestion,
+  computeUncovered,
+  resolve,
+  settleBalance,
+};

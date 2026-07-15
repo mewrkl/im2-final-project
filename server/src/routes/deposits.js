@@ -12,5 +12,9 @@ router.get('/', asyncHandler(depositsController.list));
 router.get('/:id', asyncHandler(depositsController.getById));
 router.get('/:id/suggestion', asyncHandler(depositsController.suggestion));
 router.post('/:id/resolve', asyncHandler(depositsController.resolve));
+// Settling a balance stays Staff-level for the same reason waiving a penalty
+// does: both forgive or collect money a Staff member is already trusted to
+// resolve. An admin gate here alone would be arbitrary.
+router.post('/:id/settle-balance', asyncHandler(depositsController.settleBalance));
 
 export default router;

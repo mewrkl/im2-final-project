@@ -56,6 +56,8 @@ CREATE TABLE Inventory (
   brand            VARCHAR(100)  NULL,
   daily_rate       DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   deposit_amount   DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  replacement_cost DECIMAL(10,2) NOT NULL DEFAULT 0.00,   -- what the unit costs to replace (D7);
+                                                          -- anchors the Lost/Total-Loss charge, distinct from the deposit
   availability     ENUM('Available','Rented Out','Under Maintenance','Retired')
                                  NOT NULL DEFAULT 'Available',
   condition_notes  VARCHAR(255)  NULL,
@@ -67,8 +69,9 @@ CREATE TABLE Inventory (
   CONSTRAINT fk_inventory_category FOREIGN KEY (category_id)
       REFERENCES Equipment_Categories (category_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT chk_inventory_rate    CHECK (daily_rate >= 0),
-  CONSTRAINT chk_inventory_deposit CHECK (deposit_amount >= 0)
+  CONSTRAINT chk_inventory_rate        CHECK (daily_rate >= 0),
+  CONSTRAINT chk_inventory_deposit     CHECK (deposit_amount >= 0),
+  CONSTRAINT chk_inventory_replacement CHECK (replacement_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
@@ -156,25 +159,38 @@ CREATE TABLE Rental_Items (
 
 -- ---------------------------------------------------------------------
 -- 7. Deposits  --  1:1 with a rental (UNIQUE rental_id)
+--     Also the rental's SETTLEMENT record: the refund side (status /
+--     refund_amount / method) and, when charges exceed the deposit, the
+--     balance the customer still owes (uncovered_amount / uncovered_status).
+--     The refund can never go negative (chk_deposit_refund) -- a shortfall
+--     is a separate fact, not a negative refund.
 -- ---------------------------------------------------------------------
 CREATE TABLE Deposits (
-  deposit_id     INT AUTO_INCREMENT PRIMARY KEY,
-  rental_id      INT           NOT NULL,
-  amount         DECIMAL(10,2) NOT NULL,
-  status         ENUM('Held','Full Refund','Partial Refund','Forfeited')
-                               NOT NULL DEFAULT 'Held',
-  refund_amount  DECIMAL(10,2) NULL,
-  method         ENUM('Cash','GCash') NULL,
-  resolved_at    DATETIME      NULL,
-  notes          VARCHAR(255)  NULL,
-  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deposit_id       INT AUTO_INCREMENT PRIMARY KEY,
+  rental_id        INT           NOT NULL,
+  amount           DECIMAL(10,2) NOT NULL,
+  status           ENUM('Held','Full Refund','Partial Refund','Forfeited')
+                                 NOT NULL DEFAULT 'Held',
+  refund_amount    DECIMAL(10,2) NULL,
+  method           ENUM('Cash','GCash') NULL,
+  resolved_at      DATETIME      NULL,
+  uncovered_amount DECIMAL(10,2) NULL,   -- penalty + damage charges - deposit, when positive;
+                                         -- snapshotted at resolution, never recomputed (ADR-0007)
+  uncovered_status ENUM('Outstanding','Paid','Written Off') NULL,
+  notes            VARCHAR(255)  NULL,
+  created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_deposit_rental UNIQUE (rental_id),
   CONSTRAINT fk_deposit_rental FOREIGN KEY (rental_id)
       REFERENCES Rentals (rental_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record
   CONSTRAINT chk_deposit_amount CHECK (amount >= 0),
   CONSTRAINT chk_deposit_refund CHECK (refund_amount IS NULL OR
-                                       (refund_amount >= 0 AND refund_amount <= amount))
+                                       (refund_amount >= 0 AND refund_amount <= amount)),
+  CONSTRAINT chk_deposit_uncovered CHECK (uncovered_amount IS NULL OR uncovered_amount > 0),
+  -- Both NULL (no shortfall) or both set (a shortfall, and where it stands).
+  -- A half-populated pair -- an amount nobody is tracking, or a status for no
+  -- amount -- is meaningless, so the DB refuses it.
+  CONSTRAINT chk_deposit_uncovered_pair CHECK ((uncovered_amount IS NULL) = (uncovered_status IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------

@@ -27,4 +27,12 @@ export async function resolve(req, res) {
   res.status(200).json(row);
 }
 
-export default { list, getById, suggestion, resolve };
+/** POST /api/deposits/:id/settle-balance — body validation lives in the service (it depends on the deposit's recorded shortfall). */
+export async function settleBalance(req, res) {
+  const id = positiveInt(req.params.id, 'id');
+  const body = req.body ?? {};
+  const row = await depositsService.settleBalance(id, body);
+  res.status(200).json(row);
+}
+
+export default { list, getById, suggestion, resolve, settleBalance };
