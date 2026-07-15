@@ -10,6 +10,8 @@ import Pagination from '../components/Pagination.jsx';
 import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import DepositResolveModal from '../components/DepositResolveModal.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Held is the operational work queue (full section); the other three are
 // terminal end-states with unbounded history, so they get a capped preview
@@ -36,10 +38,12 @@ const UNCOVERED_FILTERS = [
   { value: 'Written Off', label: 'Written Off' },
 ];
 const COLUMNS_BASE = (navigate) => [
-  { key: 'deposit_id', header: 'Deposit', render: (row) => <span className="font-medium text-gray-900">#{row.deposit_id}</span> },
+  { key: 'deposit_id', header: 'Deposit', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.deposit_id}</span> },
   {
     key: 'rental_id',
     header: 'Rental',
+    width: COL.id,
+    truncate: false, // renders a link-button — must not be clipped by the truncate wrapper
     render: (row) => (
       <button
         type="button"
@@ -54,24 +58,30 @@ const COLUMNS_BASE = (navigate) => [
     ),
   },
   { key: 'customer_name', header: 'Customer' },
-  { key: 'rental_status', header: 'Rental status', render: (row) => <StatusBadge value={row.rental_status} /> },
-  { key: 'amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.amount) },
-  { key: 'status', header: 'Deposit status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'rental_status', header: 'Rental status', width: COL.status, render: (row) => <StatusBadge value={row.rental_status} /> },
+  { key: 'amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.amount} /> },
+  { key: 'status', header: 'Deposit status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
   {
     key: 'refund_amount',
     header: 'Refunded',
     align: 'right',
-    render: (row) => (row.status === 'Held' ? <span className="text-gray-400">—</span> : formatMoney(row.refund_amount)),
+    width: COL.money,
+    // MoneyCell already renders '—' for null/undefined; Held deposits carry
+    // a null refund_amount, so no separate branch is needed here.
+    render: (row) => <MoneyCell value={row.refund_amount} />,
   },
   {
     key: 'resolved_at',
     header: 'Resolved',
+    width: COL.date,
     render: (row) => (row.resolved_at ? formatDate(row.resolved_at) : <span className="text-gray-400">—</span>),
   },
   {
     key: 'uncovered_amount',
     header: 'Balance owed',
     align: 'right',
+    width: 12,
+    truncate: false, // money+badge composite — a truncating flex wrapper would misalign it
     render: (row) =>
       row.uncovered_amount !== null && row.uncovered_amount !== undefined ? (
         <span className="inline-flex items-center gap-2">

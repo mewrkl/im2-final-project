@@ -13,6 +13,7 @@ import Button from '../components/Button.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Spinner from '../components/Spinner.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
 const ACTIVE_FILTERS = [
@@ -146,18 +147,21 @@ export default function Customers() {
         </span>
       ),
     },
-    { key: 'phone', header: 'Phone', render: (row) => row.phone || <span className="text-gray-400">—</span> },
+    { key: 'phone', header: 'Phone', width: COL.phone, render: (row) => row.phone || <span className="text-gray-400">—</span> },
     { key: 'email', header: 'Email', render: (row) => row.email || <span className="text-gray-400">—</span> },
-    { key: 'gov_id', header: 'Gov-ID', render: formatGovId },
+    { key: 'gov_id', header: 'Gov-ID', width: COL.serial, render: formatGovId },
     {
       key: 'status',
       header: 'Status',
+      width: COL.status,
       render: (row) => <StatusBadge value={row.is_active ? 'Active' : 'Inactive'} />,
     },
     {
       key: 'actions',
       header: '',
       align: 'right',
+      width: COL.actions,
+      truncate: false,
       render: (row) => (
         <div className="flex justify-end gap-2">
           <Button

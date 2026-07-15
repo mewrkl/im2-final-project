@@ -3,13 +3,15 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listPenalties } from '../api/penalties.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
 import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Pending is the operational work queue (full section); Resolved/Waived are
 // terminal end-states with unbounded history, so they get a capped preview
@@ -22,10 +24,12 @@ const FILTERS = [
 ];
 function buildColumns(navigate) {
   return [
-    { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
+    { key: 'penalty_id', header: 'Penalty', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
     {
       key: 'rental_id',
       header: 'Rental',
+      width: COL.id,
+      truncate: false, // renders a link-button — must not be clipped by the truncate wrapper
       render: (row) => (
         <button
           type="button"
@@ -40,16 +44,16 @@ function buildColumns(navigate) {
       ),
     },
     { key: 'customer_name', header: 'Customer' },
-    { key: 'days_overdue', header: 'Days overdue', align: 'center' },
-    { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_penalty_rate) },
-    { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+    { key: 'days_overdue', header: 'Days late', align: 'center', width: COL.days, render: (row) => <span className="font-semibold text-red-700">{row.days_overdue}</span> },
+    { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.daily_penalty_rate} /> },
+    { key: 'penalty_amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.penalty_amount} /> },
+    { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
     {
       key: 'resolution_method',
       header: 'Method',
       render: (row) => row.resolution_method || <span className="text-gray-400">—</span>,
     },
-    { key: 'assessed_at', header: 'Assessed', render: (row) => formatDate(row.assessed_at) },
+    { key: 'assessed_at', header: 'Assessed', width: COL.date, render: (row) => formatDate(row.assessed_at) },
   ];
 }
 

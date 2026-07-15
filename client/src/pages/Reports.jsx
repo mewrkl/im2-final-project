@@ -24,6 +24,8 @@ import Field from '../components/form/Field.jsx';
 import Select from '../components/form/Select.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import EmptyState from '../components/EmptyState.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 const TABS = [
   { key: 'rental-history', label: 'Rental History' },
@@ -173,18 +175,18 @@ function PrintHeader({ settings, reportLabel, rangeSummary, scopeSummary }) {
 // so the same array works for both the rendered Table and the download) —
 // defined once at module scope rather than inside each view.
 const RENTAL_HISTORY_COLUMNS = [
-  { key: 'rental_id', header: 'Rental', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
   { key: 'staff_name', header: 'Staff' },
-  { key: 'rental_date', header: 'Rental date', nowrap: true, render: (row) => formatDate(row.rental_date) },
-  { key: 'expected_return_date', header: 'Expected return', nowrap: true, render: (row) => formatDate(row.expected_return_date) },
-  { key: 'actual_return_date', header: 'Actual return', nowrap: true, render: (row) => formatDate(row.actual_return_date) },
-  { key: 'expected_duration_days', header: 'Days', align: 'center' },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
-  { key: 'deposit_status', header: 'Deposit status', render: (row) => statusOrDash(row.deposit_status) },
-  { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
-  { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.deposit_refund_amount) },
+  { key: 'rental_date', header: 'Rental date', width: COL.date, render: (row) => formatDate(row.rental_date) },
+  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
+  { key: 'actual_return_date', header: 'Actual return', width: COL.date, render: (row) => formatDate(row.actual_return_date) },
+  { key: 'expected_duration_days', header: 'Days', align: 'center', width: COL.count },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+  { key: 'deposit_status', header: 'Deposit status', width: COL.status, render: (row) => statusOrDash(row.deposit_status) },
+  { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
+  { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_refund_amount} /> },
 ];
 
 function RentalHistoryView({ rows }) {
@@ -195,11 +197,11 @@ function RentalHistoryView({ rows }) {
 }
 
 const UTILIZATION_COLUMNS = [
-  { key: 'serial_number', header: 'Serial' },
+  { key: 'serial_number', header: 'Serial', width: COL.serial },
   { key: 'model', header: 'Model' },
   { key: 'category', header: 'Category' },
-  { key: 'times_rented', header: 'Times rented', align: 'center' },
-  { key: 'revenue', header: 'Revenue', align: 'right', render: (row) => formatMoney(row.revenue) },
+  { key: 'times_rented', header: 'Times rented', align: 'center', width: COL.count },
+  { key: 'revenue', header: 'Revenue', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.revenue} /> },
 ];
 
 function UtilizationView({ data }) {
@@ -218,15 +220,15 @@ function UtilizationView({ data }) {
 }
 
 const DEPOSIT_COLUMNS = [
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'deposit_count', header: 'Count', align: 'center' },
-  { key: 'total_held_amount', header: 'Held', align: 'right', render: (row) => formatMoney(row.total_held_amount) },
-  { key: 'total_refunded_amount', header: 'Refunded', align: 'right', render: (row) => formatMoney(row.total_refunded_amount) },
-  { key: 'total_retained_amount', header: 'Retained', align: 'right', render: (row) => formatMoney(row.total_retained_amount) },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'deposit_count', header: 'Count', align: 'center', width: COL.count },
+  { key: 'total_held_amount', header: 'Held', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_held_amount} /> },
+  { key: 'total_refunded_amount', header: 'Refunded', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_refunded_amount} /> },
+  { key: 'total_retained_amount', header: 'Retained', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_retained_amount} /> },
   // What the deposit could not cover. 'Still owed' is the actionable half —
   // uncovered balances not yet paid or written off.
-  { key: 'total_uncovered_amount', header: 'Uncovered', align: 'right', render: (row) => formatMoney(row.total_uncovered_amount) },
-  { key: 'still_outstanding_amount', header: 'Still owed', align: 'right', render: (row) => formatMoney(row.still_outstanding_amount) },
+  { key: 'total_uncovered_amount', header: 'Uncovered', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_uncovered_amount} /> },
+  { key: 'still_outstanding_amount', header: 'Still owed', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.still_outstanding_amount} /> },
 ];
 
 function DepositSummaryView({ rows }) {
@@ -258,11 +260,11 @@ function DepositSummaryView({ rows }) {
 }
 
 const MAINTENANCE_COLUMNS = [
-  { key: 'serial_number', header: 'Serial' },
+  { key: 'serial_number', header: 'Serial', width: COL.serial },
   { key: 'model', header: 'Model' },
   { key: 'category', header: 'Category' },
-  { key: 'log_count', header: 'Logs', align: 'center' },
-  { key: 'total_cost', header: 'Total cost', align: 'right', render: (row) => formatMoney(row.total_cost) },
+  { key: 'log_count', header: 'Logs', align: 'center', width: COL.count },
+  { key: 'total_cost', header: 'Total cost', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_cost} /> },
 ];
 
 function MaintenanceCostView({ data }) {
@@ -281,25 +283,27 @@ function MaintenanceCostView({ data }) {
 }
 
 const PENALTY_ROLLUP_COLUMNS = [
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
   { key: 'resolution_method', header: 'Resolution method', render: (row) => dash(row.resolution_method) },
-  { key: 'penalty_count', header: 'Count', align: 'center' },
-  { key: 'total_penalty_amount', header: 'Total amount', align: 'right', render: (row) => formatMoney(row.total_penalty_amount) },
+  { key: 'penalty_count', header: 'Count', align: 'center', width: COL.count },
+  { key: 'total_penalty_amount', header: 'Total amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_penalty_amount} /> },
 ];
 
 // Exported by CSV as the tab's primary dataset — the rollup is a derived
 // aggregate view of the same rows, so exporting the detail keeps one number
 // per line item instead of a pre-summed one.
 const PENALTY_DETAIL_COLUMNS = [
-  { key: 'penalty_id', header: 'Penalty', render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
-  { key: 'rental_id', header: 'Rental', render: (row) => `#${row.rental_id}` },
+  { key: 'penalty_id', header: 'Penalty', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
+  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => `#${row.rental_id}` },
   { key: 'customer_name', header: 'Customer' },
-  { key: 'days_overdue', header: 'Days overdue', align: 'center' },
-  { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_penalty_rate) },
-  { key: 'penalty_amount', header: 'Amount', align: 'right', render: (row) => formatMoney(row.penalty_amount) },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
+  // Matches the Penalties page: 'Days late' fits COL.days on one line; no
+  // red highlight here — report tables are print-oriented, plain values only.
+  { key: 'days_overdue', header: 'Days late', align: 'center', width: COL.days },
+  { key: 'daily_penalty_rate', header: 'Daily rate', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.daily_penalty_rate} /> },
+  { key: 'penalty_amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.penalty_amount} /> },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
   { key: 'resolution_method', header: 'Method', render: (row) => dash(row.resolution_method) },
-  { key: 'assessed_at', header: 'Assessed', nowrap: true, render: (row) => formatDate(row.assessed_at) },
+  { key: 'assessed_at', header: 'Assessed', width: COL.date, render: (row) => formatDate(row.assessed_at) },
 ];
 
 function PenaltyCollectionView({ data }) {

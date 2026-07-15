@@ -8,26 +8,34 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import StatTile from '../components/StatTile.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Button from '../components/Button.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
 import { PlusIcon } from '../components/icons.jsx';
+import { COL } from '../lib/tableWidths.js';
 
-const DUE_TODAY_COLUMNS = [
-  { key: 'rental_id', header: 'ID', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+// Shared by the Active, Due-today, and Overdue tables below — one column set
+// for all three so the sibling tables align exactly.
+const RENTAL_COLUMNS = [
+  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
-  { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'item_count', header: 'Items', align: 'center' },
-  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
-];
-
-const OVERDUE_COLUMNS = [
-  ...DUE_TODAY_COLUMNS.slice(0, 3),
+  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
   {
-    key: 'days_overdue',
-    header: 'Days overdue',
-    align: 'center',
-    render: (row) => <span className="font-semibold text-red-700">{row.days_overdue}</span>,
+    key: 'status',
+    header: 'Status',
+    width: COL.status,
+    truncate: false, // badge + day-count composite — a truncating wrapper could clip it
+    // Only the overdue array supplies days_overdue; Active/Due-today rows
+    // render just the badge.
+    render: (row) => (
+      <span className="inline-flex items-center gap-1.5">
+        <StatusBadge value={row.status} />
+        {row.days_overdue != null && (
+          <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>
+        )}
+      </span>
+    ),
   },
-  ...DUE_TODAY_COLUMNS.slice(3),
+  { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
+  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
 ];
 
 export default function Dashboard() {
@@ -126,7 +134,7 @@ export default function Dashboard() {
             <div>
               <h2 className="mb-2 text-sm font-semibold text-gray-900">Active rentals</h2>
               <Table
-                columns={DUE_TODAY_COLUMNS}
+                columns={RENTAL_COLUMNS}
                 // A rental due today is already shown in its own "Due today"
                 // table below — the server sends both arrays independently,
                 // so drop those rows here to avoid listing it twice.
@@ -140,7 +148,7 @@ export default function Dashboard() {
             <div>
               <h2 className="mb-2 text-sm font-semibold text-gray-900">Due today</h2>
               <Table
-                columns={DUE_TODAY_COLUMNS}
+                columns={RENTAL_COLUMNS}
                 rows={data.due_today}
                 rowKey="rental_id"
                 onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
@@ -151,7 +159,7 @@ export default function Dashboard() {
             <div>
               <h2 className="mb-2 text-sm font-semibold text-gray-900">Overdue</h2>
               <Table
-                columns={OVERDUE_COLUMNS}
+                columns={RENTAL_COLUMNS}
                 rows={data.overdue}
                 rowKey="rental_id"
                 onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}

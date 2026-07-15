@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { listCategories, createCategory, updateCategory, deleteCategory } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import Modal from '../components/Modal.jsx';
 import Button from '../components/Button.jsx';
@@ -12,6 +12,8 @@ import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 const EMPTY_FORM = { name: '', description: '', default_daily_rate: '' };
 
@@ -167,20 +169,25 @@ export default function Categories() {
       render: (row) => row.description || <span className="text-gray-400">—</span>,
     },
     {
+      // 'Daily rate' (not 'Default daily rate') so the header fits COL.money
+      // on one line — the category context already makes it unambiguous.
       key: 'default_daily_rate',
-      header: 'Default daily rate',
+      header: 'Daily rate',
       align: 'right',
-      render: (row) => formatMoney(row.default_daily_rate),
+      width: COL.money,
+      render: (row) => <MoneyCell value={row.default_daily_rate} />,
     },
     {
       key: 'unit_count',
       header: 'Units',
       align: 'center',
+      width: COL.count,
       render: (row) => <span className="tabular-nums">{row.unit_count}</span>,
     },
     {
       key: 'created_at',
       header: 'Created',
+      width: COL.date,
       render: (row) => (row.created_at ? formatDate(row.created_at) : <span className="text-gray-400">—</span>),
     },
     ...(isAdmin
@@ -189,6 +196,8 @@ export default function Categories() {
             key: 'actions',
             header: '',
             align: 'right',
+            width: COL.actions,
+            truncate: false,
             render: (row) => (
               <Button
                 variant="secondary"

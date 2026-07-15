@@ -19,6 +19,7 @@ import PasswordInput from '../components/form/PasswordInput.jsx';
 import Select from '../components/form/Select.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 const EMPTY_FORM = {
   full_name: '',
@@ -228,17 +229,20 @@ export default function Staff() {
       render: (row) => <span className="font-medium text-gray-900">{row.full_name}</span>,
     },
     { key: 'username', header: 'Username', render: (row) => <span className="text-gray-500">{row.username}</span> },
-    { key: 'role', header: 'Role', render: (row) => <StatusBadge value={row.role} kind="role" /> },
+    { key: 'role', header: 'Role', width: COL.status, render: (row) => <StatusBadge value={row.role} kind="role" /> },
     {
       key: 'status',
       header: 'Status',
+      width: COL.status,
       render: (row) => <StatusBadge value={row.is_active ? 'Active' : 'Inactive'} />,
     },
-    { key: 'created_at', header: 'Created', render: (row) => formatDate(row.created_at) },
+    { key: 'created_at', header: 'Created', width: COL.date, render: (row) => formatDate(row.created_at) },
     {
       key: 'actions',
       header: '',
       align: 'right',
+      width: COL.actions,
+      truncate: false,
       render: (row) =>
         isOwnRow(row) ? (
           <span className="text-xs text-gray-400">You can't change your own access</span>

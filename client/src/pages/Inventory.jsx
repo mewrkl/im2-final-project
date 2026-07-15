@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { listInventory, setUnitAvailability } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney } from '../lib/format.js';
+import { COL } from '../lib/tableWidths.js';
+import MoneyCell from '../components/MoneyCell.jsx';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
 import Table from '../components/Table.jsx';
@@ -216,21 +217,24 @@ export default function Inventory() {
     : false;
 
   const columns = [
-    { key: 'serial_number', header: 'Serial', render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
+    { key: 'serial_number', header: 'Serial', width: COL.serial, render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
     { key: 'model', header: 'Model' },
     { key: 'brand', header: 'Brand', render: (row) => row.brand || <span className="text-gray-400">—</span> },
     { key: 'category_name', header: 'Category' },
-    { key: 'daily_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_rate) },
-    { key: 'deposit_amount', header: 'Deposit', align: 'right', render: (row) => formatMoney(row.deposit_amount) },
+    { key: 'daily_rate', header: 'Daily rate', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.daily_rate} /> },
+    { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
     {
       key: 'availability',
       header: 'Status',
+      width: COL.status,
       render: (row) => <StatusBadge value={row.availability} />,
     },
     {
       key: 'actions',
       header: '',
       align: 'right',
+      width: COL.actions,
+      truncate: false,
       render: (row) => (
         <Button
           variant="secondary"

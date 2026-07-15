@@ -3,16 +3,18 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listRentals, listOverdueRentals } from '../api/rentals.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
 import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Filter pills shown up top. Reserved + Cancelled are deliberately NOT
 // prominent pills (owner's call) — they live behind the collapsed "Other"
@@ -28,29 +30,34 @@ const FILTERS = [
 const OTHER_STATUSES = ['Reserved', 'Cancelled'];
 
 const BASE_COLUMNS = [
-  { key: 'rental_id', header: 'ID', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
-  { key: 'rental_date', header: 'Rental date', render: (row) => formatDate(row.rental_date) },
-  { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
+  { key: 'rental_date', header: 'Rental date', width: COL.date, render: (row) => formatDate(row.rental_date) },
+  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
   {
     key: 'actual_return_date',
     header: 'Actual return',
+    width: COL.date,
     render: (row) => (row.actual_return_date ? formatDate(row.actual_return_date) : <span className="text-gray-400">— out</span>),
   },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'item_count', header: 'Items', align: 'center' },
-  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
-];
-
-const OVERDUE_COLUMNS = [
-  ...BASE_COLUMNS.slice(0, 5),
   {
-    key: 'days_overdue',
-    header: 'Days overdue',
-    align: 'center',
-    render: (row) => <span className="font-semibold text-red-700">{row.days_overdue}</span>,
+    key: 'status',
+    header: 'Status',
+    width: COL.status,
+    truncate: false, // badge + day-count composite — a truncating wrapper could clip it
+    // Only the overdue endpoint (listOverdueRentals) supplies days_overdue;
+    // rows from the generic list render just the badge.
+    render: (row) => (
+      <span className="inline-flex items-center gap-1.5">
+        <StatusBadge value={row.status} />
+        {row.days_overdue != null && (
+          <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>
+        )}
+      </span>
+    ),
   },
-  ...BASE_COLUMNS.slice(5),
+  { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
+  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
 ];
 
 export default function Rentals() {
@@ -143,7 +150,6 @@ export default function Rentals() {
   );
 
   const showAll = filter === '';
-  const singleColumns = isOverdueOnly ? OVERDUE_COLUMNS : BASE_COLUMNS;
 
   return (
     <div className="flex flex-col gap-5">
@@ -193,7 +199,7 @@ export default function Rentals() {
             onViewAll={overdueSection.total > overdueSection.rows.length ? () => setFilter('Overdue') : undefined}
             loading={overdueSection.loading}
             error={overdueSection.error}
-            columns={OVERDUE_COLUMNS}
+            columns={BASE_COLUMNS}
             rows={overdueSection.rows}
             rowKey="rental_id"
             onRowClick={goToRental}
@@ -262,7 +268,7 @@ export default function Rentals() {
           <TableSection title={filter} loading={singleList.loading}>
             <div className="flex flex-col gap-3">
               <Table
-                columns={singleColumns}
+                columns={BASE_COLUMNS}
                 rows={singleList.rows}
                 rowKey="rental_id"
                 onRowClick={goToRental}

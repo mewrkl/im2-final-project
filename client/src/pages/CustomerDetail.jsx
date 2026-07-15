@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getCustomer, listCustomerRentals } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 function Detail({ label, children }) {
   return (
@@ -17,17 +19,18 @@ function Detail({ label, children }) {
 }
 
 const RENTAL_COLUMNS = [
-  { key: 'rental_id', header: 'ID', render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
-  { key: 'rental_date', header: 'Rental date', render: (row) => formatDate(row.rental_date) },
-  { key: 'expected_return_date', header: 'Expected return', render: (row) => formatDate(row.expected_return_date) },
+  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'rental_date', header: 'Rental date', width: COL.date, render: (row) => formatDate(row.rental_date) },
+  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
   {
     key: 'actual_return_date',
     header: 'Actual return',
+    width: COL.date,
     render: (row) => (row.actual_return_date ? formatDate(row.actual_return_date) : <span className="text-gray-400">— out</span>),
   },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'item_count', header: 'Items', align: 'center' },
-  { key: 'total_amount', header: 'Total', align: 'right', render: (row) => formatMoney(row.total_amount) },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
+  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
 ];
 
 export default function CustomerDetail() {

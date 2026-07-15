@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { listMaintenance } from '../api/maintenance.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -14,6 +14,8 @@ import MaintenanceLogModal from '../components/MaintenanceLogModal.jsx';
 import MaintenanceDetailModal from '../components/MaintenanceDetailModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { PlusIcon } from '../components/icons.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Scheduled and In Progress are the open work queue (both shown in full);
 // Completed is the unbounded terminal history, so it gets a capped preview
@@ -26,10 +28,12 @@ const FILTERS = [
 ];
 
 const COLUMNS = [
-  { key: 'maintenance_id', header: 'Log', render: (row) => <span className="font-medium text-gray-900">#{row.maintenance_id}</span> },
+  { key: 'maintenance_id', header: 'Log', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.maintenance_id}</span> },
   {
     key: 'unit',
     header: 'Unit',
+    // Two-line stacked cell — stays width-less and untruncated; a truncate
+    // wrapper would clip the second (brand/model) line.
     render: (row) => (
       <div>
         <div className="font-medium text-gray-900">{row.serial_number}</div>
@@ -38,8 +42,8 @@ const COLUMNS = [
     ),
   },
   { key: 'maintenance_type', header: 'Type' },
-  { key: 'status', header: 'Status', render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'cost', header: 'Cost', align: 'right', render: (row) => formatMoney(row.cost) },
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  { key: 'cost', header: 'Cost', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.cost} /> },
   {
     key: 'performed_by',
     header: 'Performed by',
@@ -48,11 +52,13 @@ const COLUMNS = [
   {
     key: 'started_at',
     header: 'Started',
+    width: COL.date,
     render: (row) => (row.started_at ? formatDate(row.started_at) : <span className="text-gray-400">—</span>),
   },
   {
     key: 'completed_at',
     header: 'Completed',
+    width: COL.date,
     render: (row) => (row.completed_at ? formatDate(row.completed_at) : <span className="text-gray-400">—</span>),
   },
 ];

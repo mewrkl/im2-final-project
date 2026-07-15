@@ -15,6 +15,8 @@ import DepositResolveModal from '../components/DepositResolveModal.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 import DamageModal from '../components/DamageModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import MoneyCell from '../components/MoneyCell.jsx';
+import { COL } from '../lib/tableWidths.js';
 
 // Rentals still out are the only ones eligible for the return dialog (F9,
 // structure.md §3.1) — the server re-checks this on the locked row anyway,
@@ -175,7 +177,7 @@ export default function RentalDetail() {
   }
 
   const itemColumns = [
-    { key: 'serial_number', header: 'Serial', render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
+    { key: 'serial_number', header: 'Serial', width: COL.serial, render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
     {
       key: 'model',
       header: 'Brand / Model',
@@ -187,22 +189,26 @@ export default function RentalDetail() {
       ),
     },
     { key: 'category_name', header: 'Category' },
-    { key: 'daily_rate', header: 'Daily rate', align: 'right', render: (row) => formatMoney(row.daily_rate) },
-    { key: 'line_subtotal', header: 'Subtotal', align: 'right', render: (row) => formatMoney(row.line_subtotal) },
+    { key: 'daily_rate', header: 'Daily rate', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.daily_rate} /> },
+    { key: 'line_subtotal', header: 'Subtotal', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.line_subtotal} /> },
     { key: 'checkout_condition', header: 'Checkout condition', render: (row) => row.checkout_condition || <span className="text-gray-400">—</span> },
     {
       key: 'returned_at',
       header: 'Returned at',
+      width: COL.date,
       render: (row) => (row.returned_at ? formatDate(row.returned_at) : <span className="text-gray-400">— out</span>),
     },
     {
       key: 'return_condition',
       header: 'Return condition',
+      width: COL.status,
       render: (row) => (row.return_condition ? <StatusBadge value={row.return_condition} /> : <span className="text-gray-400">—</span>),
     },
     {
       key: 'damage',
       header: 'Damage',
+      width: COL.actions,
+      truncate: false, // renders dash/Spinner/Button/badge+money states — none may be clipped
       render: (row) => {
         if (!DAMAGE_ELIGIBLE_CONDITIONS.includes(row.return_condition)) {
           return <span className="text-gray-400">—</span>;

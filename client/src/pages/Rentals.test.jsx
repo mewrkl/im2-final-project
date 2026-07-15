@@ -101,8 +101,10 @@ describe('Rentals page', () => {
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Overdue' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Returned' })).toBeInTheDocument();
-    expect(screen.getByText('Days overdue')).toBeInTheDocument();
-    expect(screen.getByText('10')).toBeInTheDocument();
+    // days_overdue now renders inside the shared Status cell, not a
+    // dedicated column — scoped to the row since "10d" is otherwise opaque.
+    const overdueRow = screen.getByText('Mark Villanueva').closest('tr');
+    expect(within(overdueRow).getByText('10d')).toBeInTheDocument();
   });
 
   it('clicking "View all" on Returned switches the filter to a single paginated Returned table', async () => {
@@ -133,11 +135,11 @@ describe('Rentals page', () => {
     renderPage(['/rentals?status=Overdue']);
 
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
-    expect(screen.getByText('Days overdue')).toBeInTheDocument();
-    // Scoped to the row: "10" alone would also match the new rows-per-page
-    // select's <option value="10">.
+    // days_overdue renders inside the shared Status cell as "10d"; scoped to
+    // the row since a bare "10" would also match the rows-per-page select's
+    // <option value="10">.
     const row = screen.getByText('Mark Villanueva').closest('tr');
-    expect(within(row).getByText('10')).toBeInTheDocument();
+    expect(within(row).getByText('10d')).toBeInTheDocument();
     expect(rentalsApi.listOverdueRentals).toHaveBeenCalled();
   });
 
