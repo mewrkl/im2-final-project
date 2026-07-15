@@ -15,12 +15,13 @@ export async function getDashboard() {
   const overdue_rentals = await dashboardDb.countRentalsByStatus(pool, 'Overdue');
   const available_units = await dashboardDb.countAvailableUnits(pool);
   const held_deposit_total = await dashboardDb.sumHeldDeposits(pool);
+  const outstanding_balances = await dashboardDb.countOutstandingUncovered(pool);
   const due_today = await rentalsDb.listDueToday(pool);
   const overdue = await rentalsDb.listOverdue(pool);
   const active = await rentalsDb.list(pool, { status: 'Active' });
 
   return {
-    stats: { active_rentals, overdue_rentals, available_units, held_deposit_total },
+    stats: { active_rentals, overdue_rentals, available_units, held_deposit_total, outstanding_balances },
     due_today,
     overdue,
     active,

@@ -1,0 +1,294 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { createDamage, getDamage } from '../api/damage.js';
+import { ApiError } from '../api/client.js';
+import { formatMoney, formatDate } from '../lib/format.js';
+import Button from './Button.jsx';
+import StatusBadge from './StatusBadge.jsx';
+import Spinner from './Spinner.jsx';
+import Field from './form/Field.jsx';
+import Select from './form/Select.jsx';
+import TextArea from './form/TextArea.jsx';
+import MoneyInput from './form/MoneyInput.jsx';
+import FormActions from './form/FormActions.jsx';
+
+function Detail({ label, children }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">{label}</dt>
+      <dd className="mt-0.5 text-sm text-gray-900">{children}</dd>
+    </div>
+  );
+}
+
+const EMPTY_FORM = {
+  severity: '',
+  description: '',
+  repair_cost: '',
+  charge_to_customer: '',
+  spawnMaintenance: false,
+};
+
+// A charge_to_customer of exactly 0.00 is indistinguishable from "not priced
+// yet" (replacement_cost defaults to 0.00, Inventory.jsx's controller
+// comment) — presenting it as a real prefill would silently under-charge a
+// lost unit. Only a positive replacement_cost is offered as a starting
+// value; staff still type the amount themselves when it's unset.
+function chargeSuggestion(line) {
+  const cost = Number(line?.replacement_cost);
+  return Number.isFinite(cost) && cost > 0 ? String(line.replacement_cost) : '';
+}
+
+/**
+ * Record-damage form, or a read-only assessment detail — the mode depends
+ * on whether `assessmentId` is supplied. `line` (rental_item_id, serial
+ * number, unit, return_condition) is the eligible line this form was
+ * opened from; only needed to build the create form and its header.
+ *
+ * Inner body only — no modal chrome, so it can render inside DamageModal's
+ * `<Modal>` wrapper AND inline on the guided settle page
+ * (client/src/pages/RentalSettle.jsx). `onCancel` is deliberately generic
+ * (not `onClose`): the modal wrapper maps it to closing the dialog, the
+ * settle page maps it to "Skip for now".
+ */
+export default function DamageBody({ open, onCancel, onCreated, line, assessmentId, cancelLabel }) {
+  const viewMode = assessmentId != null;
+  // A Lost line's severity must be Total Loss — the server 422s otherwise
+  // (damage.service.js) — so the field is forced rather than offering a
+  // choice that can only fail.
+  const isLostLine = line?.return_condition === 'Lost';
+
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+
+  const [form, setForm] = useState(EMPTY_FORM);
+  // Tracks a hand-edit to charge_to_customer so the replacement-cost prefill
+  // (on Lost, or on switching severity to Total Loss) never clobbers a value
+  // staff already typed — mirrors InventoryFormModal's rateTouched.
+  const [chargeTouched, setChargeTouched] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    setFormError('');
+    setChargeTouched(false);
+    setForm(
+      isLostLine
+        ? { ...EMPTY_FORM, severity: 'Total Loss', charge_to_customer: chargeSuggestion(line) }
+        : EMPTY_FORM,
+    );
+
+    if (!viewMode) return undefined;
+
+    setLoading(true);
+    setLoadError('');
+    setDetail(null);
+
+    let cancelled = false;
+    getDamage(assessmentId)
+      .then((row) => {
+        if (!cancelled) setDetail(row);
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError(err instanceof ApiError ? err.message : 'Could not load this assessment.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, viewMode, assessmentId, isLostLine, line]);
+
+  function updateField(key, value) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (key === 'charge_to_customer') setChargeTouched(true);
+  }
+
+  // Elevating a Damaged line's severity to Total Loss carries the same
+  // replacement-cost anchor as a Lost line — prefill it the same way,
+  // unless staff already hand-typed a charge.
+  function updateSeverity(value) {
+    setForm((prev) => ({
+      ...prev,
+      severity: value,
+      charge_to_customer:
+        value === 'Total Loss' && !chargeTouched ? chargeSuggestion(line) : prev.charge_to_customer,
+    }));
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFormError('');
+
+    if (!form.severity || !form.description.trim()) {
+      setFormError('Severity and description are required.');
+      return;
+    }
+
+    const body = {
+      rental_item_id: line.rental_item_id,
+      severity: form.severity,
+      description: form.description.trim(),
+    };
+    if (form.repair_cost !== '') body.repair_cost = Number(form.repair_cost);
+    if (form.charge_to_customer !== '') body.charge_to_customer = Number(form.charge_to_customer);
+    if (form.spawnMaintenance) body.spawnMaintenance = true;
+
+    setSubmitting(true);
+    try {
+      const row = await createDamage(body);
+      onCreated?.(row);
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Could not record this damage assessment. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return viewMode ? (
+    loading ? (
+      <div className="flex justify-center py-10">
+        <Spinner size="lg" />
+      </div>
+    ) : loadError ? (
+      <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+        {loadError}
+      </div>
+    ) : (
+      detail && (
+        <div className="flex flex-col gap-5">
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Detail label="Unit">
+              <span className="font-medium text-gray-900">{detail.serial_number}</span>{' '}
+              <span className="text-gray-500">
+                {detail.brand ? `${detail.brand} ` : ''}
+                {detail.model}
+              </span>
+            </Detail>
+            <Detail label="Severity">
+              <StatusBadge value={detail.severity} />
+            </Detail>
+            <Detail label="Repair cost">{formatMoney(detail.repair_cost)}</Detail>
+            <Detail label="Charge to customer">{formatMoney(detail.charge_to_customer)}</Detail>
+            <Detail label="Assessed by">{detail.assessed_by_name}</Detail>
+            <Detail label="Assessed at">{formatDate(detail.assessed_at)}</Detail>
+            <Detail label="Description">{detail.description}</Detail>
+            {detail.maintenance_id && (
+              <Detail label="Maintenance log">
+                <Link
+                  to={`/maintenance?inventory=${detail.inventory_id}`}
+                  className="font-medium text-accent-600 hover:text-accent-700"
+                >
+                  View maintenance log #{detail.maintenance_id}
+                </Link>{' '}
+                <StatusBadge value={detail.maintenance_status} />
+              </Detail>
+            )}
+          </dl>
+          <div className="flex justify-end border-t border-gray-100 pt-4">
+            <Button variant="secondary" onClick={onCancel}>
+              Close
+            </Button>
+          </div>
+        </div>
+      )
+    )
+  ) : (
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+      {line && (
+        <div className="rounded-md bg-gray-50 p-3 text-sm ring-1 ring-inset ring-gray-200">
+          <p className="font-medium text-gray-900">{line.serial_number}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500">
+            {line.brand ? `${line.brand} ` : ''}
+            {line.model} · returned <StatusBadge value={line.return_condition} />
+          </p>
+        </div>
+      )}
+
+      {formError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {formError}
+        </div>
+      )}
+
+      {isLostLine ? (
+        <Field label="Severity">
+          <div className="flex items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
+            <StatusBadge value="Total Loss" />
+            <span className="text-xs text-gray-500">
+              Fixed — a Lost unit is always assessed as a Total Loss.
+            </span>
+          </div>
+        </Field>
+      ) : (
+        <Field label="Severity" required>
+          <Select
+            enumKey="damageSeverity"
+            placeholder="Select a severity"
+            value={form.severity}
+            onChange={(e) => updateSeverity(e.target.value)}
+            disabled={submitting}
+            required
+          />
+        </Field>
+      )}
+
+      <Field label="Description" required>
+        <TextArea
+          value={form.description}
+          onChange={(e) => updateField('description', e.target.value)}
+          placeholder="What happened to the unit"
+          disabled={submitting}
+          required
+        />
+      </Field>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Repair cost">
+          <MoneyInput
+            value={form.repair_cost}
+            onChange={(e) => updateField('repair_cost', e.target.value)}
+            placeholder="0.00"
+            disabled={submitting}
+          />
+        </Field>
+        <Field label="Charge to customer">
+          <MoneyInput
+            value={form.charge_to_customer}
+            onChange={(e) => updateField('charge_to_customer', e.target.value)}
+            placeholder="0.00"
+            disabled={submitting}
+          />
+        </Field>
+      </div>
+
+      {isLostLine ? (
+        <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
+          This unit was Lost and is already Retired — it cannot be sent to maintenance.
+        </p>
+      ) : form.severity === 'Total Loss' ? (
+        <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
+          A Total Loss unit is written off, not repaired — it will be retired instead of sent to maintenance.
+        </p>
+      ) : (
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+          <input
+            type="checkbox"
+            checked={form.spawnMaintenance}
+            onChange={(e) => updateField('spawnMaintenance', e.target.checked)}
+            disabled={submitting}
+            className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
+          />
+          Send unit to maintenance
+        </label>
+      )}
+
+      <FormActions onCancel={onCancel} pending={submitting} submitLabel="Record damage" cancelLabel={cancelLabel} />
+    </form>
+  );
+}

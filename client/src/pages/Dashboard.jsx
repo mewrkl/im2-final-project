@@ -88,7 +88,7 @@ export default function Dashboard() {
       ) : (
         data && (
           <>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
               <StatTile
                 label="Active rentals"
                 value={data.stats.active_rentals}
@@ -113,6 +113,13 @@ export default function Dashboard() {
                 value={formatMoney(data.stats.held_deposit_total)}
                 caption="Cash currently held across active rentals"
                 to="/deposits?status=Held"
+              />
+              <StatTile
+                label="Outstanding balances"
+                value={data.stats.outstanding_balances}
+                tone={data.stats.outstanding_balances > 0 ? 'alert' : 'default'}
+                caption="Still owed beyond the deposit after settlement"
+                to="/deposits?uncovered=Outstanding"
               />
             </div>
 

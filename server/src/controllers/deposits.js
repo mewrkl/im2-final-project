@@ -3,7 +3,14 @@ import { positiveInt } from '../shared/validate.js';
 
 export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
-  const result = await depositsService.list({ status, page: req.query.page, pageSize: req.query.pageSize });
+  const uncovered =
+    typeof req.query.uncovered === 'string' && req.query.uncovered !== '' ? req.query.uncovered : undefined;
+  const result = await depositsService.list({
+    status,
+    uncovered,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  });
   res.status(200).json(result);
 }
 

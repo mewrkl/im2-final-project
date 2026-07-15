@@ -68,19 +68,27 @@ export async function lockRentalItem(executor, rentalItemId) {
 }
 
 /**
- * Lost lines on a rental that carry no assessment. A Lost unit leaves the
- * shop's hands for good, so the charge for it is not optional — the deposit
- * cannot be settled until every Lost line says what it cost (services/
- * deposits.service.js). Returns [] when the rental is clean.
+ * Damaged or Lost lines on a rental that carry no assessment. Either
+ * condition puts a real cost on the customer that only an assessment can
+ * record — a Lost unit leaves the shop's hands for good, and a Damaged unit
+ * still needs its repair/charge priced. The gate has to cover both: once a
+ * deposit leaves 'Held', damage.service.js's create() refuses any further
+ * assessment on its rental (the shortfall snapshot at resolution would
+ * otherwise be lying), so an unassessed Damaged line left unresolved here
+ * becomes permanently unrecordable the moment the deposit settles — the same
+ * data-loss trap the Lost-only version of this gate existed to close, left
+ * open on the Damaged branch. Deposits cannot be resolved until every such
+ * line says what it cost (services/deposits.service.js). Returns [] when the
+ * rental is clean.
  */
-export async function listUnassessedLostLines(executor, rentalId) {
+export async function listUnassessedChargeableLines(executor, rentalId) {
   const [rows] = await executor.query(
-    `SELECT ri.rental_item_id, i.serial_number
+    `SELECT ri.rental_item_id, i.serial_number, ri.return_condition
        FROM Rental_Items ri
        JOIN Inventory i ON i.inventory_id = ri.inventory_id
        LEFT JOIN Damage_Assessments da ON da.rental_item_id = ri.rental_item_id
       WHERE ri.rental_id = ?
-        AND ri.return_condition = 'Lost'
+        AND ri.return_condition IN ('Damaged', 'Lost')
         AND da.assessment_id IS NULL
       ORDER BY ri.rental_item_id`,
     [rentalId]
@@ -107,6 +115,6 @@ export default {
   listByRentalItem,
   findByRentalItem,
   lockRentalItem,
-  listUnassessedLostLines,
+  listUnassessedChargeableLines,
   insertAssessment,
 };

@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import RentalDetail from './RentalDetail.jsx';
 import * as rentalsApi from '../api/rentals.js';
+import * as depositsApi from '../api/deposits.js';
 import * as damageApi from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
@@ -103,6 +104,14 @@ const RETURNED_LATE_RENTAL = {
   },
 };
 
+// A stub target for the post-return navigate — mirrors NewRental's
+// DetailStub pattern so the redirect resolves to a real matched route
+// instead of leaving the router pointed at an unmatched location.
+function SettleStub() {
+  const { id } = useParams();
+  return <div>Settle Rental {id}</div>;
+}
+
 function renderDetail(id = '4') {
   return render(
     <MemoryRouter initialEntries={[`/rentals/${id}`]}>
@@ -110,6 +119,7 @@ function renderDetail(id = '4') {
         <EnumsContext.Provider value={MOCK_ENUMS}>
           <Routes>
             <Route path="/rentals/:id" element={<RentalDetail />} />
+            <Route path="/rentals/:id/settle" element={<SettleStub />} />
           </Routes>
         </EnumsContext.Provider>
       </ToastProvider>
@@ -239,15 +249,9 @@ describe('RentalDetail — return dialog (F9)', () => {
     expect(within(dialog).getByText('Unit will be retired.')).toBeInTheDocument();
   });
 
-  it('submits the exact request payload; success closes the dialog, refetches, and surfaces the penalty', async () => {
+  it('submits the exact request payload; success closes the dialog, surfaces the penalty toast, and hands off to the settle page', async () => {
     const user = userEvent.setup();
-    rentalsApi.getRental.mockResolvedValueOnce(ACTIVE_RENTAL).mockResolvedValueOnce({
-      ...ACTIVE_RENTAL,
-      status: 'Returned',
-      actual_return_date: '2026-07-13 10:00:00',
-      penalty: { penalty_id: 9, rental_id: 1, days_overdue: 3, daily_penalty_rate: '150.00', penalty_amount: '450.00', status: 'Pending', resolution_method: null },
-      items: ACTIVE_RENTAL.items.map((item) => ({ ...item, returned_at: '2026-07-13 10:00:00', return_condition: 'Good' })),
-    });
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
     rentalsApi.returnRental.mockResolvedValue({
       rental_id: 1,
       status: 'Returned',
@@ -275,7 +279,11 @@ describe('RentalDetail — return dialog (F9)', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await screen.findByText(/3 days overdue/)).toBeInTheDocument();
-    expect(rentalsApi.getRental).toHaveBeenCalledTimes(2); // initial load + post-return refetch
+    // No refetch-in-place — the money path (damage -> penalty -> deposit) is
+    // invisible on this page, so success hands off to the guided settle
+    // page instead (mirrors NewRental's post-checkout navigate).
+    expect(await screen.findByText('Settle Rental 1')).toBeInTheDocument();
+    expect(rentalsApi.getRental).toHaveBeenCalledTimes(1); // initial load only — no in-place refetch
   });
 
   it('a 409 from the server renders inline in the dialog; submit is disabled while in flight', async () => {
@@ -344,6 +352,87 @@ describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
     expect(RETURNED_LATE_RENTAL.penalty.status).toBe('Resolved');
     expect(screen.queryByRole('button', { name: 'Resolve deposit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resolve penalty' })).not.toBeInTheDocument();
+  });
+});
+
+// A Returned rental whose deposit was resolved (Forfeited) but still left an
+// Outstanding balance — the shape this batch's widened gate exists for: the
+// deposit is no longer Held, so the old gate hid the "Resolve deposit"
+// button entirely even though DepositResolveBody still has an actionable
+// pane (Mark paid / Write off) for it.
+const RETURNED_WITH_OUTSTANDING_BALANCE = {
+  ...RETURNED_LATE_RENTAL,
+  status: 'Returned',
+  deposit: {
+    ...RETURNED_LATE_RENTAL.deposit,
+    status: 'Forfeited',
+    refund_amount: '0.00',
+    resolved_at: '2026-05-18 15:00:00',
+    uncovered_amount: '3200.00',
+    uncovered_status: 'Outstanding',
+  },
+};
+
+describe('RentalDetail — outstanding balance (uncovered_amount)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows the Balance owed row with the amount and status badge when uncovered_amount is set', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_WITH_OUTSTANDING_BALANCE);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(screen.getByText('Balance owed')).toBeInTheDocument();
+    expect(screen.getByText('₱3,200.00')).toBeInTheDocument();
+    expect(screen.getByText('Outstanding')).toBeInTheDocument();
+  });
+
+  it('omits the Balance owed row when uncovered_amount is null', async () => {
+    rentalsApi.getRental.mockResolvedValue({
+      ...RETURNED_LATE_RENTAL,
+      deposit: { ...RETURNED_LATE_RENTAL.deposit, uncovered_amount: null, uncovered_status: null },
+    });
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(screen.queryByText('Balance owed')).not.toBeInTheDocument();
+  });
+
+  it('shows a deposit action button (Settle balance) even though the deposit is already resolved, and it opens the resolve modal', async () => {
+    const user = userEvent.setup();
+    rentalsApi.getRental.mockResolvedValue(RETURNED_WITH_OUTSTANDING_BALANCE);
+    depositsApi.getDeposit.mockResolvedValue({
+      deposit_id: 4,
+      rental_id: 4,
+      customer_name: 'Paolo Garcia',
+      rental_status: 'Returned',
+      amount: '5000.00',
+      status: 'Forfeited',
+      refund_amount: '0.00',
+      method: null,
+      resolved_at: '2026-05-18 15:00:00',
+      notes: null,
+      uncovered_amount: '3200.00',
+      uncovered_status: 'Outstanding',
+    });
+    depositsApi.getDepositSuggestion.mockResolvedValue({
+      deposit_amount: '5000.00',
+      penalty_due: '0.00',
+      damage_charges: '8200.00',
+      suggested_refund: '0.00',
+      uncovered: '3200.00',
+    });
+
+    renderDetail('4');
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+
+    const settleButton = screen.getByRole('button', { name: 'Settle balance' });
+    await user.click(settleButton);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Outstanding balance')).toBeInTheDocument();
+    expect(depositsApi.getDeposit).toHaveBeenCalledWith(4);
   });
 });
 

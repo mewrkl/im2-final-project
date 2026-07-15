@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getRental, returnRental } from '../api/rentals.js';
 import { listDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
@@ -53,6 +53,7 @@ function Detail({ label, children }) {
 
 export default function RentalDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const [rental, setRental] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -159,7 +160,11 @@ export default function RentalDetail() {
           ? `Return processed — ${result.penalty.days_overdue} day${result.penalty.days_overdue === 1 ? '' : 's'} overdue, ${formatMoney(result.penalty.penalty_amount)} penalty recorded.`
           : 'Return processed — no penalty due.',
       );
-      await load();
+      // Damage/penalty/deposit resolution is a sequential, server-enforced
+      // chain the return dialog doesn't surface at all — hand off to the
+      // guided settle page instead of silently reloading in place (mirrors
+      // NewRental's post-checkout navigate).
+      navigate(`/rentals/${rental.rental_id}/settle`);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not process the return. Please try again.';
       setReturnError(message);
@@ -231,6 +236,21 @@ export default function RentalDetail() {
     },
   ];
 
+  // Mirrors the guided settle page's own step-building rules
+  // (RentalSettle.jsx) so the button only appears when there is actually
+  // somewhere for it to send staff: an unassessed Damaged/Lost line (an
+  // undecided assessments entry is treated as still-outstanding — it either
+  // resolves to "yes" a moment later or the settle page finds nothing), a
+  // still-Pending penalty, or a still-Held deposit whose rental is closed
+  // out enough to resolve it.
+  const hasOutstanding =
+    !!rental &&
+    (rental.items.some(
+      (item) => DAMAGE_ELIGIBLE_CONDITIONS.includes(item.return_condition) && !assessments[item.rental_item_id],
+    ) ||
+      rental.penalty?.status === 'Pending' ||
+      (rental.deposit?.status === 'Held' && DEPOSIT_RESOLVABLE_RENTAL_STATUSES.includes(rental.status)));
+
   return (
     <div className="flex flex-col gap-5">
       <div>
@@ -279,6 +299,13 @@ export default function RentalDetail() {
                       <Button variant="primary" onClick={openReturnModal}>
                         Process return
                       </Button>
+                    )}
+                    {hasOutstanding && (
+                      <Link to={`/rentals/${rental.rental_id}/settle`}>
+                        <Button variant={RETURNABLE_STATUSES.includes(rental.status) ? 'secondary' : 'primary'}>
+                          Settle
+                        </Button>
+                      </Link>
                     )}
                   </div>
                 </div>
@@ -333,11 +360,24 @@ export default function RentalDetail() {
                       <Detail label="Resolved at">
                         {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : <span className="text-gray-400">—</span>}
                       </Detail>
+                      {rental.deposit.uncovered_amount !== null && rental.deposit.uncovered_amount !== undefined && (
+                        <Detail label="Balance owed">
+                          <span className="inline-flex items-center gap-2">
+                            {formatMoney(rental.deposit.uncovered_amount)}
+                            <StatusBadge value={rental.deposit.uncovered_status} />
+                          </span>
+                        </Detail>
+                      )}
                       {rental.deposit.notes && <Detail label="Notes">{rental.deposit.notes}</Detail>}
                     </dl>
                     {rental.deposit.status === 'Held' && DEPOSIT_RESOLVABLE_RENTAL_STATUSES.includes(rental.status) && (
                       <Button variant="secondary" className="self-start" onClick={() => setDepositModalOpen(true)}>
                         Resolve deposit
+                      </Button>
+                    )}
+                    {rental.deposit.status !== 'Held' && rental.deposit.uncovered_status === 'Outstanding' && (
+                      <Button variant="secondary" className="self-start" onClick={() => setDepositModalOpen(true)}>
+                        Settle balance
                       </Button>
                     )}
                   </div>

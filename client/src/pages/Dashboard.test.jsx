@@ -26,7 +26,13 @@ function renderPage() {
 }
 
 const DASHBOARD_DATA = {
-  stats: { active_rentals: 3, overdue_rentals: 1, available_units: 12, held_deposit_total: '17300.00' },
+  stats: {
+    active_rentals: 3,
+    overdue_rentals: 1,
+    available_units: 12,
+    held_deposit_total: '17300.00',
+    outstanding_balances: 2,
+  },
   active: [
     { rental_id: 9, customer_name: 'Liza Cruz', expected_return_date: '2026-07-15', status: 'Active', item_count: 1, total_amount: '1400.00' },
   ],
@@ -83,6 +89,28 @@ describe('Dashboard page', () => {
 
     const availableTile = screen.getByText('Available units').closest('a');
     expect(availableTile).toHaveAttribute('href', '/inventory?availability=Available');
+  });
+
+  it('renders the Outstanding balances tile from stats.outstanding_balances and deep-links to the balance-owed filter', async () => {
+    dashboardApi.getDashboard.mockResolvedValue(DASHBOARD_DATA);
+    renderPage();
+
+    expect(await screen.findByText('Outstanding balances')).toBeInTheDocument();
+    const tile = screen.getByText('Outstanding balances').closest('a');
+    expect(tile).toHaveAttribute('href', '/deposits?uncovered=Outstanding');
+    expect(within(tile).getByText('2')).toBeInTheDocument();
+  });
+
+  it('the Outstanding balances tile is not alert-toned when the count is zero', async () => {
+    dashboardApi.getDashboard.mockResolvedValue({
+      ...DASHBOARD_DATA,
+      stats: { ...DASHBOARD_DATA.stats, outstanding_balances: 0 },
+    });
+    renderPage();
+
+    const tile = await screen.findByText('Outstanding balances');
+    const valueEl = tile.closest('a').querySelector('p.mt-1');
+    expect(valueEl).not.toHaveClass('text-red-600');
   });
 
   it('shows an explicit error banner on fetch failure, never a blank page', async () => {

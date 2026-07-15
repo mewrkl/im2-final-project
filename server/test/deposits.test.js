@@ -113,6 +113,45 @@ describe('GET /api/deposits', () => {
     expect(res.status).toBe(400);
   });
 
+  it('?uncovered=Outstanding -> only Outstanding-balance rows, seeded deposits 6 and 22 present', async () => {
+    const res = await agent.get('/api/deposits?status=all&uncovered=Outstanding&pageSize=100');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.every((d) => d.uncovered_status === 'Outstanding')).toBe(true);
+
+    const ids = res.body.rows.map((d) => d.deposit_id);
+    expect(ids).toContain(6);
+    expect(ids).toContain(22);
+  });
+
+  it('?uncovered= alone suppresses the Held default, so the dashboard tile drills through to real rows', async () => {
+    // uncovered_amount is only written when a deposit is resolved, so a Held
+    // deposit's balance is NULL by construction. Letting status default to
+    // 'Held' here would make this page structurally empty every time while the
+    // dashboard's Outstanding tile counted rows right next to it.
+    const res = await agent.get('/api/deposits?uncovered=Outstanding&pageSize=100');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.every((d) => d.uncovered_status === 'Outstanding')).toBe(true);
+
+    const ids = res.body.rows.map((d) => d.deposit_id);
+    expect(ids).toContain(6);
+    expect(ids).toContain(22);
+  });
+
+  it('an EXPLICIT ?status=Held&uncovered= is still honoured literally -> no rows', async () => {
+    // Only the default is suppressed, never an explicit choice. Asserting an
+    // empty list is safe here despite the parallel suites: no concurrent test
+    // can manufacture a row, because a Held deposit with a non-NULL balance
+    // cannot exist (resolve is what writes it, and that moves status off Held).
+    const res = await agent.get('/api/deposits?status=Held&uncovered=Outstanding&pageSize=100');
+    expect(res.status).toBe(200);
+    expect(res.body.rows).toEqual([]);
+  });
+
+  it('?uncovered=Bogus -> 400', async () => {
+    const res = await agent.get('/api/deposits?uncovered=Bogus');
+    expect(res.status).toBe(400);
+  });
+
   it('?page=&pageSize= paginates and clamps; junk -> 400', async () => {
     const res = await agent.get('/api/deposits?status=all&page=1&pageSize=2');
     expect(res.status).toBe(200);
@@ -163,16 +202,18 @@ describe('GET /api/deposits/:id/suggestion (A7 ground truth)', () => {
     expect(res.body.suggested_refund).toBe('1500.00');
   });
 
-  it('reports the Lost units still to be priced, so the screen cannot offer a settlement that would be rejected', async () => {
+  it('reports Damaged/Lost lines still to be priced, so the screen cannot offer a settlement that would be rejected', async () => {
     const clean = await agent.get('/api/deposits/8/suggestion');
     expect(clean.status).toBe(200);
-    expect(clean.body.unassessed_lost_serials).toEqual([]);
+    expect(clean.body.unassessed_lines).toEqual([]);
 
     await pool.query(`UPDATE Rental_Items SET return_condition = 'Lost' WHERE rental_item_id = 9`);
     try {
       const res = await agent.get('/api/deposits/8/suggestion');
       expect(res.status).toBe(200);
-      expect(res.body.unassessed_lost_serials).toEqual(['NK-Z6M3-003']);
+      expect(res.body.unassessed_lines).toEqual([
+        { rental_item_id: 9, serial_number: 'NK-Z6M3-003', return_condition: 'Lost' },
+      ]);
       // The trap this closes: charges still read 0.00, so the ledger alone
       // would make a Full Refund look perfectly reasonable.
       expect(res.body.damage_charges).toBe('0.00');
@@ -432,6 +473,53 @@ describe('POST /api/deposits/:id/resolve', () => {
         expect(rows[0].status).toBe('Held');
       } finally {
         await pool.query(`UPDATE Rental_Items SET return_condition = 'Good' WHERE rental_item_id = 9`);
+      }
+    });
+
+    it('a Damaged line with no assessment blocks settlement -> 422 naming the serial and condition', async () => {
+      // Widened gate (was Lost-only): a Damaged line with no assessment must
+      // block settlement exactly like a Lost line does — once the deposit
+      // resolves, damage.service.js refuses any further assessment on this
+      // rental, so an unpriced Damaged line let through here could never be
+      // charged for.
+      await pool.query(`UPDATE Rental_Items SET return_condition = 'Damaged' WHERE rental_item_id = 9`);
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/NK-Z6M3-003 \(Damaged\)/);
+
+        const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+        expect(rows[0].status).toBe('Held');
+      } finally {
+        await pool.query(`UPDATE Rental_Items SET return_condition = 'Good' WHERE rental_item_id = 9`);
+      }
+    });
+
+    it('a rental whose Damaged+Lost lines all carry assessments resolves fine', async () => {
+      // Rental 8's line, made Damaged and then actually assessed, must no
+      // longer block settlement — the gate only bites while a chargeable
+      // line has NO assessment on file.
+      await pool.query(`UPDATE Rental_Items SET return_condition = 'Damaged' WHERE rental_item_id = 9`);
+      let assessmentId;
+      try {
+        const assess = await agent.post('/api/damage').send({
+          rental_item_id: 9,
+          severity: 'Minor',
+          description: 'Priced before settlement so the gate clears',
+          charge_to_customer: 200,
+        });
+        expect(assess.status).toBe(201);
+        assessmentId = assess.body.assessment_id;
+
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Partial Refund', refund_amount: 12000.0, method: 'Cash' });
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe('Partial Refund');
+      } finally {
+        if (assessmentId) {
+          await pool.query('DELETE FROM Damage_Assessments WHERE assessment_id = ?', [assessmentId]);
+        }
+        await pool.query(`UPDATE Rental_Items SET return_condition = 'Good' WHERE rental_item_id = 9`);
+        await restoreDeposit8();
       }
     });
   });

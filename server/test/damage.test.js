@@ -324,6 +324,21 @@ describe('POST /api/damage', () => {
     // The shortfall is snapshotted at resolution, so a charge arriving after
     // it could never reach the refund or the balance owed.
     const { rentalId, rentalItemId } = await freshReturnedLine('settled', 'Damaged');
+
+    // The widened unassessed-chargeable-line gate (deposits.service.js) now
+    // blocks resolution of a Damaged line with no assessment on file, so this
+    // line has to be priced (at 0 charge, so Full Refund itself is not
+    // blocked by the separate "charges must be honoured" rule) before the
+    // deposit can be resolved at all.
+    const firstAssessment = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Minor',
+      description: 'Priced at checkout-side inspection, no charge to the customer',
+      charge_to_customer: 0,
+    });
+    expect(firstAssessment.status).toBe(201);
+    createdAssessmentIds.push(firstAssessment.body.assessment_id);
+
     const resolve = await agent
       .post(`/api/deposits/${(await depositIdFor(rentalId))}/resolve`)
       .send({ status: 'Full Refund', method: 'Cash' });
@@ -341,7 +356,7 @@ describe('POST /api/damage', () => {
     const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
       rentalItemId,
     ]);
-    expect(rows[0].n).toBe(0);
+    expect(rows[0].n).toBe(1);
   });
 
   describe('validation', () => {

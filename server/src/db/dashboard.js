@@ -28,4 +28,12 @@ export async function sumHeldDeposits(executor) {
   return rows[0].total;
 }
 
-export default { countRentalsByStatus, countAvailableUnits, sumHeldDeposits };
+/** Count of Deposits rows whose uncovered_status is currently 'Outstanding'. */
+export async function countOutstandingUncovered(executor) {
+  const [rows] = await executor.query(
+    "SELECT COUNT(*) AS count FROM Deposits WHERE uncovered_status = 'Outstanding'"
+  );
+  return rows[0].count;
+}
+
+export default { countRentalsByStatus, countAvailableUnits, sumHeldDeposits, countOutstandingUncovered };

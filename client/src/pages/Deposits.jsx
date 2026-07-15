@@ -21,6 +21,20 @@ const FILTERS = [
   { value: 'Partial Refund', label: 'Partial Refund' },
   { value: 'Forfeited', label: 'Forfeited' },
 ];
+
+// A second, independent facet on Deposits.uncovered_status — what a
+// customer still owes AFTER a deposit was resolved. Composes with `status`
+// in the URL exactly like it composes on the server (deposits.service.js's
+// `list`): an explicit `?uncovered=` suppresses the server's 'Held' default,
+// so leaving the status pill on "All" while filtering by balance is the
+// correct, honest combination — a Held deposit's balance is always NULL by
+// construction, so "Held" + any balance is structurally empty.
+const UNCOVERED_FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'Outstanding', label: 'Outstanding' },
+  { value: 'Paid', label: 'Paid' },
+  { value: 'Written Off', label: 'Written Off' },
+];
 const COLUMNS_BASE = (navigate) => [
   { key: 'deposit_id', header: 'Deposit', render: (row) => <span className="font-medium text-gray-900">#{row.deposit_id}</span> },
   {
@@ -77,6 +91,7 @@ export default function Deposits() {
   // Deep-link (e.g. the dashboard "Held deposits" tile → /deposits?status=Held)
   // pre-selects the matching filter pill, mirroring Rentals/Inventory.
   const [filter, setFilterState] = useState(searchParams.get('status') || '');
+  const [uncoveredFilter, setUncoveredFilterState] = useState(searchParams.get('uncovered') || '');
   const [selectedId, setSelectedId] = useState(null);
 
   // Mirrors Reports.jsx's round-trip idiom: filter changes write ?status=
@@ -88,6 +103,19 @@ export default function Deposits() {
       const next = new URLSearchParams(prev);
       if (value) next.set('status', value);
       else next.delete('status');
+      return next;
+    });
+  }
+
+  // Same round-trip, on the independent ?uncovered= facet (dashboard's
+  // "Outstanding balances" tile deep-links here as
+  // /deposits?uncovered=Outstanding).
+  function setUncoveredFilter(value) {
+    setUncoveredFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('uncovered', value);
+      else next.delete('uncovered');
       return next;
     });
   }
@@ -111,7 +139,10 @@ export default function Deposits() {
   ];
 
   // ---- single-status full paginated view -----------------------------------
-  const fetchDeposits = useCallback(({ page, pageSize }) => listDeposits({ status: filter, page, pageSize }), [filter]);
+  const fetchDeposits = useCallback(
+    ({ page, pageSize }) => listDeposits({ status: filter, uncovered: uncoveredFilter, page, pageSize }),
+    [filter, uncoveredFilter],
+  );
   const {
     rows: deposits,
     total,
@@ -122,7 +153,7 @@ export default function Deposits() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchDeposits, { status: filter }, { pageSize: 20, persist: true });
+  } = usePaginatedList(fetchDeposits, { status: filter, uncovered: uncoveredFilter }, { pageSize: 20, persist: true });
 
   function closeModal(resolved) {
     setSelectedId(null);
@@ -132,7 +163,18 @@ export default function Deposits() {
     }
   }
 
-  const showAll = filter === '';
+  // The grouped "All" sections are a status-status view (Held queue +
+  // terminal previews) — an active balance filter doesn't fit that shape, so
+  // it always drops to the single paginated table below, even while status
+  // is still 'All'.
+  const showAll = filter === '' && uncoveredFilter === '';
+  const listTitle = filter || (uncoveredFilter ? `Balance: ${uncoveredFilter}` : 'All');
+  const listEmptyMessage =
+    filter && uncoveredFilter
+      ? `No deposits match ${filter} with a ${uncoveredFilter} balance.`
+      : filter
+        ? `No deposits match ${filter}.`
+        : `No deposits have a ${uncoveredFilter} balance.`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -141,7 +183,13 @@ export default function Deposits() {
         <p className="mt-0.5 text-sm text-gray-500">Held liabilities awaiting refund, forfeiture, or partial resolution.</p>
       </div>
 
-      <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
+      <div className="flex flex-col gap-2">
+        <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
+        <div>
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">Balance owed</p>
+          <FilterPills options={UNCOVERED_FILTERS} value={uncoveredFilter} onChange={setUncoveredFilter} />
+        </div>
+      </div>
 
       {showAll ? (
         <div className="flex flex-col gap-6">
@@ -181,14 +229,14 @@ export default function Deposits() {
               {loadError}
             </div>
           )}
-          <TableSection title={filter} loading={loading}>
+          <TableSection title={listTitle} loading={loading}>
             <div className="flex flex-col gap-3">
               <Table
                 columns={columns}
                 rows={deposits}
                 rowKey="deposit_id"
                 onRowClick={goToDeposit}
-                emptyMessage={`No deposits match ${filter}.`}
+                emptyMessage={listEmptyMessage}
               />
               <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </div>

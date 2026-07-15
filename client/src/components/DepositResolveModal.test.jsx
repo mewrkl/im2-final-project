@@ -94,7 +94,7 @@ describe('DepositResolveModal — a Lost unit that has not been priced', () => {
       damage_charges: '0.00',
       suggested_refund: '3000.00',
       uncovered: '0.00',
-      unassessed_lost_serials: ['NK-Z6M3-003'],
+      unassessed_lines: [{ rental_item_id: 9, serial_number: 'NK-Z6M3-003', return_condition: 'Lost' }],
     });
   });
 
@@ -102,7 +102,7 @@ describe('DepositResolveModal — a Lost unit that has not been priced', () => {
     renderModal({ depositId: 7 });
 
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText('Record the loss first');
+    await within(dialog).findByText('Record the cost first');
 
     expect(within(dialog).getByText(/NK-Z6M3-003/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('radio', { name: 'Full Refund' })).not.toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('DepositResolveModal — a Lost unit that has not been priced', () => {
 
   it('cannot resolve at all while a loss is unpriced', async () => {
     renderModal({ depositId: 7 });
-    await screen.findByText('Record the loss first');
+    await screen.findByText('Record the cost first');
     expect(depositsApi.resolveDeposit).not.toHaveBeenCalled();
   });
 });
@@ -146,6 +146,29 @@ describe('DepositResolveModal — Full Refund blocked by outstanding charges', (
 
     await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalled());
     expect(depositsApi.resolveDeposit.mock.calls[0][1].status).not.toBe('Full Refund');
+  });
+
+  it('defaults to Forfeited, not Partial Refund, when the charges swallow the deposit whole', async () => {
+    // Regression: the default was Partial Refund whenever any charge existed.
+    // At this boundary the suggestion is 0.00, and the server accepts Partial
+    // only STRICTLY between 0 and the deposit amount — so the form opened
+    // pre-set to a choice it would always reject, on the exact scenario the
+    // guided settlement page is built around (charges exceeding the deposit).
+    depositsApi.getDepositSuggestion.mockResolvedValue({
+      deposit_amount: '23000.00',
+      penalty_due: '3000.00',
+      damage_charges: '50000.00',
+      suggested_refund: '0.00',
+      uncovered: '30000.00',
+      unassessed_lines: [],
+    });
+    renderModal({ depositId: 7 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+
+    expect(within(dialog).getByRole('radio', { name: 'Forfeited' })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: 'Partial Refund' })).not.toBeChecked();
   });
 });
 

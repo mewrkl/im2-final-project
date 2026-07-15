@@ -96,6 +96,8 @@ describe('GET /api/dashboard', () => {
     expect(stats.available_units).toBeGreaterThanOrEqual(0);
     expect(typeof stats.held_deposit_total).toBe('string');
     expect(stats.held_deposit_total).toMatch(/^\d+\.\d{2}$/);
+    expect(typeof stats.outstanding_balances).toBe('number');
+    expect(stats.outstanding_balances).toBeGreaterThanOrEqual(0);
 
     expect(Array.isArray(res.body.due_today)).toBe(true);
     expect(Array.isArray(res.body.overdue)).toBe(true);
@@ -133,6 +135,15 @@ describe('GET /api/dashboard', () => {
 
     const overdueRow = res.body.active.find((r) => r.rental_id === rentalIds.overdue);
     expect(overdueRow).toBeFalsy();
+  });
+
+  it('outstanding_balances is at least the two seeded Outstanding deposits (6 and 22)', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    // A floor, never an exact count — other suites can create/settle their
+    // own Outstanding balances concurrently.
+    expect(res.body.stats.outstanding_balances).toBeGreaterThanOrEqual(2);
   });
 
   it('held_deposit_total is at least the own fixtures\' deposit total', async () => {

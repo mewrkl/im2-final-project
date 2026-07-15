@@ -15,6 +15,7 @@ import Inventory from './pages/Inventory.jsx';
 import Rentals from './pages/Rentals.jsx';
 import NewRental from './pages/NewRental.jsx';
 import RentalDetail from './pages/RentalDetail.jsx';
+import RentalSettle from './pages/RentalSettle.jsx';
 import Deposits from './pages/Deposits.jsx';
 import Penalties from './pages/Penalties.jsx';
 import Maintenance from './pages/Maintenance.jsx';
@@ -59,6 +60,7 @@ function AppRoutes() {
         <Route path="rentals" element={<Rentals />} />
         <Route path="rentals/new" element={<NewRental />} />
         <Route path="rentals/:id" element={<RentalDetail />} />
+        <Route path="rentals/:id/settle" element={<RentalSettle />} />
         <Route path="deposits" element={<Deposits />} />
         <Route path="penalties" element={<Penalties />} />
         <Route path="maintenance" element={<Maintenance />} />

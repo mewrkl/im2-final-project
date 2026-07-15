@@ -15,14 +15,22 @@
  * The Held view is sorted oldest-first (`created_at ASC` — longest-held
  * liability first, a work queue); every other view is `resolved_at DESC`.
  */
-// Shared WHERE builder — list() and count() must never drift.
-function buildFilter({ status } = {}) {
+// Shared WHERE builder — list() and count() must never drift. `uncovered`
+// filters on Deposits.uncovered_status and composes with `status` (both
+// conditions AND together) rather than replacing it — a caller can ask for,
+// say, every Forfeited deposit that still has an Outstanding balance.
+function buildFilter({ status, uncovered } = {}) {
   const conditions = [];
   const params = [];
 
   if (status) {
     conditions.push('d.status = ?');
     params.push(status);
+  }
+
+  if (uncovered) {
+    conditions.push('d.uncovered_status = ?');
+    params.push(uncovered);
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -34,8 +42,8 @@ function buildFilter({ status } = {}) {
  * unchanged; when provided, `LIMIT ? OFFSET ?` is appended (Workstream C
  * pagination).
  */
-export async function list(executor, { status } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ status });
+export async function list(executor, { status, uncovered } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, uncovered });
   const allParams = [...params];
   const orderBy = status === 'Held' ? 'd.created_at ASC' : 'd.resolved_at DESC';
 
@@ -57,8 +65,8 @@ export async function list(executor, { status } = {}, { limit, offset } = {}) {
 }
 
 /** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
-export async function count(executor, { status } = {}) {
-  const { where, params } = buildFilter({ status });
+export async function count(executor, { status, uncovered } = {}) {
+  const { where, params } = buildFilter({ status, uncovered });
   const [rows] = await executor.query(
     `SELECT COUNT(*) AS total
        FROM Deposits d

@@ -48,11 +48,27 @@ function optionalNotes(value) {
  * `status` arrives from the controller as a raw (possibly undefined)
  * query-string value: omitted -> 'Held' (default queue view), 'all' -> null
  * (every status), an enum member -> itself, anything else -> 400.
+ *
+ * `uncovered` is a separate, optional filter on Deposits.uncovered_status
+ * (ADR-0004: validated against the shared ENUMS.uncoveredStatus, never
+ * hard-coded). It composes with an EXPLICIT `status` — but it suppresses
+ * status's 'Held' default, and that exception is load-bearing rather than
+ * convenience. `uncovered_amount` is only ever written when a deposit is
+ * resolved, so a Held deposit's balance is always NULL by construction:
+ * inheriting the default would make `?uncovered=Outstanding` a structurally
+ * empty page, every time, while the dashboard tile beside it counted rows.
+ * These are two different queues — "deposits awaiting resolution" and "money
+ * still owed after one" — and the second must not inherit the first's default.
+ * An explicit `?status=Held&uncovered=Outstanding` is still honoured literally
+ * and still returns nothing, because that is what it asks for.
  */
-export async function list({ status, page, pageSize } = {}) {
+export async function list({ status, uncovered, page, pageSize } = {}) {
+  const validatedUncovered =
+    uncovered === undefined ? null : enumOf(uncovered, ENUMS.uncoveredStatus, 'uncovered');
+
   let validatedStatus;
   if (status === undefined) {
-    validatedStatus = 'Held';
+    validatedStatus = validatedUncovered === null ? 'Held' : null;
   } else if (status === 'all') {
     validatedStatus = null;
   } else {
@@ -60,7 +76,7 @@ export async function list({ status, page, pageSize } = {}) {
   }
 
   const pagination = parsePagination({ page, pageSize });
-  const filters = { status: validatedStatus };
+  const filters = { status: validatedStatus, uncovered: validatedUncovered };
   const rows = await depositsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
   const total = await depositsDb.count(pool, filters);
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
@@ -77,11 +93,12 @@ export async function getById(id) {
 /**
  * A7 refund suggestion — readable for any deposit regardless of status.
  *
- * `unassessed_lost_serials` rides along because the suggestion is what the
- * resolve screen is built from, and a Lost unit with no assessment blocks every
- * resolve target (see `resolve` below). Without it the screen reads 0.00 in
- * charges and offers a Full Refund that the server can only reject — the number
- * looks settled precisely because the loss has not been priced yet.
+ * `unassessed_lines` rides along because the suggestion is what the resolve
+ * screen is built from, and a Damaged or Lost line with no assessment blocks
+ * every resolve target (see `resolve` below). Without it the screen reads
+ * 0.00 in charges and offers a Full Refund that the server can only reject —
+ * the number looks settled precisely because the cost has not been priced
+ * yet.
  */
 export async function suggestion(id) {
   const existing = await depositsDb.getById(pool, id);
@@ -89,8 +106,15 @@ export async function suggestion(id) {
     throw new AppError(404, 'Deposit not found');
   }
   const row = await depositsDb.getSuggestion(pool, id);
-  const unassessedLost = await damageDb.listUnassessedLostLines(pool, existing.rental_id);
-  return { ...row, unassessed_lost_serials: unassessedLost.map((line) => line.serial_number) };
+  const unassessed = await damageDb.listUnassessedChargeableLines(pool, existing.rental_id);
+  return {
+    ...row,
+    unassessed_lines: unassessed.map((line) => ({
+      rental_item_id: line.rental_item_id,
+      serial_number: line.serial_number,
+      return_condition: line.return_condition,
+    })),
+  };
 }
 
 /**
@@ -187,15 +211,20 @@ export async function resolve(id, body = {}) {
       );
     }
 
-    // A Lost unit is gone for good, so what it cost is not optional. Without
-    // this the deposit could be forfeited against a loss the records never
-    // priced — exactly the deposit dispute this system exists to prevent.
-    const unassessedLost = await damageDb.listUnassessedLostLines(conn, fresh.rental_id);
-    if (unassessedLost.length > 0) {
-      const serials = unassessedLost.map((line) => line.serial_number).join(', ');
+    // A Lost unit is gone for good, and a Damaged unit still needs its cost
+    // priced — either way what it cost is not optional. Without this the
+    // deposit could be resolved against a loss or a damage charge the records
+    // never priced — exactly the deposit dispute this system exists to
+    // prevent. It also closes the other half of the trap: once this deposit
+    // leaves 'Held', damage.service.js refuses any further assessment on this
+    // rental, so an unassessed Damaged line let through here could never be
+    // priced again.
+    const unassessed = await damageDb.listUnassessedChargeableLines(conn, fresh.rental_id);
+    if (unassessed.length > 0) {
+      const named = unassessed.map((line) => `${line.serial_number} (${line.return_condition})`).join(', ');
       throw new AppError(
         422,
-        `Record a damage assessment for every Lost unit before settling this deposit — still unassessed: ${serials}`
+        `Record a damage assessment for every Damaged or Lost unit before settling this deposit — still unassessed: ${named}`
       );
     }
 
