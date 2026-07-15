@@ -16,25 +16,49 @@ const LIST_JOIN = `
 `;
 
 /**
- * The ADR-0009 lazy-flip UPDATE, verbatim. Always run on the pool
- * (autocommit) — never inside a transaction. Idempotent: only rows currently
- * Active, not yet returned, and past their expected return date flip to
- * Overdue. Reserved/Cancelled are untouched; Returned can never regress.
+ * The ADR-0009 lazy flip. Always run on the pool (autocommit) — never inside
+ * a transaction. Idempotent: only rows currently Active, not yet returned,
+ * and past their expected return date flip to Overdue. Reserved/Cancelled are
+ * untouched; Returned can never regress.
  *
- * Known defect (ADR-0014): this UPDATE walks `idx_rentals_status`, taking
- * index locks before the PRIMARY-key rows it goes on to update — the
- * opposite order from a concurrent return, which holds its PRIMARY row and
- * then maintains the same index. The two deadlock, and the return is the
- * one InnoDB rolls back (surfacing as a 500). Recorded and deferred, not
- * fixed: see ADR-0014 for the evidence and the intended repair.
+ * Two statements, not one, and that is the whole point (ADR-0014). A single
+ * `UPDATE ... WHERE status = 'Active' ...` is driven by `idx_rentals_status`,
+ * so it holds index locks and then waits for the PRIMARY rows it updates —
+ * the opposite order from a concurrent return, which holds its PRIMARY row
+ * (`SELECT ... FOR UPDATE`) and then waits to maintain that same index. The
+ * cycle deadlocked (errno 1213) and InnoDB rolled a victim back into a bare
+ * HTTP 500. Selecting the candidates first and updating them BY PRIMARY KEY
+ * makes both sides take PRIMARY before the index, so the cycle cannot form
+ * (verified with EXPLAIN: `key: PRIMARY`, where the one-statement form
+ * reported `key: idx_rentals_status`).
+ *
+ * The gap between the two statements is benign: the UPDATE re-checks the same
+ * predicate, so a row that stopped being Active in between is simply not
+ * flipped. The SELECT is a plain non-locking read — it must not be `FOR
+ * UPDATE`, which would reintroduce the very index-then-PRIMARY order this
+ * removes.
  */
 export async function markOverdue(executor) {
-  await executor.query(
-    `UPDATE Rentals
-        SET status = 'Overdue'
+  const [candidates] = await executor.query(
+    `SELECT rental_id
+       FROM Rentals
       WHERE status = 'Active'
         AND actual_return_date IS NULL
         AND expected_return_date < CURDATE()`
+  );
+  if (candidates.length === 0) {
+    // Nothing to flip. Also guards the UPDATE below: `IN ()` is a syntax error.
+    return;
+  }
+
+  await executor.query(
+    `UPDATE Rentals
+        SET status = 'Overdue'
+      WHERE rental_id IN (?)
+        AND status = 'Active'
+        AND actual_return_date IS NULL
+        AND expected_return_date < CURDATE()`,
+    [candidates.map((row) => row.rental_id)]
   );
 }
 

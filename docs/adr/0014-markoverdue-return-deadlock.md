@@ -1,7 +1,11 @@
 # ADR-0014: The markOverdue/return deadlock — recorded, not yet fixed
 
-- **Status:** Accepted — records a known defect and a deliberate deferral. No
-  code change accompanies this record.
+- **Status:** Superseded by ADR-0015 — the deferral recorded here was reversed and
+  the defect is fixed. Two factual claims below did not survive re-measurement:
+  the "~5% of runs" impact figure, and "always as a return that gets a 500" (any
+  markOverdue caller can be the victim, deposit resolution and the dashboard
+  included). ADR-0015 carries the corrected measurements. The text below is left
+  exactly as it was written, as the reasoning believed at the time.
 - **Date:** 2026-07-15
 - **Related:** ADR-0005 (transactions and checkout locking), ADR-0009 (lazy
   overdue flip)

@@ -19,11 +19,12 @@ const RETRYABLE_ERRNOS = new Set([1213, 1205]);
 // checkout template above verbatim — kept as its own constant rather than
 // reusing CHECKOUT_MAX_ATTEMPTS so each flow's ceiling can move independently).
 //
-// This retry does NOT rescue the markOverdue lock-order deadlock recorded in
-// ADR-0014. That collision recurs for as long as a concurrent flip is
-// running, so all three attempts can lose in a row and surface a 500 —
-// measured, not assumed. Raising the ceiling only lowers the odds; the fix
-// is to stop the two statements taking their locks in opposite orders.
+// This ceiling is for ordinary transient contention only. It never rescued
+// the markOverdue lock-order deadlock (ADR-0014): that collision recurred for
+// as long as a concurrent flip was running, so all three attempts lost in a
+// row and surfaced a 500. That is fixed at the cause, not here — markOverdue
+// now updates by primary key so both statements take their locks in the same
+// order (db/rentals.js). Retry was never the answer and still isn't.
 const RETURN_MAX_ATTEMPTS = 3;
 
 // Read-only module — every read below runs on the pool. markOverdue is
