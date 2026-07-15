@@ -18,6 +18,25 @@ import { ApiError } from '../api/client.js';
  * caller wire up Pagination's rows-per-page control — changing it resets
  * back to page 1 too (the same "the filter changed under you" reasoning:
  * whatever page 3 meant at 20/page is meaningless at 50/page).
+ *
+ * A monotonic request id (the same pattern as `useSectionList`) discards a
+ * response that a newer fetch has already superseded — without it the last
+ * response to *arrive* wins rather than the last one *requested*, so
+ * switching from a slow filter to a fast one paints the slow one's rows
+ * under the fast one's label. All three state writes are guarded: a stale
+ * rejection must not paint the error banner over rows that loaded fine,
+ * and a stale settle must not clear the spinner a newer request is still
+ * showing.
+ *
+ * Deliberately no "is mounted" ref alongside it. `useSectionList` carries
+ * an effect-local `unmounted` flag, but this hook cannot copy that — its
+ * `reload` is also called directly by pages after a mutation, outside any
+ * effect closure — and the instance-level ref that would replace it is a
+ * trap: StrictMode dev-mounts, cleans up, then remounts, so a ref cleared
+ * by that cleanup stays false forever and silently discards every
+ * response, leaving every list page spinning in dev while the suite stays
+ * green. It would also buy nothing, since React no-ops a setState on an
+ * unmounted component and the request id already drops stale responses.
  */
 export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageSize = 20 } = {}) {
   const [page, setPage] = useState(1);
@@ -34,6 +53,7 @@ export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageS
 
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const requestIdRef = useRef(0);
 
   const filtersKey = JSON.stringify(filters);
   const prevFiltersKeyRef = useRef(filtersKey);
@@ -48,16 +68,24 @@ export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageS
   }, [filtersKey]);
 
   const reload = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError('');
     try {
       const result = await fetcherRef.current({ ...JSON.parse(filtersKey), page, pageSize });
+      if (requestIdRef.current !== requestId) return;
       setRows(result.rows);
       setTotal(result.total);
     } catch (err) {
+      if (requestIdRef.current !== requestId) return;
       setError(err instanceof ApiError ? err.message : 'Could not load. Please try again.');
     } finally {
-      setLoading(false);
+      // An early `return` above still runs this block, so re-check rather
+      // than clearing outright: a superseded response must not switch off
+      // the spinner the newer request is still showing.
+      if (requestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtersKey, page, pageSize]);
