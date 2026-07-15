@@ -80,9 +80,12 @@ describe('Customers page', () => {
       screen.getByText((_, node) => node?.textContent === "Driver's License ••••4821", { selector: 'span' }),
     ).toBeInTheDocument();
 
-    // Inactive row shows the badge.
-    expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    // Inactive row shows the badge — scoped to the row, since "Inactive"
+    // also matches the new active/inactive filter pill's own label.
+    const inactiveRow = screen.getByText('Aquino, Ramon').closest('tr');
+    expect(within(inactiveRow).getByText('Inactive')).toBeInTheDocument();
+    const activeRow = screen.getByText('Reyes, Ana').closest('tr');
+    expect(within(activeRow).getByText('Active')).toBeInTheDocument();
   });
 
   it('a row click navigates to the customer detail page', async () => {

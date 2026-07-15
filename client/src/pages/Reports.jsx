@@ -11,8 +11,9 @@ import {
 import { listCustomers } from '../api/customers.js';
 import { listCategories } from '../api/categories.js';
 import { listInventory } from '../api/inventory.js';
+import { getSettings } from '../api/settings.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney, formatDate } from '../lib/format.js';
+import { formatMoney, formatDate, todayIso } from '../lib/format.js';
 import { toCsv, downloadCsv } from '../lib/csv.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -88,35 +89,82 @@ function ChartTooltip({ active, payload, label, valueLabel }) {
 // maintenance cost) so the two charts read as one visual system: single
 // accent-hued series (no legend needed for one series), thin capped bars,
 // recessive gridlines, a hover tooltip carrying the exact value.
+//
+// Recharts measures itself via ResponsiveContainer + ResizeObserver, which
+// print/PDF output does not reliably re-run — the safe printed record of
+// this same data is a plain table, not the chart. So the chart is print:hidden
+// and a compact table (screen-hidden, print-only) stands in for it on paper;
+// the two together mean the per-category rollup is guaranteed to appear on
+// both the screen and the printed page, just in different forms.
 function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
   const chartData = data.map((row) => ({ ...row, [yKey]: Number(row[yKey]) }));
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card">
+    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card print:border-none print:p-0 print:shadow-none">
       <h3 className="mb-3 text-sm font-semibold text-gray-900">{title}</h3>
-      <ResponsiveContainer width="100%" height={280}>
-        <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 24 }}>
-          <CartesianGrid vertical={false} stroke="#e2e8f0" />
-          <XAxis
-            dataKey={xKey}
-            tickLine={false}
-            axisLine={{ stroke: '#e2e8f0' }}
-            tick={{ fontSize: 12, fill: '#64748b' }}
-            interval={0}
-            angle={-30}
-            textAnchor="end"
-            height={48}
-          />
-          <YAxis
-            tickLine={false}
-            axisLine={false}
-            width={72}
-            tick={{ fontSize: 12, fill: '#64748b' }}
-            tickFormatter={(v) => axisMoneyFormatter.format(v)}
-          />
-          <Tooltip content={<ChartTooltip valueLabel={valueLabel} />} cursor={{ fill: '#f1f5f9' }} />
-          <Bar dataKey={yKey} fill="#2955c7" radius={[4, 4, 0, 0]} maxBarSize={24} />
-        </BarChart>
-      </ResponsiveContainer>
+      <div className="print:hidden">
+        <ResponsiveContainer width="100%" height={280}>
+          <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 24 }}>
+            <CartesianGrid vertical={false} stroke="#e2e8f0" />
+            <XAxis
+              dataKey={xKey}
+              tickLine={false}
+              axisLine={{ stroke: '#e2e8f0' }}
+              tick={{ fontSize: 12, fill: '#64748b' }}
+              interval={0}
+              angle={-30}
+              textAnchor="end"
+              height={48}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={72}
+              tick={{ fontSize: 12, fill: '#64748b' }}
+              tickFormatter={(v) => axisMoneyFormatter.format(v)}
+            />
+            <Tooltip content={<ChartTooltip valueLabel={valueLabel} />} cursor={{ fill: '#f1f5f9' }} />
+            <Bar dataKey={yKey} fill="#2955c7" radius={[4, 4, 0, 0]} maxBarSize={24} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <table className="hidden w-full border-collapse text-sm print:table">
+        <thead>
+          <tr className="border-b-2 border-gray-300 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <th className="py-1 pr-2">Category</th>
+            <th className="py-1 pl-2 text-right">{valueLabel}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row) => (
+            <tr key={row[xKey]} className="border-b border-gray-100">
+              <td className="py-1 pr-2">{row[xKey]}</td>
+              <td className="py-1 pl-2 text-right">{formatMoney(row[yKey])}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Printed-page masthead: shop identity (same source Receipt.jsx reads),
+// which report this is, the exact filter range/scope it was run with, and
+// when it was generated — screen-hidden (print:block) so it never clutters
+// the interactive view but always accompanies the report on paper.
+function PrintHeader({ settings, reportLabel, rangeSummary, scopeSummary }) {
+  return (
+    <div className="hidden print:block">
+      <div className="flex flex-col items-center gap-1 border-b border-gray-300 pb-4 text-center">
+        <h1 className="text-xl font-bold">{settings?.shop_name || 'Rental Shop'}</h1>
+        {settings?.shop_address && <p className="text-sm text-gray-600">{settings.shop_address}</p>}
+        {settings?.shop_phone && <p className="text-sm text-gray-600">{settings.shop_phone}</p>}
+      </div>
+      <div className="mb-5 mt-4">
+        <h2 className="text-lg font-semibold text-gray-900">{reportLabel}</h2>
+        <p className="mt-1 text-sm text-gray-700">{rangeSummary}</p>
+        {scopeSummary && <p className="text-sm text-gray-700">{scopeSummary}</p>}
+        <p className="mt-1 text-xs text-gray-400">Generated on {formatDate(todayIso())}</p>
+      </div>
     </div>
   );
 }
@@ -326,6 +374,7 @@ export default function Reports() {
   const [customers, setCustomers] = useState([]);
   const [categories, setCategories] = useState([]);
   const [units, setUnits] = useState([]);
+  const [settings, setSettings] = useState(null);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -341,6 +390,12 @@ export default function Reports() {
     listInventory({ pageSize: 100 })
       .then(({ rows }) => setUnits(rows))
       .catch(() => setUnits([]));
+    // Shop identity for the print masthead only — GET /api/settings is open
+    // to any authenticated user (Receipt.jsx relies on the same fact), and a
+    // failed fetch just prints without a shop name rather than blocking.
+    getSettings()
+      .then(setSettings)
+      .catch(() => setSettings(null));
   }, []);
 
   function syncSearchParams(nextTab, filters) {
@@ -423,6 +478,13 @@ export default function Reports() {
     downloadCsv(`${tab}-${localIsoDate(new Date())}.csv`, csv);
   }
 
+  const printDisabled = loading || !data;
+
+  function handlePrint() {
+    if (printDisabled) return;
+    window.print();
+  }
+
   function handleTabChange(nextTab) {
     // Clear data in the same commit that switches the tab — otherwise React
     // can paint one frame with the new tab's view reading the previous
@@ -440,14 +502,27 @@ export default function Reports() {
     label: `${u.serial_number} — ${u.brand ? `${u.brand} ` : ''}${u.model}`,
   }));
 
+  const reportLabel = TABS.find((t) => t.key === tab)?.label ?? 'Report';
+  const rangeSummary = `${formatDate(applied.start)} – ${formatDate(applied.end)}`;
+  const scopeSummary =
+    tab === 'rental-history'
+      ? [
+          applied.customer && `Customer: ${customerOptions.find((o) => String(o.value) === applied.customer)?.label ?? applied.customer}`,
+          applied.category && `Category: ${categoryOptions.find((o) => String(o.value) === applied.category)?.label ?? applied.category}`,
+          applied.unit && `Unit: ${unitOptions.find((o) => String(o.value) === applied.unit)?.label ?? applied.unit}`,
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'All customers, categories, and units'
+      : '';
+
   return (
     <div className="flex flex-col gap-5">
-      <div>
+      <div className="no-print">
         <h1 className="text-lg font-semibold text-gray-900">Reports</h1>
         <p className="mt-0.5 text-sm text-gray-500">Rental, utilization, deposit, maintenance, and penalty activity.</p>
       </div>
 
-      <div role="tablist" className="flex flex-wrap gap-1 border-b border-gray-200">
+      <div role="tablist" className="no-print flex flex-wrap gap-1 border-b border-gray-200">
         {TABS.map((t) => (
           <button
             key={t.key}
@@ -464,15 +539,15 @@ export default function Reports() {
         ))}
       </div>
 
-      <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-card sm:flex-row sm:flex-wrap sm:items-end">
+      <div className="no-print flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-card sm:flex-row sm:flex-wrap sm:items-end">
         <div className="w-full sm:w-44">
           <Field label="Start date" required>
-            <TextInput type="date" value={draft.start} onChange={(e) => setDraft((d) => ({ ...d, start: e.target.value }))} />
+            <TextInput type="date" value={draft.start} max={todayIso()} onChange={(e) => setDraft((d) => ({ ...d, start: e.target.value }))} />
           </Field>
         </div>
         <div className="w-full sm:w-44">
           <Field label="End date" required>
-            <TextInput type="date" value={draft.end} onChange={(e) => setDraft((d) => ({ ...d, end: e.target.value }))} />
+            <TextInput type="date" value={draft.end} max={todayIso()} onChange={(e) => setDraft((d) => ({ ...d, end: e.target.value }))} />
           </Field>
         </div>
 
@@ -519,6 +594,10 @@ export default function Reports() {
           Download CSV
         </Button>
 
+        <Button variant="secondary" onClick={handlePrint} disabled={printDisabled}>
+          Print report
+        </Button>
+
         {rangeInvalid && (
           <p role="alert" className="w-full text-sm text-red-600">
             Start date must be on or before end date.
@@ -527,24 +606,25 @@ export default function Reports() {
       </div>
 
       {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+        <div role="alert" className="no-print rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
           {loadError}
         </div>
       )}
 
       {loading ? (
-        <div className="flex justify-center py-16">
+        <div className="no-print flex justify-center py-16">
           <Spinner size="lg" />
         </div>
       ) : (
         data && (
-          <>
+          <div className="print-page flex flex-col gap-5">
+            <PrintHeader settings={settings} reportLabel={reportLabel} rangeSummary={rangeSummary} scopeSummary={scopeSummary} />
             {tab === 'rental-history' && <RentalHistoryView rows={data} />}
             {tab === 'utilization' && <UtilizationView data={data} />}
             {tab === 'deposits' && <DepositSummaryView rows={data} />}
             {tab === 'maintenance' && <MaintenanceCostView data={data} />}
             {tab === 'penalties' && <PenaltyCollectionView data={data} />}
-          </>
+          </div>
         )
       )}
     </div>

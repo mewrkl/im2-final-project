@@ -4,10 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Reports, { defaultDateRange } from './Reports.jsx';
+import { todayIso } from '../lib/format.js';
 import * as reportsApi from '../api/reports.js';
 import * as customersApi from '../api/customers.js';
 import * as categoriesApi from '../api/categories.js';
 import * as inventoryApi from '../api/inventory.js';
+import * as settingsApi from '../api/settings.js';
 
 // ResponsiveContainer measures via ResizeObserver, which reports zero size
 // in jsdom and never renders its children. Replace it with a fixed-size
@@ -31,6 +33,7 @@ vi.mock('../api/reports.js', () => ({
 vi.mock('../api/customers.js', () => ({ listCustomers: vi.fn() }));
 vi.mock('../api/categories.js', () => ({ listCategories: vi.fn() }));
 vi.mock('../api/inventory.js', () => ({ listInventory: vi.fn() }));
+vi.mock('../api/settings.js', () => ({ getSettings: vi.fn() }));
 
 const RENTAL_ROWS = [
   {
@@ -136,6 +139,11 @@ describe('Reports page', () => {
       total: 1,
       page: 1,
       pageSize: 100,
+    });
+    settingsApi.getSettings.mockResolvedValue({
+      shop_name: 'GGF Rentals',
+      shop_address: '123 Rizal St., Manila',
+      shop_phone: '0917-000-0000',
     });
   });
 
@@ -311,5 +319,30 @@ describe('Reports page', () => {
     expect(revokeObjectURL).toHaveBeenCalled();
 
     vi.unstubAllGlobals();
+  });
+
+  it('Print report is disabled until data loads, then calls window.print()', async () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(screen.getByRole('button', { name: 'Print report' })).toBeDisabled();
+
+    await screen.findAllByText('Doe, Jane');
+    expect(screen.getByRole('button', { name: 'Print report' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Print report' }));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    printSpy.mockRestore();
+  });
+
+  it('start and end date inputs carry a max of today, so a future range cannot be picked', async () => {
+    renderPage();
+    await screen.findAllByText('Doe, Jane');
+
+    expect(screen.getByLabelText(/^Start date/)).toHaveAttribute('max', todayIso());
+    expect(screen.getByLabelText(/^End date/)).toHaveAttribute('max', todayIso());
   });
 });

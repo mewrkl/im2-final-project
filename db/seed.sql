@@ -87,6 +87,29 @@ INSERT INTO Customers (customer_id, first_name, last_name, phone, email, address
   (6, 'Ramon',   'Aquino',     '09226789006', 'ramon.aquino@gmail.com',   '15 Magsaysay Ave, Iloilo City',                            'SSS ID',             '9910', 0);
 
 -- ---------------------------------------------------------------------
+-- Customers -- 14 more (ids 7-20), giving the demo and test suite a
+-- realistic customer base to search and filter across. APPEND ONLY: ids 1-6
+-- above are untouched, several existing tests pin their exact field values
+-- (e.g. customer 2 = Mark Villanueva). One inactive (15) alongside the
+-- original inactive customer 6.
+-- ---------------------------------------------------------------------
+INSERT INTO Customers (customer_id, first_name, last_name, phone, email, address, gov_id_type, gov_id_last4, is_active) VALUES
+  (7,  'Kristine',  'Manalo',        '09171234507', 'kristine.manalo@gmail.com',     'Blk 8 Lot 3, Sun Valley, Parañaque City',        'Driver''s License', '1123', 1),
+  (8,  'Joseph',    'Bautista',      '09182345608', 'joseph.bautista@yahoo.com',      '22 Maginhawa St, Quezon City',                   'Passport',           '2234', 1),
+  (9,  'Angeline',  'Santos',        '09193456709', 'angeline.santos@gmail.com',       '9 Legazpi St, Legazpi Village, Makati City',     'UMID',               '3345', 1),
+  (10, 'Rafael',    'Domingo',       '09204567810', 'rafael.domingo@outlook.com',      '65 Del Pilar St, Lapu-Lapu City',                'Postal ID',          '4456', 1),
+  (11, 'Michelle',  'Ocampo',        '09215678911', 'michelle.ocampo@gmail.com',        '31 J.P. Rizal St, Antipolo City',                'PhilHealth ID',      '5567', 1),
+  (12, 'Vincent',   'Ramos',         '09226789012', 'vincent.ramos@gmail.com',          '4 Maharlika Highway, Cabanatuan City',           'SSS ID',             '6678', 1),
+  (13, 'Bianca',    'Mercado',       '09271234513', 'bianca.mercado@yahoo.com',          '18 Gen. Luna St, Iloilo City',                   'PRC ID',             '7789', 1),
+  (14, 'Gabriel',   'Castillo',      '09331234514', 'gabriel.castillo@gmail.com',        '2 Burgos St, Vigan City',                        'Voter''s ID',        '8890', 1),
+  (15, 'Patricia',  'Navarro',       '09391234515', 'patricia.navarro@gmail.com',        '55 Luna St, Bacolod City',                       'Driver''s License', '9901', 0),
+  (16, 'Enrico',    'Salazar',       '09471234516', 'enrico.salazar@outlook.com',        '11 Roxas Blvd, Cagayan de Oro City',             'National ID',        '1012', 1),
+  (17, 'Jasmine',   'Del Rosario',   '09561234517', 'jasmine.delrosario@gmail.com',      '77 Mabini St, Zamboanga City',                   'Passport',           '2123', 1),
+  (18, 'Nathaniel', 'Cruz',          '09631234518', 'nathaniel.cruz@gmail.com',          '40 Rizal Ave, Tacloban City',                    'UMID',               '3234', 1),
+  (19, 'Samantha',  'Reyes',         '09751234519', 'samantha.reyes@yahoo.com',          '3 Hernan Cortes St, Mandaue City',               'Postal ID',          '4345', 1),
+  (20, 'Christian', 'Aguilar',       '09771234520', 'christian.aguilar@gmail.com',       '26 Magsaysay Ave, General Santos City',          'Driver''s License', '5456', 1);
+
+-- ---------------------------------------------------------------------
 -- Inventory -- 14 serialized units across all 5 categories
 --  Availability plan: 9 Available, 3 Rented Out (match active rentals),
 --  1 Under Maintenance (matches open log), 1 Retired (lost unit, rental f)
@@ -111,6 +134,45 @@ INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, d
   (12, 4, 'BNTORT-012',  'Tortoise Tabletop Tripod',    'Benro',     200.00,  1500.00,   9000.00, 'Available',         'Good condition',                 '2024-05-10'),
   (13, 5, 'SDCF128-013', 'Extreme Pro 128GB CFexpress', 'SanDisk',   150.00,  5000.00,   6500.00, 'Retired',           'Reported lost by customer',      '2025-02-01'),
   (14, 5, 'PDSTRAP-014', 'Slide Lite Camera Strap',     'Peak Design',100.00, 1000.00,   4000.00, 'Available',         'Good condition',                 '2025-02-01');
+
+-- ---------------------------------------------------------------------
+-- Inventory -- 26 more (ids 15-40), covering enough units to populate a full
+-- spread of rental and availability states below. APPEND ONLY: ids 1-14
+-- above are untouched (unit 9 is the report
+-- suite's zero-activity canary, unit 11 the maintenance-cost anchor, unit
+-- 13 the lost-serial trap -- none renumbered).
+--  Availability plan: 7 Rented Out (match new Active/Overdue rentals 9-15),
+--  1 Retired (matches the new Lost rental 22), 2 Under Maintenance (one
+--  spawned from the new damage assessment on unit 35, one standalone), 16
+--  Available (11 carry closed-out rental history, 5 are plain unrented stock).
+-- ---------------------------------------------------------------------
+INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, availability, condition_notes, acquired_date) VALUES
+  (15, 1, 'CN-R8-015',    'EOS R8',                        'Canon',       950.00, 12000.00, 115000.00, 'Rented Out',        'Excellent condition',              '2025-03-10'),
+  (16, 2, 'TM1728-016',   '17-28mm f/2.8 Di III RXD',       'Tamron',      550.00,  6000.00,  55000.00, 'Rented Out',        'Good condition',                   '2025-02-14'),
+  (17, 3, 'GDAD400-017',  'AD400Pro',                       'Godox',       550.00,  4500.00,  32000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
+  (18, 4, 'MFBFGT-018',   'Befree GT XPRO',                 'Manfrotto',   220.00,  1800.00,  14000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
+  (19, 1, 'FJ-XT5-019',   'X-T5',                           'Fujifilm',   1000.00, 13000.00, 120000.00, 'Rented Out',        'Excellent condition',              '2025-04-18'),
+  (20, 2, 'FE24GM-020',   'FE 24mm f/1.4 GM',               'Sony',        650.00,  7500.00,  65000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
+  (21, 3, 'NLFZ60-021',   'Forza 60',                       'Nanlite',     500.00,  4000.00,  28000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
+  (22, 5, 'RDWGO2-022',   'Wireless GO II',                 'Rode',        250.00,  2500.00,  16000.00, 'Retired',           'Reported lost by customer',        '2024-09-05'),
+  (23, 1, 'PN-S5M2-023',  'Lumix S5 II',                    'Panasonic',  1050.00, 13500.00, 130000.00, 'Available',         'Good condition',                   '2025-05-01'),
+  (24, 2, 'RF50L-024',    'RF 50mm f/1.2L USM',             'Canon',       850.00, 10000.00,  95000.00, 'Available',         'Good condition',                   '2025-05-01'),
+  (25, 3, 'PFB10P-025',   'B10 Plus',                       'Profoto',     900.00,  8000.00,  75000.00, 'Available',         'Good condition',                   '2024-10-15'),
+  (26, 4, 'BNMACH3-026',  'Mach3 Tripod Kit',               'Benro',       230.00,  1900.00,  13000.00, 'Available',         'Good condition',                   '2024-10-15'),
+  (27, 5, 'SDXP256-027',  'Extreme Pro 256GB SD',           'SanDisk',     180.00,  5500.00,   7000.00, 'Available',         'Good condition',                   '2025-06-01'),
+  (28, 1, 'SY-A6700-028', 'Alpha A6700',                    'Sony',        850.00, 11000.00,  90000.00, 'Available',         'Good condition',                   '2025-06-01'),
+  (29, 2, 'SG2470-029',   '24-70mm f/2.8 DG DN Art',        'Sigma',       600.00,  7000.00,  58000.00, 'Available',         'Good condition',                   '2025-02-01'),
+  (30, 3, 'GDSL100-030',  'SL100W II',                      'Godox',       400.00,  3200.00,  18000.00, 'Available',         'Good condition',                   '2025-02-01'),
+  (31, 4, 'JBGP5K-031',   'GorillaPod 5K',                  'Joby',        150.00,  1200.00,   6500.00, 'Available',         'Good condition',                   '2024-11-11'),
+  (32, 5, 'ZMH5-032',     'H5 Handy Recorder',              'Zoom',        300.00,  3500.00,  17000.00, 'Available',         'Good condition',                   '2024-11-11'),
+  (33, 1, 'NK-ZF-033',    'Zf',                             'Nikon',      1000.00, 13000.00, 110000.00, 'Available',         'Good condition',                   '2025-07-01'),
+  (34, 2, 'NKZ2470-034',  'Nikkor Z 24-70mm f/2.8 S',       'Nikon',       700.00,  8500.00,  90000.00, 'Available',         'Good condition',                   '2025-07-01'),
+  (35, 4, 'MF190X-035',   'MT190XPRO4 Tripod',              'Manfrotto',   220.00,  1800.00,  12500.00, 'Under Maintenance', 'Leg-lock mechanism being repaired', '2024-07-20'),
+  (36, 1, 'CN-90D-036',   'EOS 90D',                        'Canon',       700.00,  9000.00,  65000.00, 'Under Maintenance', 'Scheduled for AF calibration',      '2024-06-15'),
+  (37, 5, 'PDLEASH-037',  'Leash Camera Strap',             'Peak Design', 100.00,   900.00,   3500.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (38, 2, 'FE1635-038',   'FE 16-35mm f/2.8 GM II',         'Sony',        750.00,  8800.00,  88000.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (39, 3, 'NW660RGB-039', '660 RGB LED',                    'Neewer',      300.00,  2500.00,   6000.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (40, 4, 'ULMT08-040',   'MT-08 Mini Tripod',              'Ulanzi',       90.00,   700.00,   2000.00, 'Available',         'Good condition',                   '2025-03-01');
 
 -- ---------------------------------------------------------------------
 -- Rentals -- 8 headers covering every required lifecycle case
@@ -142,6 +204,50 @@ INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_ret
   (8, 3, 2, '2026-07-08 09:00:00', '2026-07-12', '2026-07-12 16:00:00',  'Returned', 4000.00,  'Returned on time; deposit not yet settled');
 
 -- ---------------------------------------------------------------------
+-- Rentals -- 22 more (ids 9-30) spread across every status, deliberately
+-- never under customer_id 2
+-- (rentals.test.js asserts customer 2 has exactly rentals [2, 7] via
+-- GET /api/customers/2/rentals -- a third rental there would break that).
+-- Every new line item is on a NEW unit (15-40) so no existing unit's
+-- availability/history is disturbed.
+--  9-12:  Active, not yet due (CURDATE()-relative, same reasoning as
+--         rental 1 -- a fixed date would eventually go stale)
+--  13-15: Overdue (fixed past dates, same convention as rental 2)
+--  16-27: Returned -- 5 on-time Full Refund, 2 late/Resolved, 1
+--         late/Waived, 1 damaged/Partial Refund (spawns Damage_Assessment
+--         3 + Maintenance_Log 4), 1 Lost/Forfeited-with-shortfall (spawns
+--         Damage_Assessment 4), 1 Held (settlement queue, like rental 8),
+--         1 multi-item Full Refund
+--  28-29: Cancelled (header only, no items/deposit -- no checkout ever
+--         happened, matching how the app has no cancel-workflow yet)
+--  30:    Reserved (header only, no items/deposit, CURDATE()-relative so
+--         it always reads as "upcoming")
+-- ---------------------------------------------------------------------
+INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes) VALUES
+  (9,  7,  1, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 4 DAY), NULL, 'Active',   4750.00, NULL),
+  (10, 8,  2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 2 DAY), NULL, 'Active',   2200.00, NULL),
+  (11, 9,  1, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 6 DAY), NULL, 'Active',   3850.00, NULL),
+  (12, 10, 2, TIMESTAMP(CURDATE(),                                       '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 3 DAY), NULL, 'Active',    660.00, NULL),
+  (13, 11, 1, '2026-05-15 10:00:00', '2026-05-22', NULL, 'Overdue', 7000.00, NULL),
+  (14, 12, 2, '2026-06-01 09:00:00', '2026-06-08', NULL, 'Overdue', 4550.00, NULL),
+  (15, 13, 1, '2026-05-25 09:00:00', '2026-05-30', NULL, 'Overdue', 2500.00, NULL),
+  (16, 14, 2, '2026-04-01 09:00:00', '2026-04-05', '2026-04-05 17:00:00', 'Returned', 4200.00, NULL),
+  (17, 16, 1, '2026-03-10 09:00:00', '2026-03-13', '2026-03-13 15:00:00', 'Returned', 2550.00, NULL),
+  (18, 17, 2, '2026-02-01 09:00:00', '2026-02-05', '2026-02-08 14:00:00', 'Returned', 3600.00, 'Returned 3 days late'),
+  (19, 18, 1, '2026-01-10 09:00:00', '2026-01-14', '2026-01-19 10:00:00', 'Returned',  920.00, 'Returned 5 days late'),
+  (20, 19, 2, '2025-12-01 09:00:00', '2025-12-05', '2025-12-09 11:00:00', 'Returned',  720.00, 'Returned 4 days late, penalty waived'),
+  (21, 20, 1, '2026-06-01 09:00:00', '2026-06-05', '2026-06-05 16:00:00', 'Returned',  880.00, 'Tripod returned damaged'),
+  (22, 3,  2, '2025-11-01 09:00:00', '2025-11-05', '2025-11-05 18:00:00', 'Returned', 1000.00, 'Wireless mic not returned - reported lost'),
+  (23, 4,  2, '2026-07-01 09:00:00', '2026-07-05', '2026-07-05 16:00:00', 'Returned', 3400.00, 'Returned on time; deposit not yet settled'),
+  (24, 5,  1, '2026-01-20 09:00:00', '2026-01-24', '2026-01-24 17:00:00', 'Returned', 2400.00, NULL),
+  (25, 9,  2, '2026-02-15 09:00:00', '2026-02-19', '2026-02-19 15:00:00', 'Returned', 1600.00, NULL),
+  (26, 10, 1, '2026-03-01 09:00:00', '2026-03-04', '2026-03-04 16:00:00', 'Returned', 1350.00, NULL),
+  (27, 11, 2, '2026-04-20 09:00:00', '2026-04-24', '2026-04-24 16:00:00', 'Returned', 4000.00, NULL),
+  (28, 12, 1, '2026-06-10 09:00:00', '2026-06-13', NULL, 'Cancelled', 0.00, 'Customer cancelled before pickup'),
+  (29, 13, 2, '2026-06-20 09:00:00', '2026-06-23', NULL, 'Cancelled', 0.00, 'Duplicate booking, cancelled'),
+  (30, 14, 1, TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 8 DAY), NULL, 'Reserved', 0.00, 'Reserved for upcoming shoot; pickup scheduled');
+
+-- ---------------------------------------------------------------------
 -- Rental_Items -- lines, checkout condition snapshots, frozen subtotals
 -- ---------------------------------------------------------------------
 INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, checkout_condition, returned_at, return_condition, line_subtotal) VALUES
@@ -154,6 +260,34 @@ INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, c
   (7, 6, 13,  150.00, 'New, sealed packaging',             '2026-05-25 18:00:00', 'Lost',     750.00),
   (8, 7, 14,  100.00, 'Good condition',                    '2026-06-02 11:00:00', 'Good',     400.00),
   (9, 8, 3,  1000.00, 'Good condition',                    '2026-07-12 16:00:00', 'Good',    4000.00);
+
+-- ---------------------------------------------------------------------
+-- Rental_Items -- 20 more (ids 10-29), lines for rentals 9-27 above.
+-- Rentals 28-30 (Cancelled/Reserved)
+-- have no lines, matching how the app has no checkout path for those
+-- statuses yet.
+-- ---------------------------------------------------------------------
+INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, checkout_condition, returned_at, return_condition, line_subtotal) VALUES
+  (10, 9,  15,  950.00, 'Excellent condition',                NULL,                  NULL,      4750.00),
+  (11, 10, 16,  550.00, 'Good condition',                     NULL,                  NULL,      2200.00),
+  (12, 11, 17,  550.00, 'Good condition',                     NULL,                  NULL,      3850.00),
+  (13, 12, 18,  220.00, 'Good condition',                     NULL,                  NULL,       660.00),
+  (14, 13, 19, 1000.00, 'Excellent condition',                NULL,                  NULL,      7000.00),
+  (15, 14, 20,  650.00, 'Good condition',                     NULL,                  NULL,      4550.00),
+  (16, 15, 21,  500.00, 'Good condition',                     NULL,                  NULL,      2500.00),
+  (17, 16, 23, 1050.00, 'Good condition',                     '2026-04-05 17:00:00', 'Good',    4200.00),
+  (18, 17, 24,  850.00, 'Good condition',                     '2026-03-13 15:00:00', 'Good',    2550.00),
+  (19, 18, 25,  900.00, 'Good condition',                     '2026-02-08 14:00:00', 'Good',    3600.00),
+  (20, 19, 26,  230.00, 'Good condition',                     '2026-01-19 10:00:00', 'Good',     920.00),
+  (21, 20, 27,  180.00, 'New, sealed packaging',               '2025-12-09 11:00:00', 'Good',     720.00),
+  (22, 21, 35,  220.00, 'Good condition',                     '2026-06-05 16:00:00', 'Damaged',  880.00),
+  (23, 22, 22,  250.00, 'New, sealed packaging',               '2025-11-05 18:00:00', 'Lost',    1000.00),
+  (24, 23, 28,  850.00, 'Good condition',                     '2026-07-05 16:00:00', 'Good',    3400.00),
+  (25, 24, 29,  600.00, 'Good condition',                     '2026-01-24 17:00:00', 'Good',    2400.00),
+  (26, 25, 30,  400.00, 'Good condition',                     '2026-02-19 15:00:00', 'Good',    1600.00),
+  (27, 26, 31,  150.00, 'Good condition',                     '2026-03-04 16:00:00', 'Good',     450.00),
+  (28, 26, 32,  300.00, 'Good condition',                     '2026-03-04 16:00:00', 'Good',     900.00),
+  (29, 27, 33, 1000.00, 'Excellent condition',                '2026-04-24 16:00:00', 'Good',    4000.00);
 
 -- ---------------------------------------------------------------------
 -- Deposits -- 1:1 with rental; one shows a staff override note (rental 2)
@@ -178,6 +312,32 @@ INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, meth
   (8, 8, 13000.00, 'Held',           NULL,    'Cash',  NULL,                  NULL,    NULL,          NULL);
 
 -- ---------------------------------------------------------------------
+-- Deposits -- 19 more (ids 9-27), 1:1 with rentals 9-27. Rentals 28-30
+-- (Cancelled/Reserved) have
+-- no deposit row, matching their having no Rental_Items either.
+-- ---------------------------------------------------------------------
+INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, method, resolved_at, uncovered_amount, uncovered_status, notes) VALUES
+  (9,  9,  12000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
+  (10, 10,  6000.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
+  (11, 11,  4500.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
+  (12, 12,  1800.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
+  (13, 13, 13000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
+  (14, 14,  7500.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
+  (15, 15,  4000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
+  (16, 16, 13500.00, 'Full Refund', 13500.00,     'Cash',  '2026-04-05 17:15:00', NULL,     NULL,          'Returned on time, no damage'),
+  (17, 17, 10000.00, 'Full Refund', 10000.00,     'GCash', '2026-03-13 15:15:00', NULL,     NULL,          'Returned on time, no damage'),
+  (18, 18,  8000.00, 'Partial Refund',7550.00,    'Cash',  '2026-02-08 14:30:00', NULL,     NULL,          'Penalty of 450.00 deducted for 3 days late return'),
+  (19, 19,  1900.00, 'Partial Refund',1150.00,    'Cash',  '2026-01-19 10:30:00', NULL,     NULL,          'Penalty of 750.00 deducted for 5 days late return'),
+  (20, 20,  5500.00, 'Full Refund',  5500.00,     'GCash', '2025-12-09 11:15:00', NULL,     NULL,          'Late penalty waived as goodwill; deposit refunded in full'),
+  (21, 21,  1800.00, 'Partial Refund',1300.00,    'Cash',  '2026-06-05 16:30:00', NULL,     NULL,          'Deducted 500.00 for tripod leg-lock damage'),
+  (22, 22,  2500.00, 'Forfeited',     0.00,       'Cash',  '2025-11-05 18:30:00', 13500.00, 'Outstanding', 'Wireless mic not returned; 16,000.00 replacement charged, deposit forfeited against it'),
+  (23, 23, 11000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
+  (24, 24,  7000.00, 'Full Refund',  7000.00,     'Cash',  '2026-01-24 17:15:00', NULL,     NULL,          'Returned on time, no damage'),
+  (25, 25,  3200.00, 'Full Refund',  3200.00,     'GCash', '2026-02-19 15:15:00', NULL,     NULL,          'Returned on time, no damage'),
+  (26, 26,  4700.00, 'Full Refund',  4700.00,     'Cash',  '2026-03-04 16:15:00', NULL,     NULL,          'Returned on time, no damage'),
+  (27, 27, 13000.00, 'Full Refund', 13000.00,     'GCash', '2026-04-24 16:15:00', NULL,     NULL,          'Returned on time, no damage');
+
+-- ---------------------------------------------------------------------
 -- Damage_Assessments -- the Damaged line (rental 5, line 6) and the Lost
 --  line (rental 6, line 7). Every Lost line carries one: a unit that never
 --  comes back must still say what it cost, or the forfeit that follows has
@@ -191,6 +351,16 @@ INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, seve
   (2, 7, 1, 'Total Loss', 'Memory card not returned; customer reported it lost. Unit written off at replacement cost', 0.00, 6500.00, '2026-05-25 18:15:00');
 
 -- ---------------------------------------------------------------------
+-- Damage_Assessments -- 2 more (ids 3-4): the new Damaged line (rental 21,
+-- line 22, unit 35 -- still Under Maintenance, matching an open
+-- Maintenance_Log below)
+-- and the new Lost line (rental 22, line 23, unit 22 -- Retired).
+-- ---------------------------------------------------------------------
+INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, severity, description, repair_cost, charge_to_customer, assessed_at) VALUES
+  (3, 22, 2, 'Moderate',   'Tripod leg-lock mechanism damaged during shoot, requires part replacement', 700.00, 500.00, '2026-06-05 16:30:00'),
+  (4, 23, 1, 'Total Loss', 'Wireless microphone transmitter not returned; customer reported it lost. Unit written off at replacement cost', 0.00, 16000.00, '2025-11-05 18:15:00');
+
+-- ---------------------------------------------------------------------
 -- Maintenance_Logs -- spawned (Corrective, Completed) + 2 standalone
 -- ---------------------------------------------------------------------
 INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at, completed_at) VALUES
@@ -199,9 +369,30 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
   (3, 3,  NULL, 'Preventive', 'Completed',   'Sensor cleaning and firmware update',        500.00, 'Authorized Service Center', '2026-05-05 09:00:00', '2026-05-05 12:00:00');
 
 -- ---------------------------------------------------------------------
+-- Maintenance_Logs -- 2 more (ids 4-5). Log 4 is spawned from
+-- Damage_Assessment 3 and is still open
+-- (In Progress) -- unit 35 is genuinely Under Maintenance right now, unlike
+-- unit 11's log 1 above which already completed and reverted. Log 5 is a
+-- standalone Scheduled log (no assessment_id), same pattern as log 2.
+-- ---------------------------------------------------------------------
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at, completed_at) VALUES
+  (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, 'Juan Cruz', '2026-06-05 17:00:00', NULL),
+  (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', 0.00, NULL,        NULL,                  NULL);
+
+-- ---------------------------------------------------------------------
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)
 --  penalty_amount is a GENERATED column -- never named/inserted directly
 -- ---------------------------------------------------------------------
 INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, assessed_at) VALUES
   (1, 4, 3, 150.00, 'Resolved', 'Deposit Deduction', '2026-05-18 14:30:00'),
   (2, 7, 4, 150.00, 'Waived',   NULL,                 '2026-06-02 11:15:00');
+
+-- ---------------------------------------------------------------------
+-- Late_Penalties -- 3 more (ids 3-5): the two new late/Resolved returns
+-- (rentals 18, 19) and the new
+-- late/Waived return (rental 20).
+-- ---------------------------------------------------------------------
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, assessed_at) VALUES
+  (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', '2026-02-08 14:30:00'),
+  (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', '2026-01-19 10:30:00'),
+  (5, 20, 4, 150.00, 'Waived',   NULL,                '2025-12-09 11:15:00');

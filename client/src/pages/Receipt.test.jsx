@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Receipt from './Receipt.jsx';
@@ -199,7 +199,10 @@ describe('Receipt page — auto-print', () => {
     renderReceipt('1', '?print=1');
 
     expect(await screen.findByText('Lente Rentals')).toBeInTheDocument();
-    expect(window.print).toHaveBeenCalledTimes(1);
+    // The auto-print effect runs after the commit that renders the shop name,
+    // so findByText resolving does not mean it has fired yet — assert through
+    // waitFor rather than racing it.
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
   });
 
   it('does not auto-print without the query param', async () => {

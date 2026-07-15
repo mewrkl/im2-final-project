@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { listStaff, createStaff, updateStaff, setStaffActive } from '../api/staff.js';
@@ -64,14 +64,36 @@ export default function Staff() {
     });
   }
 
+  // Search (full name or username), round-tripped through ?search= the same
+  // way ?active= already is — mirrors Customers/Inventory's debounced
+  // search-box idiom.
+  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
+  const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
+  const debounceRef = useRef(null);
+
+  function handleSearchChange(value) {
+    setSearchInput(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      const trimmed = value.trim();
+      setSearchFilter(trimmed);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (trimmed) next.set('search', trimmed);
+        else next.delete('search');
+        return next;
+      });
+    }, 300);
+  }
+
   const admins = usePaginatedList(
-    ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: isActiveParam, page, pageSize }),
-    { role: 'Administrator', isActive: isActiveParam },
+    ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: isActiveParam, search: searchFilter, page, pageSize }),
+    { role: 'Administrator', isActive: isActiveParam, search: searchFilter },
     { pageSize: 20 }
   );
   const staffRows = usePaginatedList(
-    ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: isActiveParam, page, pageSize }),
-    { role: 'Staff', isActive: isActiveParam },
+    ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: isActiveParam, search: searchFilter, page, pageSize }),
+    { role: 'Staff', isActive: isActiveParam, search: searchFilter },
     { pageSize: 20 }
   );
 
@@ -262,7 +284,20 @@ export default function Staff() {
         </Button>
       </div>
 
-      <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
+        <div className="max-w-sm sm:w-64">
+          <Field label="Search">
+            <TextInput
+              type="search"
+              placeholder="Full name or username…"
+              value={searchInput}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              aria-label="Search staff"
+            />
+          </Field>
+        </div>
+      </div>
 
       <div className="flex flex-col gap-6">
         <TableSection title="Administrators" count={admins.total} loading={admins.loading} error={admins.error}>
@@ -275,7 +310,13 @@ export default function Staff() {
               rowClassName={rowClassName}
               emptyMessage="No administrator accounts match this filter."
             />
-            <Pagination page={admins.page} pageSize={admins.pageSize} total={admins.total} onPageChange={admins.setPage} />
+            <Pagination
+              page={admins.page}
+              pageSize={admins.pageSize}
+              total={admins.total}
+              onPageChange={admins.setPage}
+              onPageSizeChange={admins.setPageSize}
+            />
           </div>
         </TableSection>
 
@@ -289,7 +330,13 @@ export default function Staff() {
               rowClassName={rowClassName}
               emptyMessage="No staff accounts match this filter."
             />
-            <Pagination page={staffRows.page} pageSize={staffRows.pageSize} total={staffRows.total} onPageChange={staffRows.setPage} />
+            <Pagination
+              page={staffRows.page}
+              pageSize={staffRows.pageSize}
+              total={staffRows.total}
+              onPageChange={staffRows.setPage}
+              onPageSizeChange={staffRows.setPageSize}
+            />
           </div>
         </TableSection>
       </div>

@@ -10,13 +10,14 @@ const BCRYPT_COST = 10;
 
 /**
  * `role`/`isActive` are already-validated (enum/boolean) filters from the
- * controller. Returns the paginated `{ rows, total, page, pageSize }` shape
- * (Workstream C) — same contract as every other list endpoint, even though
- * this admin-only, small dataset rarely needs a second page.
+ * controller; `search` (already trimmed) prefix-matches full_name/username.
+ * Returns the paginated `{ rows, total, page, pageSize }` shape — same
+ * contract as every other list endpoint, even though this admin-only,
+ * small dataset rarely needs a second page.
  */
-export async function list({ role, isActive, page, pageSize } = {}) {
+export async function list({ role, isActive, search, page, pageSize } = {}) {
   const pagination = parsePagination({ page, pageSize });
-  const filters = { role, isActive };
+  const filters = { role, isActive, search };
   const rows = await staffDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
   const total = await staffDb.count(pool, filters);
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
@@ -61,36 +62,80 @@ export async function create(data) {
 }
 
 /**
+ * Last-admin invariant: at least one active Administrator must always
+ * remain. Must run inside the caller's transaction, after
+ * `staffDb.lockActiveAdminIds` has locked the current active-admin rowset
+ * FOR UPDATE — that lock is what makes this race-safe: two concurrent
+ * transactions touching *different* admin rows both lock the same
+ * overlapping rowset (since, at query time, both targets are still active
+ * admins), so the second is blocked until the first commits and re-reads
+ * the post-commit truth before deciding. Verified directly against this
+ * database with a standalone two-connection script: a second connection's
+ * `SELECT ... FOR UPDATE` against this same WHERE clause genuinely blocks
+ * until the first connection commits or rolls back, then observes the
+ * post-commit row set — not a stale snapshot. There is no automated test
+ * exercising that exact interleaving end-to-end here, because doing so
+ * would require driving the reject-to-zero boundary through two real,
+ * *committed* concurrent writes to the seeded login account every suite in
+ * this repo shares — the transactional-rollback tests below exercise this
+ * function and `lockActiveAdminIds` faithfully instead, without that
+ * shared-state risk.
+ *
+ * `targetId`/`staysActiveAdmin` describe the state the target row would be
+ * in *after* the pending change (e.g. role changed away from
+ * Administrator, or is_active flipped to false); `activeAdminIds` is the
+ * locked rowset read moments earlier in the same transaction.
+ *
+ * Exported (alongside `update`/`setActive`, its only real callers) so
+ * tests can exercise the boundary logic directly and deterministically,
+ * without a database.
+ */
+export function assertAdminRemains(activeAdminIds, targetId, staysActiveAdmin) {
+  let count = activeAdminIds.length;
+  if (activeAdminIds.includes(targetId) && !staysActiveAdmin) {
+    count -= 1;
+  }
+  if (count < 1) {
+    throw new AppError(422, 'At least one active Administrator must remain');
+  }
+}
+
+/**
  * data: { full_name, role, password? }. `sessionUser` is the acting admin's
  * session payload — self-demotion guard: an admin editing their own
  * account with role !== 'Administrator' -> 422. If `password` is present,
  * it's hashed and written through the dedicated `updatePassword` function.
+ * Always transactional (ADR-0005 template) so the last-admin invariant can
+ * be checked and enforced under a row lock in the same transaction as the
+ * write.
  */
 export async function update(id, data, sessionUser) {
-  await getById(id); // 404s if missing
+  const existing = await getById(id); // 404s if missing
 
   if (sessionUser.staff_id === id && data.role !== 'Administrator') {
     throw new AppError(422, 'You cannot change your own role');
   }
 
-  if (data.password) {
-    // Profile change + password reset must land together or not at all
-    // (ADR-0005 transaction template).
-    const password_hash = await bcrypt.hash(data.password, BCRYPT_COST);
-    const conn = await pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      await staffDb.update(conn, id, { full_name: data.full_name, role: data.role });
+  const password_hash = data.password ? await bcrypt.hash(data.password, BCRYPT_COST) : null;
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const activeAdminIds = await staffDb.lockActiveAdminIds(conn);
+    const staysActiveAdmin = data.role === 'Administrator' && existing.is_active === 1;
+    assertAdminRemains(activeAdminIds, id, staysActiveAdmin);
+
+    await staffDb.update(conn, id, { full_name: data.full_name, role: data.role });
+    if (password_hash) {
       await staffDb.updatePassword(conn, id, password_hash);
-      await conn.commit();
-    } catch (err) {
-      await conn.rollback();
-      throw err;
-    } finally {
-      conn.release();
     }
-  } else {
-    await staffDb.update(pool, id, { full_name: data.full_name, role: data.role });
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
   }
 
   return staffDb.getById(pool, id);
@@ -101,16 +146,34 @@ export async function update(id, data, sessionUser) {
  * guard: an admin deactivating their own account -> 422.
  * Reactivation is always allowed (even on one's own account, though the
  * guard above means an admin's own account is never inactive in practice).
+ * Always transactional so the last-admin invariant (below) can be checked
+ * and enforced under a row lock in the same transaction as the write.
  */
 export async function setActive(id, isActive, sessionUser) {
-  await getById(id); // 404s if missing
+  const existing = await getById(id); // 404s if missing
 
   if (sessionUser.staff_id === id && !isActive) {
     throw new AppError(422, 'You cannot deactivate your own account');
   }
 
-  await staffDb.setActive(pool, id, isActive);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const activeAdminIds = await staffDb.lockActiveAdminIds(conn);
+    const staysActiveAdmin = existing.role === 'Administrator' && isActive;
+    assertAdminRemains(activeAdminIds, id, staysActiveAdmin);
+
+    await staffDb.setActive(conn, id, isActive);
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
   return staffDb.getById(pool, id);
 }
 
-export default { list, getById, create, update, setActive };
+export default { list, getById, create, update, setActive, assertAdminRemains };

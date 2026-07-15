@@ -1,12 +1,13 @@
 import { apiFetch } from './client.js';
 
 /**
- * `search` is the plain search string (back-compat call shape); `page`/
- * `pageSize` are optional. Returns `{ rows, total, page, pageSize }`.
+ * `search` is the plain search string (back-compat call shape); `isActive`/
+ * `page`/`pageSize` are optional. Returns `{ rows, total, page, pageSize }`.
  */
-export function listCustomers(search, { page, pageSize } = {}) {
+export function listCustomers(search, { isActive, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (search) params.set('search', search);
+  if (isActive !== undefined) params.set('is_active', isActive);
   if (page) params.set('page', page);
   if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();

@@ -31,3 +31,21 @@ export function formatDate(value) {
   const monthName = monthNames[monthIndex] ?? month;
   return `${monthName} ${Number(day)}, ${year}`;
 }
+
+// Today as YYYY-MM-DD on the LOCAL calendar, for date-input min/max bounds.
+// The server re-checks every bound against its own CURDATE() and is the
+// authoritative answer (ADR-0006: real date math lives in SQL); this exists so
+// the picker greys out the same dates the server would reject.
+//
+// Must NOT use toISOString() — that is UTC, so in PHT (UTC+8) it reports
+// yesterday between 00:00 and 08:00 local. That is fine for a min= bound (the
+// lax direction rejects nothing) but silently wrong for a max= bound: Inventory's
+// acquired-date gate would refuse a unit acquired today, for the first eight
+// hours of every day, on a date the server accepts. Read the components
+// locally so this agrees with the DB server's CURDATE().
+export function todayIso() {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}

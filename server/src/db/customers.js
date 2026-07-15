@@ -20,22 +20,31 @@ function escapeLikePrefix(term) {
 
 // Shared WHERE builder — list() and count() must never drift, so both call
 // this instead of duplicating the condition text.
-function buildFilter({ search, searchHash } = {}) {
-  if (!search) {
-    return { where: '', params: [] };
-  }
-  const prefix = `${escapeLikePrefix(search)}%`;
-  return {
-    where: `WHERE first_name LIKE ? OR last_name LIKE ?
+function buildFilter({ search, searchHash, isActive } = {}) {
+  const conditions = [];
+  const params = [];
+
+  if (search) {
+    const prefix = `${escapeLikePrefix(search)}%`;
+    conditions.push(
+      `(first_name LIKE ? OR last_name LIKE ?
         OR CONCAT(first_name, ' ', last_name) LIKE ?
-        OR phone LIKE ? OR gov_id_last4 = ? OR gov_id_hash = ?`,
-    params: [prefix, prefix, prefix, prefix, search, searchHash ?? null],
-  };
+        OR phone LIKE ? OR gov_id_last4 = ? OR gov_id_hash = ?)`
+    );
+    params.push(prefix, prefix, prefix, prefix, search, searchHash ?? null);
+  }
+  if (isActive !== undefined) {
+    conditions.push('is_active = ?');
+    params.push(isActive ? 1 : 0);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where, params };
 }
 
 /**
- * Lists customers, optionally filtered by a single search term. With no
- * search, returns everyone ordered by name (uses idx_customers_name).
+ * Lists customers, optionally filtered by a search term and/or `isActive`.
+ * With neither, returns everyone ordered by name (uses idx_customers_name).
  * `search` (already trimmed by the controller) prefix-matches name/phone;
  * `searchHash` (HMAC of the term, only when the term could be a full gov-ID)
  * exact-matches gov_id_hash. gov_id_last4 is matched exactly against `search`.
@@ -44,8 +53,8 @@ function buildFilter({ search, searchHash } = {}) {
  * existing caller still uses) returns every matching row unchanged; when
  * provided, `LIMIT ? OFFSET ?` is appended (Workstream C pagination).
  */
-export async function list(executor, { search, searchHash } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ search, searchHash });
+export async function list(executor, { search, searchHash, isActive } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ search, searchHash, isActive });
   const allParams = [...params];
   let sql = `SELECT ${EXPOSED_COLUMNS} FROM Customers ${where} ORDER BY last_name, first_name`;
   if (limit !== undefined) {
@@ -57,8 +66,8 @@ export async function list(executor, { search, searchHash } = {}, { limit, offse
 }
 
 /** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
-export async function count(executor, { search, searchHash } = {}) {
-  const { where, params } = buildFilter({ search, searchHash });
+export async function count(executor, { search, searchHash, isActive } = {}) {
+  const { where, params } = buildFilter({ search, searchHash, isActive });
   const [rows] = await executor.query(`SELECT COUNT(*) AS total FROM Customers ${where}`, params);
   return rows[0].total;
 }

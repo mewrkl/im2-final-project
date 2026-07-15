@@ -13,13 +13,15 @@ function deriveGovId(number) {
 // Single-statement writes only — no transactions needed here (ADR-0005).
 
 /**
- * Returns the paginated `{ rows, total, page, pageSize }` shape (Workstream
- * C). `pagination` carries the controller's raw (possibly undefined)
+ * Returns the paginated `{ rows, total, page, pageSize }` shape.
+ * `pagination` carries the controller's raw (possibly undefined)
  * page/pageSize query values — validated here via the shared parser.
+ * `isActive` (already-validated boolean, or undefined for "either") is the
+ * active/inactive filter pill, AND-combined with search.
  */
-export async function list(search, searchHash, pagination = {}) {
+export async function list(search, searchHash, pagination = {}, isActive) {
   const { page, pageSize, limit, offset } = parsePagination(pagination);
-  const filters = { search, searchHash };
+  const filters = { search, searchHash, isActive };
   const rows = await customersDb.list(pool, filters, { limit, offset });
   const total = await customersDb.count(pool, filters);
   return { rows, total, page, pageSize };

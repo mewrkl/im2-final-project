@@ -120,6 +120,7 @@ export default function Deposits() {
     loading,
     error: loadError,
     setPage,
+    setPageSize,
     reload,
   } = usePaginatedList(fetchDeposits, { status: filter }, { pageSize: 20 });
 
@@ -147,6 +148,7 @@ export default function Deposits() {
           <TableSection
             title="Held"
             count={heldSection.total}
+            onViewAll={heldSection.total > heldSection.rows.length ? () => setFilter('Held') : undefined}
             loading={heldSection.loading}
             error={heldSection.error}
             columns={columns}
@@ -188,7 +190,7 @@ export default function Deposits() {
                 onRowClick={goToDeposit}
                 emptyMessage={`No deposits match ${filter}.`}
               />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </div>
           </TableSection>
         </>

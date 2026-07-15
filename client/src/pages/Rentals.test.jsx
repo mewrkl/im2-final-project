@@ -89,7 +89,7 @@ describe('Rentals page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListRentals();
-    rentalsApi.listOverdueRentals.mockResolvedValue(OVERDUE_ROWS);
+    rentalsApi.listOverdueRentals.mockResolvedValue({ rows: OVERDUE_ROWS, total: OVERDUE_ROWS.length, page: 1, pageSize: 100 });
   });
 
   it('All view shows stacked Active/Overdue/Returned sections', async () => {
@@ -134,7 +134,10 @@ describe('Rentals page', () => {
 
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
     expect(screen.getByText('Days overdue')).toBeInTheDocument();
-    expect(screen.getByText('10')).toBeInTheDocument();
+    // Scoped to the row: "10" alone would also match the new rows-per-page
+    // select's <option value="10">.
+    const row = screen.getByText('Mark Villanueva').closest('tr');
+    expect(within(row).getByText('10')).toBeInTheDocument();
     expect(rentalsApi.listOverdueRentals).toHaveBeenCalled();
   });
 

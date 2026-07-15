@@ -134,7 +134,7 @@ describe('GET /api/rentals', () => {
     expect(dates).toEqual(sorted);
   });
 
-  it('?status=Returned -> only Returned rows; ?status=Bogus -> 400; ?customer=2 -> exactly rentals 2 and 7', async () => {
+  it('?status=Returned -> only Returned rows; ?status=Bogus -> 400; ?customer=2 -> rentals 2 and 7 present, every row customer 2', async () => {
     const returned = await agent.get('/api/rentals?status=Returned');
     expect(returned.status).toBe(200);
     expect(returned.body.rows.length).toBeGreaterThan(0);
@@ -143,9 +143,16 @@ describe('GET /api/rentals', () => {
     const bogus = await agent.get('/api/rentals?status=Bogus');
     expect(bogus.status).toBe(400);
 
-    const byCustomer = await agent.get('/api/rentals?customer=2');
+    // Presence by id, not an exact list — vitest runs test files in
+    // parallel against the same live DB, and other files' checkout
+    // fixtures could in principle add rentals; scoping to customer 2 and
+    // asserting every row matches survives that regardless of count.
+    const byCustomer = await agent.get('/api/rentals?customer=2&pageSize=100');
     expect(byCustomer.status).toBe(200);
-    expect(byCustomer.body.rows.map((r) => r.rental_id).sort()).toEqual([2, 7]);
+    expect(byCustomer.body.rows.every((r) => r.customer_id === 2)).toBe(true);
+    const ids = byCustomer.body.rows.map((r) => r.rental_id);
+    expect(ids).toContain(2);
+    expect(ids).toContain(7);
   });
 
   it('?page=&pageSize= paginates: shape, slice size, and page-2 differs from page-1; pageSize clamps, junk page -> 400', async () => {
@@ -162,18 +169,77 @@ describe('GET /api/rentals', () => {
     const junk = await agent.get('/api/rentals?page=-1');
     expect(junk.status).toBe(400);
   });
+
+  it('?search= prefix-matches customer name and the rental #; every row matches, misses return an empty page', async () => {
+    // Seeded rental 2 belongs to Mark Villanueva — presence-by-id, per the
+    // parallel-suite rule, since other files' checkout fixtures can add
+    // rentals for other customers concurrently.
+    const byName = await agent.get('/api/rentals?search=Mark Villan&pageSize=100');
+    expect(byName.status).toBe(200);
+    expect(byName.body.rows.some((r) => r.rental_id === 2)).toBe(true);
+    expect(byName.body.rows.every((r) => r.customer_name.toLowerCase().startsWith('mark villan'))).toBe(true);
+
+    const byRentalNumber = await agent.get('/api/rentals?search=2');
+    expect(byRentalNumber.status).toBe(200);
+    expect(byRentalNumber.body.rows.some((r) => r.rental_id === 2)).toBe(true);
+
+    const miss = await agent.get('/api/rentals?search=zzzNoSuchCustomerzzz');
+    expect(miss.status).toBe(200);
+    expect(miss.body.rows).toEqual([]);
+    expect(miss.body.total).toBe(0);
+  });
+
+  it('?search= AND-combines with ?status=', async () => {
+    const res = await agent.get('/api/rentals?search=Mark Villan&status=Overdue&pageSize=100');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.every((r) => r.status === 'Overdue' && r.customer_name.toLowerCase().startsWith('mark villan'))).toBe(true);
+  });
 });
 
 describe('GET /api/rentals/overdue', () => {
-  it('includes seeded rental 2 with days_overdue >= 1 and no Active/Returned rows', async () => {
-    const res = await agent.get('/api/rentals/overdue');
+  it('returns the paginated shape and includes seeded rental 2 with days_overdue >= 1; every row is Overdue', async () => {
+    const res = await agent.get('/api/rentals/overdue?pageSize=100');
     expect(res.status).toBe(200);
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(100);
+    expect(typeof res.body.total).toBe('number');
 
-    const rental2 = res.body.find((r) => r.rental_id === 2);
+    const rental2 = res.body.rows.find((r) => r.rental_id === 2);
     expect(rental2).toBeTruthy();
     expect(rental2.days_overdue).toBeGreaterThanOrEqual(1);
 
-    expect(res.body.every((r) => r.status === 'Overdue')).toBe(true);
+    expect(res.body.rows.every((r) => r.status === 'Overdue')).toBe(true);
+  });
+
+  it('?page=&pageSize= paginates the overdue queue the same way /api/rentals does; junk page -> 400', async () => {
+    const res = await agent.get('/api/rentals/overdue?page=1&pageSize=1');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBeLessThanOrEqual(1);
+    expect(res.body.pageSize).toBe(1);
+
+    const junk = await agent.get('/api/rentals/overdue?page=0');
+    expect(junk.status).toBe(400);
+  });
+
+  it('?search= filters the overdue queue the same way /api/rentals does; every row still Overdue, misses return an empty page', async () => {
+    // Seeded rental 2 (Overdue, Mark Villanueva) — presence-by-id, per the
+    // parallel-suite rule, since other files' fixtures can add overdue
+    // rentals for other customers concurrently.
+    const byName = await agent.get('/api/rentals/overdue?search=Mark Villan&pageSize=100');
+    expect(byName.status).toBe(200);
+    expect(byName.body.rows.some((r) => r.rental_id === 2)).toBe(true);
+    expect(
+      byName.body.rows.every((r) => r.status === 'Overdue' && r.customer_name.toLowerCase().startsWith('mark villan'))
+    ).toBe(true);
+
+    const byRentalNumber = await agent.get('/api/rentals/overdue?search=2');
+    expect(byRentalNumber.status).toBe(200);
+    expect(byRentalNumber.body.rows.some((r) => r.rental_id === 2)).toBe(true);
+
+    const miss = await agent.get('/api/rentals/overdue?search=zzzNoSuchCustomerzzz');
+    expect(miss.status).toBe(200);
+    expect(miss.body.rows).toEqual([]);
+    expect(miss.body.total).toBe(0);
   });
 });
 
@@ -231,11 +297,15 @@ describe('GET /api/rentals/:id', () => {
 });
 
 describe('GET /api/customers/:id/rentals', () => {
-  it('customer 2 -> 2 rows; missing customer -> 404', async () => {
+  it('customer 2 -> rentals 2 and 7 present, every row customer 2; missing customer -> 404', async () => {
+    // Presence by id, not an exact length — same parallel-suite reasoning
+    // as the ?customer=2 case above.
     const res = await agent.get('/api/customers/2/rentals');
     expect(res.status).toBe(200);
-    expect(res.body.length).toBe(2);
-    expect(res.body.map((r) => r.rental_id).sort()).toEqual([2, 7]);
+    expect(res.body.every((r) => r.customer_id === 2)).toBe(true);
+    const ids = res.body.map((r) => r.rental_id);
+    expect(ids).toContain(2);
+    expect(ids).toContain(7);
 
     const notFound = await agent.get('/api/customers/9999/rentals');
     expect(notFound.status).toBe(404);

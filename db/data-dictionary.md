@@ -40,12 +40,35 @@ One row per physical, serialized equipment unit — the core asset ledger.
 | replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Anchors the charge staff record in `Damage_Assessments.charge_to_customer` when a unit is Lost or written off as a Total Loss; never auto-charged. Typically far above `deposit_amount` — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
 | availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules; a Lost line or a Total Loss assessment retires the unit |
 | condition_notes | VARCHAR(255) | YES | NULL | — | Current stored condition summary |
-| acquired_date | DATE | YES | NULL | — | Date unit entered inventory |
+| acquired_date | DATE | YES | NULL | CHECK >= '1900-01-01' (`chk_inventory_acquired`), NULL allowed | Date unit entered inventory. The real "not in the future" rule is enforced in `inventory.service.js`, not a CHECK — see note below |
 | created_at / updated_at | DATETIME | NO | CURRENT_TIMESTAMP | `updated_at` auto-updates | Audit timestamps |
 
 **FK rationale:** `ON DELETE RESTRICT` — deleting a category while units still
 reference it would orphan financial/rental history; an admin must reassign or
 retire units first.
+
+**Why `acquired_date`'s future-date rule is not a CHECK constraint:** MySQL 8
+rejects any non-deterministic function — `CURDATE()`, `NOW()`, etc. — inside a
+CHECK expression. `CHECK (acquired_date <= CURDATE())` fails at `CREATE TABLE`
+time with `ERROR 3814 (HY000): An expression of a check constraint
+'chk_inventory_acquired' contains disallowed function: curdate.` (confirmed
+empirically against a throwaway scratch database, MySQL 8.4.9). A CHECK is
+evaluated once, at write time, against a snapshot the optimizer must be able
+to treat as immutable within the statement — "today" fails that requirement
+by definition. This is a deliberate split, not a workaround: the DB layer
+keeps a deterministic sanity floor (`chk_inventory_acquired`, `>= '1900-01-01'`,
+catches a fat-fingered 4-digit year such as `'1025-01-01'`), and the genuinely
+time-relative "not in the future" rule lives in `inventory.service.js`'s
+`rejectFutureAcquiredDate()`, which reads the DB server's own `CURDATE()` at
+request time (ADR-0006 — no JS date math) and rejects with 400.
+
+The client applies the same bound via the date input's `max` attribute and
+blocks submit on it. That bound must be computed on the **local** calendar
+(`todayIso()` in `client/src/lib/format.js`): a UTC-derived "today" lags PHT
+by a day between 00:00 and 08:00 local, which would make the client refuse an
+acquired date the server accepts. The service check remains the authoritative
+one — the client bound exists so the picker greys out exactly what the server
+would reject.
 
 ---
 

@@ -1,7 +1,7 @@
 // Nothing in this module ever logs req.body or any gov-ID field.
 
 import * as customersService from '../services/customers.service.js';
-import { string, positiveInt, boolean, email as emailValidator } from '../shared/validate.js';
+import { positiveInt, boolean, email as emailValidator, phone as phoneValidator, requiredString } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 import { hashGovId, normalizeGovId } from '../shared/govId.js';
 
@@ -21,14 +21,6 @@ function trimmedOrNull(value, field, maxLength) {
     throw new AppError(400, `${field} must be at most ${maxLength} characters`);
   }
   return trimmed;
-}
-
-function requiredString(value, field, maxLength) {
-  const v = string(value, field).trim();
-  if (v.length > maxLength) {
-    throw new AppError(400, `${field} must be at most ${maxLength} characters`);
-  }
-  return v;
 }
 
 /**
@@ -64,7 +56,12 @@ function parseGovIdPair(body) {
 function validateProfileFields(body) {
   const first_name = requiredString(body.first_name, 'first_name', 100);
   const last_name = requiredString(body.last_name, 'last_name', 100);
-  const phone = trimmedOrNull(body.phone, 'phone', 30);
+
+  let phone = trimmedOrNull(body.phone, 'phone', 30);
+  if (phone !== null) {
+    phone = phoneValidator(phone, 'phone');
+  }
+
   const address = trimmedOrNull(body.address, 'address', 255);
 
   let emailValue = null;
@@ -83,11 +80,15 @@ export async function list(req, res) {
   const search = rawSearch || undefined;
   const normalized = search ? normalizeGovId(search) : '';
   const searchHash = normalized.length > 4 ? hashGovId(search) : undefined;
+  const isActive =
+    req.query.is_active !== undefined && req.query.is_active !== '' ? boolean(req.query.is_active, 'is_active') : undefined;
 
-  const result = await customersService.list(search, searchHash, {
-    page: req.query.page,
-    pageSize: req.query.pageSize,
-  });
+  const result = await customersService.list(
+    search,
+    searchHash,
+    { page: req.query.page, pageSize: req.query.pageSize },
+    isActive
+  );
   res.status(200).json(result);
 }
 

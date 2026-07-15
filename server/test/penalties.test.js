@@ -63,11 +63,17 @@ describe('GET /api/penalties', () => {
     expect(p2.penalty_amount).toBe('600.00');
   });
 
-  it('?status=Waived -> penalty 2 with resolution_method null', async () => {
-    const res = await agent.get('/api/penalties?status=Waived');
+  it('?status=Waived -> penalty 2 present, resolution_method null, every row Waived', async () => {
+    // Presence by id, not an exact list — vitest runs test files in
+    // parallel against the same live DB, and the seed itself now carries
+    // more than one Waived penalty (seed penalty 5), so the filter is
+    // proven by "every row matches", not by pinning the full result set.
+    const res = await agent.get('/api/penalties?status=Waived&pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.rows.map((p) => p.penalty_id)).toEqual([2]);
-    expect(res.body.rows[0].resolution_method).toBeNull();
+    expect(res.body.rows.every((p) => p.status === 'Waived')).toBe(true);
+    const p2 = res.body.rows.find((p) => p.penalty_id === 2);
+    expect(p2).toBeTruthy();
+    expect(p2.resolution_method).toBeNull();
   });
 
   it('?status=Bogus -> 400', async () => {

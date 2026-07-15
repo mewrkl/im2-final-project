@@ -5,7 +5,7 @@ import { listInventory } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
 import { createRental } from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
-import { formatMoney } from '../lib/format.js';
+import { formatMoney, todayIso } from '../lib/format.js';
 import Button from '../components/Button.jsx';
 import Spinner from '../components/Spinner.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -27,13 +27,6 @@ const STEPS = [
   { key: 3, label: 'Dates & payment' },
   { key: 4, label: 'Confirm' },
 ];
-
-// Today as YYYY-MM-DD, for the date input's `min` and the client-side day
-// count preview only — the server's SQL result is the authoritative total
-// (ADR-0006: all real date math lives in SQL).
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 // Plain string/Date diff for the confirm-step preview only — never sent to
 // the server and never used to compute the real bill (that happens in SQL).

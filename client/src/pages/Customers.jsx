@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listCustomers, setCustomerActive } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import Table from '../components/Table.jsx';
 import Pagination from '../components/Pagination.jsx';
+import FilterPills from '../components/FilterPills.jsx';
 import Modal from '../components/Modal.jsx';
 import CustomerFormModal from '../components/CustomerFormModal.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -12,6 +13,13 @@ import Button from '../components/Button.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Spinner from '../components/Spinner.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+
+// Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
+const ACTIVE_FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'inactive', label: 'Inactive' },
+];
 
 function formatGovId(row) {
   if (!row.gov_id_type || !row.gov_id_last4) {
@@ -26,8 +34,30 @@ function formatGovId(row) {
 
 export default function Customers() {
   const navigate = useNavigate();
-  const [searchInput, setSearchInput] = useState('');
-  const [searchFilter, setSearchFilter] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Search, round-tripped through ?search= (mirrors Inventory's idiom —
+  // read once on mount so a deep link or a reload preserves it).
+  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
+  const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
+
+  // Active/inactive filter pill, round-tripped through ?active= (mirrors
+  // Staff's idiom).
+  const initialActiveFilter = ['active', 'inactive'].includes(searchParams.get('active'))
+    ? searchParams.get('active')
+    : '';
+  const [activeFilter, setActiveFilterState] = useState(initialActiveFilter);
+  const isActiveParam = activeFilter === '' ? undefined : activeFilter === 'active';
+
+  function setActiveFilter(value) {
+    setActiveFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('active', value);
+      else next.delete('active');
+      return next;
+    });
+  }
 
   const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
   const [editingCustomer, setEditingCustomer] = useState(null);
@@ -39,8 +69,8 @@ export default function Customers() {
   const debounceRef = useRef(null);
 
   const fetchCustomers = useCallback(
-    ({ page, pageSize }) => listCustomers(searchFilter, { page, pageSize }),
-    [searchFilter]
+    ({ page, pageSize }) => listCustomers(searchFilter, { isActive: isActiveParam, page, pageSize }),
+    [searchFilter, isActiveParam]
   );
   const {
     rows: customers,
@@ -50,15 +80,23 @@ export default function Customers() {
     loading,
     error: loadError,
     setPage,
+    setPageSize,
     reload,
-  } = usePaginatedList(fetchCustomers, { search: searchFilter });
+  } = usePaginatedList(fetchCustomers, { search: searchFilter, isActive: isActiveParam });
 
-  // Debounced search (~300ms).
+  // Debounced search (~300ms), round-tripped to ?search=.
   function handleSearchChange(value) {
     setSearchInput(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      setSearchFilter(value.trim());
+      const trimmed = value.trim();
+      setSearchFilter(trimmed);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (trimmed) next.set('search', trimmed);
+        else next.delete('search');
+        return next;
+      });
     }, 300);
   }
 
@@ -162,14 +200,17 @@ export default function Customers() {
         </Button>
       </div>
 
-      <div className="max-w-sm">
-        <TextInput
-          type="search"
-          placeholder="Search customers…"
-          value={searchInput}
-          onChange={(event) => handleSearchChange(event.target.value)}
-          aria-label="Search customers"
-        />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
+        <div className="max-w-sm sm:w-72">
+          <TextInput
+            type="search"
+            placeholder="Search customers…"
+            value={searchInput}
+            onChange={(event) => handleSearchChange(event.target.value)}
+            aria-label="Search customers"
+          />
+        </div>
       </div>
 
       {loadError && (
@@ -191,7 +232,7 @@ export default function Customers() {
             onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
             emptyMessage={searchFilter ? 'No customers match your search.' : 'No customers registered yet.'}
           />
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
         </>
       )}
 

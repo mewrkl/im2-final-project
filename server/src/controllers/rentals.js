@@ -20,14 +20,16 @@ function optionalString(value, field) {
 export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
   const customer = typeof req.query.customer === 'string' && req.query.customer !== '' ? req.query.customer : undefined;
+  const search = typeof req.query.search === 'string' && req.query.search.trim() !== '' ? req.query.search.trim() : undefined;
 
-  const result = await rentalsService.list({ status, customer, page: req.query.page, pageSize: req.query.pageSize });
+  const result = await rentalsService.list({ status, customer, search, page: req.query.page, pageSize: req.query.pageSize });
   res.status(200).json(result);
 }
 
 export async function overdue(req, res) {
-  const rows = await rentalsService.overdue();
-  res.status(200).json(rows);
+  const search = typeof req.query.search === 'string' && req.query.search.trim() !== '' ? req.query.search.trim() : undefined;
+  const result = await rentalsService.overdue({ page: req.query.page, pageSize: req.query.pageSize, search });
+  res.status(200).json(result);
 }
 
 export async function getById(req, res) {

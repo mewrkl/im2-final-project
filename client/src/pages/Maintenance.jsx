@@ -120,6 +120,7 @@ export default function Maintenance() {
     loading,
     error: loadError,
     setPage,
+    setPageSize,
     reload,
   } = usePaginatedList(fetchLogs, { status: filter, inventory: inventoryFilter }, { pageSize: 20 });
 
@@ -180,6 +181,7 @@ export default function Maintenance() {
           <TableSection
             title="Scheduled"
             count={scheduledSection.total}
+            onViewAll={scheduledSection.total > scheduledSection.rows.length ? () => setFilter('Scheduled') : undefined}
             loading={scheduledSection.loading}
             error={scheduledSection.error}
             columns={COLUMNS}
@@ -192,6 +194,7 @@ export default function Maintenance() {
           <TableSection
             title="In Progress"
             count={inProgressSection.total}
+            onViewAll={inProgressSection.total > inProgressSection.rows.length ? () => setFilter('In Progress') : undefined}
             loading={inProgressSection.loading}
             error={inProgressSection.error}
             columns={COLUMNS}
@@ -230,7 +233,7 @@ export default function Maintenance() {
                 onRowClick={goToLog}
                 emptyMessage={`No maintenance logs match ${filter}.`}
               />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </div>
           </TableSection>
         </>

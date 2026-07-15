@@ -15,6 +15,11 @@ import { useToast } from '../context/ToastContext.jsx';
 
 const EMPTY_FORM = { name: '', description: '', default_daily_rate: '' };
 
+// No pagination here (deliberate): categories are a small, bounded
+// lookup table an admin curates by hand (5 seeded, a shop realistically
+// never needs more than a couple dozen) — unlike the 10-500-row operational
+// tables elsewhere, growth isn't driven by transaction volume. `db/categories.js`
+// has no `limit`/`offset` support at all; add it only if this stops being true.
 export default function Categories() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'Administrator';

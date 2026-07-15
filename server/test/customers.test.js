@@ -181,6 +181,42 @@ describe('customers CRUD', () => {
     expect(on.body.is_active).toBe(1);
   });
 
+  it('GET ?is_active= filters by activation state, AND-combined with ?search=; junk -> 400', async () => {
+    // Presence-by-id against a row this test itself flips (parallel-suite
+    // rule, docs/notes/parallel-tests-no-global-assertions.md) — never a
+    // global count, since other suites' fixtures share this table.
+    const off = await agent.patch(`/api/customers/${createdId}/active`).send({ is_active: false });
+    expect(off.status).toBe(200);
+
+    const inactiveOnly = await agent.get('/api/customers?is_active=false');
+    expect(inactiveOnly.status).toBe(200);
+    expect(inactiveOnly.body.rows.every((c) => c.is_active === 0)).toBe(true);
+    expect(inactiveOnly.body.rows.some((c) => c.customer_id === createdId)).toBe(true);
+
+    const activeOnly = await agent.get('/api/customers?is_active=true');
+    expect(activeOnly.status).toBe(200);
+    expect(activeOnly.body.rows.every((c) => c.is_active === 1)).toBe(true);
+    expect(activeOnly.body.rows.some((c) => c.customer_id === createdId)).toBe(false);
+
+    // AND-combined with search: this test's customer is findable by name
+    // while inactive, but not once the active filter excludes it.
+    const searchAndInactive = await agent.get(`/api/customers?search=${encodeURIComponent('Test Customer')}&is_active=false`);
+    expect(searchAndInactive.status).toBe(200);
+    expect(searchAndInactive.body.rows.some((c) => c.customer_id === createdId)).toBe(true);
+
+    const searchAndActive = await agent.get(`/api/customers?search=${encodeURIComponent('Test Customer')}&is_active=true`);
+    expect(searchAndActive.status).toBe(200);
+    expect(searchAndActive.body.rows.some((c) => c.customer_id === createdId)).toBe(false);
+
+    const junk = await agent.get('/api/customers?is_active=nope');
+    expect(junk.status).toBe(400);
+
+    // Restore active=true so this row doesn't leak an inactive state into
+    // any test that runs after this one in the same file.
+    const restore = await agent.patch(`/api/customers/${createdId}/active`).send({ is_active: true });
+    expect(restore.status).toBe(200);
+  });
+
   it('GET /:id/rentals -> 200 []; GET /9999/rentals -> 404', async () => {
     const res = await agent.get(`/api/customers/${createdId}/rentals`);
     expect(res.status).toBe(200);
@@ -188,5 +224,59 @@ describe('customers CRUD', () => {
 
     const notFound = await agent.get('/api/customers/9999/rentals');
     expect(notFound.status).toBe(404);
+  });
+});
+
+describe('phone and email input constraints', () => {
+  it('phone with letters, too few digits, or too many digits -> 400', async () => {
+    const letters = await agent.post('/api/customers').send({
+      first_name: 'Bad', last_name: 'Phone', phone: 'call-me-maybe',
+    });
+    expect(letters.status).toBe(400);
+
+    const tooShort = await agent.post('/api/customers').send({
+      first_name: 'Bad', last_name: 'Phone', phone: '123456',
+    });
+    expect(tooShort.status).toBe(400);
+
+    const tooLong = await agent.post('/api/customers').send({
+      first_name: 'Bad', last_name: 'Phone', phone: '1234567890123456',
+    });
+    expect(tooLong.status).toBe(400);
+  });
+
+  it('realistic PH phone formats are accepted -> 201', async () => {
+    const local = await agent.post('/api/customers').send({
+      first_name: 'Local', last_name: 'Format', phone: '09171234567',
+    });
+    expect(local.status).toBe(201);
+    createdIds.push(local.body.customer_id);
+
+    const intl = await agent.post('/api/customers').send({
+      first_name: 'Intl', last_name: 'Format', phone: '+63 917 123 4567',
+    });
+    expect(intl.status).toBe(201);
+    createdIds.push(intl.body.customer_id);
+  });
+
+  it('empty or absent phone is still accepted (phone is optional) -> 201', async () => {
+    const absent = await agent.post('/api/customers').send({
+      first_name: 'No', last_name: 'Phone',
+    });
+    expect(absent.status).toBe(201);
+    createdIds.push(absent.body.customer_id);
+
+    const empty = await agent.post('/api/customers').send({
+      first_name: 'Empty', last_name: 'Phone', phone: '',
+    });
+    expect(empty.status).toBe(201);
+    createdIds.push(empty.body.customer_id);
+  });
+
+  it('email without a dot-bearing TLD -> 400', async () => {
+    const res = await agent.post('/api/customers').send({
+      first_name: 'Bad', last_name: 'Email', email: 'a@b',
+    });
+    expect(res.status).toBe(400);
   });
 });

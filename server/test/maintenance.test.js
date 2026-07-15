@@ -75,11 +75,15 @@ describe('POST /api/maintenance', () => {
   });
 
   it('Rented Out unit -> 409, no row written (unit is out with a customer)', async () => {
-    // Seeded Rented Out unit (rental 1).
-    const [before] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs');
+    // Seeded Rented Out unit (rental 1). Scoped to unit 1's own rows, not a
+    // global table count — vitest runs test files in parallel against the
+    // same live DB, and another file's fixtures can add Maintenance_Logs
+    // rows for other units at any moment (see
+    // docs/notes/parallel-tests-no-global-assertions.md).
+    const [before] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs WHERE inventory_id = 1');
     const res = await agent.post('/api/maintenance').send({ inventory_id: 1, maintenance_type: 'Corrective' });
     expect(res.status).toBe(409);
-    const [after] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs');
+    const [after] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Logs WHERE inventory_id = 1');
     expect(after[0].n).toBe(before[0].n);
     expect(await unitAvailability(1)).toBe('Rented Out');
   });

@@ -3,6 +3,7 @@
 // every current call site passes `pool` (ADR-0009: markOverdue never runs
 // inside a transaction). Explicit column lists throughout, no `SELECT *`.
 
+
 const LIST_COLUMNS = `
   r.rental_id, r.customer_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
   r.rental_date, r.expected_return_date, r.actual_return_date, r.status, r.total_amount
@@ -19,6 +20,13 @@ const LIST_JOIN = `
  * (autocommit) — never inside a transaction. Idempotent: only rows currently
  * Active, not yet returned, and past their expected return date flip to
  * Overdue. Reserved/Cancelled are untouched; Returned can never regress.
+ *
+ * Known defect (ADR-0014): this UPDATE walks `idx_rentals_status`, taking
+ * index locks before the PRIMARY-key rows it goes on to update — the
+ * opposite order from a concurrent return, which holds its PRIMARY row and
+ * then maintains the same index. The two deadlock, and the return is the
+ * one InnoDB rolls back (surfacing as a 500). Recorded and deferred, not
+ * fixed: see ADR-0014 for the evidence and the intended repair.
  */
 export async function markOverdue(executor) {
   await executor.query(
@@ -30,10 +38,18 @@ export async function markOverdue(executor) {
   );
 }
 
-// Shared WHERE builder — list() and count() must never drift. Only
-// references r./c. columns, so it's equally valid against the grouped list
-// query and the ungrouped count query below (see count()'s comment).
-function buildFilter({ status, customerId } = {}) {
+// Escapes LIKE metacharacters (\, %, _) so a search term containing them is
+// treated as a literal prefix, not a wildcard pattern — mirrors
+// db/customers.js's helper of the same name.
+function escapeLikePrefix(term) {
+  return term.replace(/[\\%_]/g, '\\$&');
+}
+
+// Shared condition builder — list(), count(), and listOverdue() must never
+// drift on what `search` means. Only references r./c. columns, so it's
+// equally valid against the grouped list query, the ungrouped count query
+// below, and listOverdue()'s own status-pinned WHERE clause.
+function buildConditions({ status, customerId, search } = {}) {
   const conditions = [];
   const params = [];
 
@@ -45,25 +61,39 @@ function buildFilter({ status, customerId } = {}) {
     conditions.push('r.customer_id = ?');
     params.push(customerId);
   }
+  if (search) {
+    const prefix = `${escapeLikePrefix(search)}%`;
+    conditions.push(
+      `(CONCAT(c.first_name, ' ', c.last_name) LIKE ? OR c.first_name LIKE ?
+        OR c.last_name LIKE ? OR CAST(r.rental_id AS CHAR) LIKE ?)`
+    );
+    params.push(prefix, prefix, prefix, prefix);
+  }
 
+  return { conditions, params };
+}
+
+function buildFilter(filters) {
+  const { conditions, params } = buildConditions(filters);
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   return { where, params };
 }
 
 /**
  * Lists rentals, newest first, one row per rental with an aggregated
- * `item_count`. `status` and `customerId` are optional and AND-combine.
- * GROUP BY includes both r.rental_id and c.customer_id (each a primary key)
- * so every non-aggregated selected column is functionally dependent under
+ * `item_count`. `status`, `customerId`, and `search` (prefix-matches
+ * customer name or the rental #) are optional and AND-combine. GROUP BY
+ * includes both r.rental_id and c.customer_id (each a primary key) so every
+ * non-aggregated selected column is functionally dependent under
  * ONLY_FULL_GROUP_BY.
  *
  * `{ limit, offset }` is optional — omitted returns every matching row
  * unchanged (dashboard.service.js's `list(pool, { status: 'Active' })` reuse
  * depends on this); when provided, `LIMIT ? OFFSET ?` is appended after
- * ORDER BY (Workstream C pagination).
+ * ORDER BY.
  */
-export async function list(executor, { status, customerId } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ status, customerId });
+export async function list(executor, { status, customerId, search } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search });
   const allParams = [...params];
 
   let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
@@ -88,8 +118,8 @@ export async function list(executor, { status, customerId } = {}, { limit, offse
  * `list` would produce, without re-deriving item_count. Same WHERE builder
  * as list(), so the two can't drift on which rentals match.
  */
-export async function count(executor, { status, customerId } = {}) {
-  const { where, params } = buildFilter({ status, customerId });
+export async function count(executor, { status, customerId, search } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search });
   const [rows] = await executor.query(
     `SELECT COUNT(*) AS total FROM Rentals r JOIN Customers c ON c.customer_id = r.customer_id ${where}`,
     params
@@ -116,17 +146,33 @@ export async function listDueToday(executor) {
 /**
  * Overdue operational view: same row shape as `list` plus `days_overdue`.
  * After the flip, `status = 'Overdue'` alone is the truth — no date
- * re-derivation in the WHERE clause.
+ * re-derivation in the WHERE clause. `search` (prefix-matches customer name
+ * or the rental #) reuses the same `buildConditions` predicate/escaping as
+ * `list`/`count` so this view can never drift from theirs — it's AND-ed
+ * onto the fixed `status = 'Overdue'` condition below.
+ *
+ * `{ limit, offset }` is optional — omitted (dashboard.service.js's direct,
+ * unpaginated reuse) returns every overdue rental unchanged; when provided,
+ * `LIMIT ? OFFSET ?` is appended; the count to pair with a limited call is
+ * `count(executor, { status: 'Overdue', search })`, which already matches
+ * this WHERE clause exactly.
  */
-export async function listOverdue(executor) {
-  const [rows] = await executor.query(
-    `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count,
+export async function listOverdue(executor, { limit, offset, search } = {}) {
+  const { conditions, params: searchParams } = buildConditions({ search });
+  const where = [`r.status = 'Overdue'`, ...conditions].join(' AND ');
+
+  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count,
             DATEDIFF(CURDATE(), r.expected_return_date) AS days_overdue
      ${LIST_JOIN}
-     WHERE r.status = 'Overdue'
+     WHERE ${where}
      GROUP BY r.rental_id, c.customer_id
-     ORDER BY days_overdue DESC`
-  );
+     ORDER BY days_overdue DESC`;
+  const params = [...searchParams];
+  if (limit !== undefined) {
+    sql += ' LIMIT ? OFFSET ?';
+    params.push(limit, offset);
+  }
+  const [rows] = await executor.query(sql, params);
   return rows;
 }
 

@@ -78,9 +78,10 @@ beforeAll(async () => {
 
   // Rental B: customer 5, unitC, backdated with a past expected_return_date
   // — the dedicated markOverdue-effect fixture. Customer 5 (not 2) is
-  // deliberate: rentals.test.js asserts customer 2 has exactly rentals
-  // [2, 7] via GET /api/customers/2/rentals, so this file must not add a
-  // third rental under that customer.
+  // deliberate: rentals.test.js asserts customer 2's rentals include ids
+  // 2 and 7 via GET /api/customers/2/rentals (presence-by-id, not an exact
+  // count), so this file still avoids adding rentals under that customer
+  // to keep that fixture's story simple.
   const rentalB = await admin.post('/api/rentals').send({
     customer_id: 5,
     items: [{ inventory_id: UNIT_IDS.unitC }],

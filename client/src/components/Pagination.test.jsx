@@ -4,14 +4,40 @@ import { describe, it, expect, vi } from 'vitest';
 import Pagination from './Pagination.jsx';
 
 describe('Pagination', () => {
-  it('renders nothing when every row already fits on one page', () => {
-    const { container } = render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it('renders nothing for an empty result set', () => {
     const { container } = render(<Pagination page={1} pageSize={20} total={0} onPageChange={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('hides Prev/Next/page-count when every row already fits on one page, but still shows the range', () => {
+    render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} />);
+    expect(screen.getByText('1–20 of 20')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Prev' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the rows-per-page select reachable even on a single-page result, so a larger page size can be undone', () => {
+    const onPageSizeChange = vi.fn();
+    render(<Pagination page={1} pageSize={50} total={5} onPageChange={vi.fn()} onPageSizeChange={onPageSizeChange} />);
+
+    const select = screen.getByRole('combobox', { name: 'Rows per page' });
+    expect(select).toBeInTheDocument();
+    expect(select).toHaveValue('50');
+  });
+
+  it('omits the rows-per-page select when onPageSizeChange is not provided', () => {
+    render(<Pagination page={1} pageSize={20} total={45} onPageChange={vi.fn()} />);
+    expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
+  });
+
+  it('calls onPageSizeChange with the numeric selected value', async () => {
+    const user = userEvent.setup();
+    const onPageSizeChange = vi.fn();
+    render(<Pagination page={1} pageSize={20} total={45} onPageChange={vi.fn()} onPageSizeChange={onPageSizeChange} />);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Rows per page' }), '50');
+    expect(onPageSizeChange).toHaveBeenCalledWith(50);
   });
 
   it('shows the range label and page count, disabling Prev on the first page', () => {

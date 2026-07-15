@@ -71,12 +71,23 @@
   }
 }
 
-/* Print support (rental receipts, QR label sheets). The print pages are
-   already clean standalone documents, so this stays minimal: hide chrome
-   marked .no-print, and force plain black-on-white paper output. */
+/* Print support (rental receipts, QR label sheets, printed reports). The
+   receipt/label-sheet pages are already standalone documents outside the app
+   shell; Reports is not — it renders inside Layout's sidebar+content shell,
+   so that shell has to be stripped back to the page content at print time.
+   Layout's sidebar and mobile header carry .no-print themselves rather than
+   being matched here by tag: a bare `aside, header { display: none }` would
+   apply on every print route, so the first receipt or report section built
+   with a semantic <header> would silently vanish from paper. Chrome declares
+   that it is chrome; this block only forces plain black-on-white output. */
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
   }
 
   html,
@@ -88,6 +99,16 @@
   body {
     background: #fff;
     color: #000;
+  }
+
+  /* Layout's own top-level element (the flex shell with bg-gray-100 and
+     min-h-screen) is always #root's sole direct child on an authenticated
+     route — including standalone print routes, where it is simply that
+     page's own outer wrapper. Neutralizing its background/min-height here
+     stops the shell's page-gray from showing through as the paper color. */
+  #root > div {
+    background: #fff !important;
+    min-height: auto !important;
   }
 
   .print-page {

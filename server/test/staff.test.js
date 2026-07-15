@@ -4,6 +4,8 @@ import request from 'supertest';
 import app from '../src/app.js';
 import pool from '../src/db/pool.js';
 import sessionStore from '../src/shared/sessionStore.js';
+import * as staffDb from '../src/db/staffUsers.js';
+import { assertAdminRemains } from '../src/services/staff.service.js';
 
 let admin;
 let staff;
@@ -106,7 +108,33 @@ describe('GET /api/staff as admin', () => {
     const badPage = await admin.get('/api/staff?page=0');
     expect(badPage.status).toBe(400);
   });
+
+  it('?search= prefix-matches full_name and username, AND-combines with ?role=; misses return an empty page', async () => {
+    const byName = await admin.get('/api/staff?search=Juan Cruz');
+    expect(byName.status).toBe(200);
+    expect(byName.body.rows.some((r) => r.username === 'jcruz')).toBe(true);
+    expect(byName.body.rows.every((r) => r.full_name.toLowerCase().startsWith('juan cruz'))).toBe(true);
+
+    const byUsername = await admin.get('/api/staff?search=jcruz');
+    expect(byUsername.status).toBe(200);
+    expect(byUsername.body.rows.some((r) => r.username === 'jcruz')).toBe(true);
+
+    const combined = await admin.get('/api/staff?search=jcruz&role=Administrator');
+    expect(combined.status).toBe(200);
+    expect(combined.body.rows).toEqual([]);
+
+    const miss = await admin.get('/api/staff?search=zzzNoSuchStafferzzz');
+    expect(miss.status).toBe(200);
+    expect(miss.body.rows).toEqual([]);
+    expect(miss.body.total).toBe(0);
+  });
 });
+
+// Set by the CRUD block below once it creates its test account, and read by
+// the last-admin guard block further down — that account gets promoted to
+// Administrator and reactivated mid-CRUD-block, so the guard block must
+// account for it as a leftover active admin rather than assume a clean slate.
+let crudCreatedId;
 
 describe('staff CRUD (admin)', () => {
   const runTag = `${Date.now()}`.slice(-8);
@@ -124,6 +152,7 @@ describe('staff CRUD (admin)', () => {
     expect(res.body.username).toBe(username);
     expect(res.body.password_hash).toBeUndefined();
     createdId = res.body.staff_id;
+    crudCreatedId = createdId;
     createdIds.push(createdId);
 
     const freshAgent = request.agent(app);
@@ -243,5 +272,85 @@ describe('staff CRUD (admin)', () => {
   it('PATCH non-boolean body -> 400', async () => {
     const res = await admin.patch(`/api/staff/${createdId}/active`).send({ is_active: 'nope' });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('last-admin guard', () => {
+  // The guard's invariant ("at least one active Administrator remains") is
+  // global across Staff_Users, and the seeded 'admin' account (staff_id 1)
+  // is permanently active because every other suite logs in as it. These
+  // tests never commit a change to that account: the DB-level test below
+  // demotes it only inside a transaction it always rolls back, so no other
+  // session — in this file or any concurrently-running suite — can ever
+  // observe the change (InnoDB MVCC: uncommitted writes in one transaction
+  // are invisible to every other connection's reads, and a rollback plus
+  // connection release both undo it even if the test crashes mid-way).
+  // The pure counting/boundary logic lives in staffAdminGuard.test.js,
+  // fully deterministic and DB-free.
+  const runTag = `${Date.now()}`.slice(-8);
+  let soleAdminId;
+
+  it('neutralizes the CRUD block\'s leftover admin (crudCreatedId was promoted to Administrator and reactivated there) so it does not silently pad the active-admin count', async () => {
+    const demote = await admin.put(`/api/staff/${crudCreatedId}`).send({
+      full_name: 'Test Staffer Updated', role: 'Staff',
+    });
+    expect(demote.status).toBe(200);
+  });
+
+  it('creates one admin account to run the guard scenario on', async () => {
+    const a = await admin.post('/api/staff').send({
+      username: `g${runTag}a`, password: 'password1', full_name: 'Guard Admin A', role: 'Administrator',
+    });
+    expect(a.status).toBe(201);
+    soleAdminId = a.body.staff_id;
+    createdIds.push(soleAdminId);
+  });
+
+  it('rejects reducing the last active Administrator to zero, driven on a transaction that is always rolled back', async () => {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      // Uncommitted for the lifetime of this transaction only — see the
+      // block comment above for why that makes this safe under parallel
+      // test execution.
+      //
+      // Demote every active Administrator except this test's own, rather than
+      // just the seeded admin: the boundary is only observable when exactly
+      // one active admin remains, and asserting that the seeded admin is the
+      // only other one would be an exact-list assertion on global state —
+      // banned here, and wrong the moment an earlier run dies before its
+      // cleanup and leaves a stray admin behind. Making the precondition true
+      // is deterministic; asserting it is a coin flip.
+      await conn.query(
+        "UPDATE Staff_Users SET role = 'Staff' WHERE role = 'Administrator' AND is_active = 1 AND staff_id <> ?",
+        [soleAdminId],
+      );
+
+      const activeAdminIds = await staffDb.lockActiveAdminIds(conn);
+      expect(activeAdminIds).toEqual([soleAdminId]);
+
+      let caught;
+      try {
+        assertAdminRemains(activeAdminIds, soleAdminId, false);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeTruthy();
+      expect(caught.status).toBe(422);
+      expect(caught.message).toMatch(/active Administrator/i);
+    } finally {
+      await conn.rollback();
+      conn.release();
+    }
+  });
+
+  it('confirms the rollback left both the seeded admin and the test admin unchanged', async () => {
+    const [[seeded]] = await pool.query('SELECT role FROM Staff_Users WHERE staff_id = 1');
+    expect(seeded.role).toBe('Administrator');
+
+    const [[created]] = await pool.query('SELECT role, is_active FROM Staff_Users WHERE staff_id = ?', [soleAdminId]);
+    expect(created.role).toBe('Administrator');
+    expect(created.is_active).toBe(1);
   });
 });

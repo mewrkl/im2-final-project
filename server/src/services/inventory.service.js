@@ -35,12 +35,31 @@ export async function getBySerial(serial) {
 }
 
 /**
+ * Rejects a future `acquired_date` (ADR-0006 — no JS date math: the
+ * comparison runs in SQL against the DB server's own clock). This is
+ * deliberately NOT a CHECK constraint: MySQL 8 forbids non-deterministic
+ * functions (CURDATE(), NOW(), ...) in a CHECK expression (errno 3814),
+ * so a "not in the future" rule can only live here, in the service layer,
+ * where "today" can be evaluated at write time. See db/data-dictionary.md
+ * for the full write-up.
+ */
+async function rejectFutureAcquiredDate(acquiredDate) {
+  if (!acquiredDate) return;
+  const [[dateCheck]] = await pool.query('SELECT (? <= CURDATE()) AS ok', [acquiredDate]);
+  if (!dateCheck.ok) {
+    throw new AppError(400, 'acquired_date cannot be in the future');
+  }
+}
+
+/**
  * data: { category_id, serial_number, model, brand, daily_rate,
  *         deposit_amount, condition_notes, acquired_date }
  * Duplicate-serial pre-check (`ER_DUP_ENTRY` is the race-safe backstop) and
  * category-existence pre-check (`ER_NO_REFERENCED_ROW_2` is the backstop).
  */
 export async function create(data) {
+  await rejectFutureAcquiredDate(data.acquired_date);
+
   const category = await categoriesDb.getById(pool, data.category_id);
   if (!category) {
     throw new AppError(422, 'Unknown category');
@@ -68,6 +87,7 @@ export async function create(data) {
 /** data mirrors `create` — never includes `availability` (structurally excluded at the db layer). */
 export async function update(id, data) {
   await getById(id); // 404s if missing
+  await rejectFutureAcquiredDate(data.acquired_date);
 
   const category = await categoriesDb.getById(pool, data.category_id);
   if (!category) {

@@ -77,7 +77,20 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
     const errors = {};
     if (!form.first_name.trim()) errors.first_name = 'First name is required.';
     if (!form.last_name.trim()) errors.last_name = 'Last name is required.';
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+$/.test(form.email.trim())) {
+
+    const phoneTrimmed = form.phone.trim();
+    if (phoneTrimmed) {
+      if (!/^[\d\s+()-]+$/.test(phoneTrimmed)) {
+        errors.phone = 'Phone can only contain digits, spaces, +, -, and parentheses.';
+      } else {
+        const digits = phoneTrimmed.replace(/\D/g, '');
+        if (digits.length < 7 || digits.length > 15) {
+          errors.phone = 'Phone must have 7-15 digits.';
+        }
+      }
+    }
+
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       errors.email = 'Enter a valid email address.';
     }
     const typeGiven = form.gov_id_type.trim() !== '';
@@ -144,6 +157,7 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
               value={form.first_name}
               onChange={(e) => updateField('first_name', e.target.value)}
               disabled={submitting}
+              maxLength={100}
             />
           </Field>
           <Field label="Last name" required error={fieldErrors.last_name}>
@@ -151,6 +165,7 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
               value={form.last_name}
               onChange={(e) => updateField('last_name', e.target.value)}
               disabled={submitting}
+              maxLength={100}
             />
           </Field>
         </div>
@@ -160,6 +175,8 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
             value={form.phone}
             onChange={(e) => updateField('phone', e.target.value)}
             disabled={submitting}
+            maxLength={30}
+            inputMode="tel"
           />
         </Field>
 
@@ -169,6 +186,7 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
             value={form.email}
             onChange={(e) => updateField('email', e.target.value)}
             disabled={submitting}
+            maxLength={150}
           />
         </Field>
 
@@ -177,6 +195,7 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
             value={form.address}
             onChange={(e) => updateField('address', e.target.value)}
             disabled={submitting}
+            maxLength={255}
           />
         </Field>
 
@@ -213,6 +232,7 @@ export default function CustomerFormModal({ open, onClose, mode, initialValues =
                     : undefined
                 }
                 disabled={submitting}
+                maxLength={40}
               />
             </Field>
           </div>

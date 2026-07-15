@@ -71,7 +71,16 @@ CREATE TABLE Inventory (
       ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT chk_inventory_rate        CHECK (daily_rate >= 0),
   CONSTRAINT chk_inventory_deposit     CHECK (deposit_amount >= 0),
-  CONSTRAINT chk_inventory_replacement CHECK (replacement_cost >= 0)
+  CONSTRAINT chk_inventory_replacement CHECK (replacement_cost >= 0),
+  -- Deliberately NOT `acquired_date <= CURDATE()`: MySQL 8 rejects any
+  -- non-deterministic function (CURDATE(), NOW(), ...) inside a CHECK
+  -- expression with errno 3814 ("disallowed function"), verified empirically
+  -- against a scratch DB. A future-date rule is inherently time-relative, so
+  -- it is enforced in the service layer (inventory.service.js) instead,
+  -- where "today" can be read at write time. This CHECK only catches a
+  -- fat-fingered 4-digit year ('1025-01-01' for '2025-01-01') — a
+  -- deterministic sanity floor, not the real rule.
+  CONSTRAINT chk_inventory_acquired    CHECK (acquired_date IS NULL OR acquired_date >= '1900-01-01')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------

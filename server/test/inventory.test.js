@@ -29,13 +29,13 @@ describe('GET /api/inventory', () => {
     expect(res.status).toBe(401);
   });
 
-  it('200 unfiltered -> paginated shape, all 14 seeded units carrying category_name', async () => {
+  it('200 unfiltered -> paginated shape, at least all seeded units carrying category_name', async () => {
     const res = await agent.get('/api/inventory?pageSize=100');
     expect(res.status).toBe(200);
     expect(res.body.page).toBe(1);
     expect(res.body.pageSize).toBe(100);
     expect(typeof res.body.total).toBe('number');
-    expect(res.body.rows.length).toBeGreaterThanOrEqual(14);
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(40);
     for (const row of res.body.rows) {
       expect(typeof row.category_name).toBe('string');
       expect(row.category_name.length).toBeGreaterThan(0);
@@ -192,6 +192,40 @@ describe('inventory CRUD', () => {
       deposit_amount: 100,
     });
     expect(missingModel.status).toBe(400);
+  });
+
+  it('future acquired_date -> 400 on both POST and PUT; nothing written', async () => {
+    // Tomorrow on the LOCAL calendar — must agree with the DB server's own
+    // CURDATE(), same reasoning as the checkout date-precheck tests.
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    const tomorrow = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const futurePost = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-FUTURE`,
+      model: 'Future Model',
+      daily_rate: 50,
+      deposit_amount: 100,
+      acquired_date: tomorrow,
+    });
+    expect(futurePost.status).toBe(400);
+
+    const [rows] = await pool.query('SELECT inventory_id FROM Inventory WHERE serial_number = ?', [`${SERIAL}-FUTURE`]);
+    expect(rows).toHaveLength(0);
+
+    const futurePut = await agent.put(`/api/inventory/${createdId}`).send({
+      category_id: 1,
+      serial_number: SERIAL,
+      model: 'Test Model',
+      daily_rate: 100,
+      deposit_amount: 500,
+      acquired_date: tomorrow,
+    });
+    expect(futurePut.status).toBe(400);
+
+    const [current] = await pool.query('SELECT acquired_date FROM Inventory WHERE inventory_id = ?', [createdId]);
+    expect(current[0].acquired_date).toBe('2026-01-01'); // unchanged from the earlier valid POST
   });
 
   it('PUT updates model/rate -> 200; body with availability is ignored; PUT /9999 -> 404', async () => {

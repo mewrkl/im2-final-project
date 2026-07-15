@@ -99,6 +99,7 @@ export default function Penalties() {
     loading,
     error: loadError,
     setPage,
+    setPageSize,
     reload,
   } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 20 });
 
@@ -126,6 +127,7 @@ export default function Penalties() {
           <TableSection
             title="Pending"
             count={pendingSection.total}
+            onViewAll={pendingSection.total > pendingSection.rows.length ? () => setFilter('Pending') : undefined}
             loading={pendingSection.loading}
             error={pendingSection.error}
             columns={columns}
@@ -167,7 +169,7 @@ export default function Penalties() {
                 onRowClick={goToPenalty}
                 emptyMessage={`No penalties match ${filter}.`}
               />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </div>
           </TableSection>
         </>

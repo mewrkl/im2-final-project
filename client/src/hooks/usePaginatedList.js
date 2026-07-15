@@ -13,13 +13,24 @@ import { ApiError } from '../api/client.js';
  * `filters` is a plain object (status/search/etc.) — changing any value in
  * it resets the page back to 1, mirroring how every list page already reset
  * implicitly by refetching on filter change.
+ *
+ * `pageSize` is the initial rows-per-page; the returned `setPageSize` lets a
+ * caller wire up Pagination's rows-per-page control — changing it resets
+ * back to page 1 too (the same "the filter changed under you" reasoning:
+ * whatever page 3 meant at 20/page is meaningless at 50/page).
  */
-export function usePaginatedList(fetcher, filters = {}, { pageSize = 20 } = {}) {
+export function usePaginatedList(fetcher, filters = {}, { pageSize: initialPageSize = 20 } = {}) {
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSizeState] = useState(initialPageSize);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  function setPageSize(nextPageSize) {
+    setPageSizeState(nextPageSize);
+    setPage(1);
+  }
 
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
@@ -55,7 +66,7 @@ export function usePaginatedList(fetcher, filters = {}, { pageSize = 20 } = {}) 
     reload();
   }, [reload]);
 
-  return { page, pageSize, total, rows, loading, error, setPage, reload };
+  return { page, pageSize, total, rows, loading, error, setPage, setPageSize, reload };
 }
 
 export default usePaginatedList;

@@ -19,6 +19,19 @@ export function string(value, field) {
   return value;
 }
 
+/**
+ * Accepts a non-empty string, trims it, and enforces a max length. Shared by
+ * every module that needs "required, trimmed, bounded" (customers, staff)
+ * instead of each controller copy-pasting the same three lines.
+ */
+export function requiredString(value, field, maxLength) {
+  const v = string(value, field).trim();
+  if (v.length > maxLength) {
+    throw new AppError(400, `${field} must be at most ${maxLength} characters`);
+  }
+  return v;
+}
+
 /** Accepts an integer (numeric string or number), returns a Number. */
 export function int(value, field) {
   if (value === undefined || value === null || value === '') {
@@ -103,12 +116,35 @@ export function enumOf(value, allowed, field) {
   return value;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
+// Requires a dot-bearing TLD (`x@y.z`) so `a@b` is rejected, without chasing
+// full RFC 5322 (ADR-0004: hand-rolled, no regex library).
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Accepts a minimal `x@y` shape (ADR-0004: hand-rolled, no regex library). */
+/** Accepts an `x@y.z` shape (ADR-0004: hand-rolled, no regex library). */
 export function email(value, field) {
   if (typeof value !== 'string' || !EMAIL_RE.test(value.trim())) {
     throw new AppError(400, `${field} must be a valid email address`);
+  }
+  return value.trim();
+}
+
+// Allows digits, spaces, +, -, and parentheses only — the punctuation a PH
+// customer might reasonably type around a phone number.
+const PHONE_ALLOWED_RE = /^[\d\s+()-]+$/;
+
+/**
+ * Accepts a phone number in loose PH-friendly formats (e.g. 09171234567,
+ * +63 917 123 4567, (02) 8123-4567): digits, spaces, +, -, and parentheses
+ * only, with 7-15 digits once punctuation is stripped (15 = E.164's max).
+ * Optionality is the caller's job — call this only when a value is present.
+ */
+export function phone(value, field) {
+  if (typeof value !== 'string' || !PHONE_ALLOWED_RE.test(value.trim())) {
+    throw new AppError(400, `${field} must contain only digits, spaces, +, -, and parentheses`);
+  }
+  const digits = value.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) {
+    throw new AppError(400, `${field} must have 7-15 digits`);
   }
   return value.trim();
 }

@@ -1,17 +1,9 @@
 // Nothing in this module ever logs req.body, a password, or a hash.
 
 import * as staffService from '../services/staff.service.js';
-import { string, positiveInt, enumOf, boolean, password as passwordValidator } from '../shared/validate.js';
+import { positiveInt, enumOf, boolean, password as passwordValidator, requiredString } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
-
-function requiredString(value, field, maxLength) {
-  const v = string(value, field).trim();
-  if (v.length > maxLength) {
-    throw new AppError(400, `${field} must be at most ${maxLength} characters`);
-  }
-  return v;
-}
 
 function validateUsername(value) {
   const username = requiredString(value, 'username', 50);
@@ -31,8 +23,10 @@ export async function list(req, res) {
       : undefined;
   const isActive =
     req.query.is_active !== undefined && req.query.is_active !== '' ? boolean(req.query.is_active, 'is_active') : undefined;
+  const rawSearch = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const search = rawSearch || undefined;
 
-  const result = await staffService.list({ role, isActive, page: req.query.page, pageSize: req.query.pageSize });
+  const result = await staffService.list({ role, isActive, search, page: req.query.page, pageSize: req.query.pageSize });
   res.status(200).json(result);
 }
 

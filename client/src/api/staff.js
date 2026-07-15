@@ -1,10 +1,11 @@
 import { apiFetch } from './client.js';
 
 /** Returns `{ rows, total, page, pageSize }`. */
-export function listStaff({ role, isActive, page, pageSize } = {}) {
+export function listStaff({ role, isActive, search, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (role) params.set('role', role);
   if (isActive !== undefined) params.set('is_active', isActive);
+  if (search) params.set('search', search);
   if (page) params.set('page', page);
   if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();

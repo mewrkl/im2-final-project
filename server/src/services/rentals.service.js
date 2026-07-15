@@ -18,6 +18,12 @@ const RETRYABLE_ERRNOS = new Set([1213, 1205]);
 // Same bounded-retry ceiling for the return transaction (F9, mirrors the
 // checkout template above verbatim — kept as its own constant rather than
 // reusing CHECKOUT_MAX_ATTEMPTS so each flow's ceiling can move independently).
+//
+// This retry does NOT rescue the markOverdue lock-order deadlock recorded in
+// ADR-0014. That collision recurs for as long as a concurrent flip is
+// running, so all three attempts can lose in a row and surface a 500 —
+// measured, not assumed. Raising the ceiling only lowers the odds; the fix
+// is to stop the two statements taking their locks in opposite orders.
 const RETURN_MAX_ATTEMPTS = 3;
 
 // Read-only module — every read below runs on the pool. markOverdue is
@@ -27,24 +33,35 @@ const RETURN_MAX_ATTEMPTS = 3;
 
 /**
  * `status`/`customer` arrive from the controller as raw (possibly
- * undefined) query-string values; validated here. Returns the paginated
- * `{ rows, total, page, pageSize }` shape (Workstream C).
+ * undefined) query-string values; validated here. `search` (already
+ * trimmed) prefix-matches customer name or the rental #.
+ * Returns the paginated `{ rows, total, page, pageSize }` shape.
  */
-export async function list({ status, customer, page, pageSize } = {}) {
+export async function list({ status, customer, search, page, pageSize } = {}) {
   const validatedStatus = status !== undefined ? enumOf(status, ENUMS.rentalStatus, 'status') : undefined;
   const customerId = customer !== undefined ? positiveInt(customer, 'customer') : undefined;
   const pagination = parsePagination({ page, pageSize });
 
   await rentalsDb.markOverdue(pool);
-  const filters = { status: validatedStatus, customerId };
+  const filters = { status: validatedStatus, customerId, search };
   const rows = await rentalsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
   const total = await rentalsDb.count(pool, filters);
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
-export async function overdue() {
+/**
+ * The dedicated overdue queue, paginated the same way as `list`. `search`
+ * (already trimmed) prefix-matches customer name or the rental #, same as
+ * `list` — every status view filters identically. `count` reuses the
+ * shared `status: 'Overdue'` + `search` filter, which matches this view's
+ * WHERE clause exactly.
+ */
+export async function overdue({ page, pageSize, search } = {}) {
+  const pagination = parsePagination({ page, pageSize });
   await rentalsDb.markOverdue(pool);
-  return rentalsDb.listOverdue(pool);
+  const rows = await rentalsDb.listOverdue(pool, { limit: pagination.limit, offset: pagination.offset, search });
+  const total = await rentalsDb.count(pool, { status: 'Overdue', search });
+  return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
 export async function getById(id) {

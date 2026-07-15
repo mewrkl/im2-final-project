@@ -103,9 +103,10 @@ Releases + Limitations & Exclusions):
 - **Computer-vision / automated condition diagnostics** — inspection is manual only.
 - **Offline operation / offline sync** — continuous internet is required.
 - **Integration with external e-commerce, accounting software, or social-media booking channels.**
-- **[Decided]** **Receipt / rental-agreement printing** — not a v1 feature. Browser print of a
-  page is the only fallback; no printer integration. (Appears in the proposal's hardware
-  section but is absent from the functional requirements.)
+- **[Decided, revised — see D4]** **Dedicated printer/hardware integration** — out of scope.
+  Printing goes through the browser's own print dialog only; nothing talks to a printer
+  driver or a receipt/label printer directly. (The proposal's hardware section raised printer
+  integration; the functional requirements never called for it.)
 - **[Decided, D6]** **Partial returns** — not a v1 feature. A rental's items are returned
   together, in one transaction; per-line `returned_at` gets the same timestamp, though per-line
   condition is still recorded individually.
@@ -356,7 +357,7 @@ Written as verifiable checks. **DB criteria are the graded core.**
 | D1 | Gov-ID storage | **Masked (last 4) + keyed HMAC-SHA-256 hash** (revised 2026-07-07) | Raw number in-flight only, never persisted/logged; hash (server-internal) enables duplicate detection + full-number search. RA 10173 data-minimization; documented deviation from proposal's "encrypt full number." |
 | D2 | Late-penalty model | **`status` + `resolution_method`** | Normalizes proposal's flat list; preserves 3NF. Schema delta **applied**. |
 | D3 | Penalty-rate config | **Settings table (admin-editable)** | Proposal ties config to the admin role. Adds an 11th, supplemental table beyond the 10 graded domain tables. Schema delta **applied**. |
-| D4 | Receipt/agreement printing | **Deferred (non-goal)** | Absent from functional requirements; browser print is the fallback. |
+| D4 | Receipt/agreement printing | **Reversed — built on browser print; no printer integration** (revised 2026-07-15) | Originally deferred as absent from the functional requirements. Reversed: staff need a document to hand the customer at checkout and at return. Built as a printable rental receipt (shop header, line items, and once settled the deposit/penalty/damage reconciliation), printable QR labels for inventory units, and printable versions of the five reports (shop header, report name, the filter range it was run under, generated-on date; charts are screen-only, replaced on paper by the same rollup figures as tables). All three go through the browser's own print dialog on a shared print stylesheet — the fallback this decision had already named as available — so no printer driver or printing library was added. The no-hardware-integration half of the deferral stands (see Non-Goals). |
 | D5 | `Rentals.status = 'Overdue'` meaning | **While-out state** | Overdue = still out past `expected_return_date` (system-flipped). On return, status always becomes `Returned`; lateness is recorded via `Late_Penalties`. |
 | D6 | Partial returns | **Not in v1** | A rental's items are returned together, in one transaction; per-line `returned_at` shares a timestamp, per-line condition still recorded individually. |
 | D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** *(amended by D11)* | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. Lost/Total-Loss charges are staff-entered in `Damage_Assessments.charge_to_customer`. **Amended:** the separation of deposit from replacement value stands, but D7's further conclusion that no replacement column was needed did not — see D11. |

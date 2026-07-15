@@ -37,7 +37,7 @@ export default function Inventory() {
   const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
   const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
   const [filter, setFilterState] = useState(searchParams.get('availability') || '');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categoryFilter, setCategoryFilterState] = useState(searchParams.get('category') || '');
 
   // A scan while already sitting on /inventory doesn't remount the page —
   // react-router just updates the existing route's search params — so the
@@ -50,15 +50,25 @@ export default function Inventory() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  // Mirrors Reports.jsx's round-trip idiom, scoped to only the availability
-  // key so the category/search filters (kept local, not URL-backed here)
-  // are never clobbered — any other param already in the URL survives too.
+  // Mirrors Reports.jsx's round-trip idiom, scoped to both the
+  // availability AND category keys so every other param already in the
+  // URL survives too.
   function setFilter(value) {
     setFilterState(value);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (value) next.set('availability', value);
       else next.delete('availability');
+      return next;
+    });
+  }
+
+  function setCategoryFilter(value) {
+    setCategoryFilterState(value);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('category', value);
+      else next.delete('category');
       return next;
     });
   }
@@ -113,6 +123,7 @@ export default function Inventory() {
     loading,
     error: loadError,
     setPage,
+    setPageSize,
     reload,
   } = usePaginatedList(fetchUnits, { availability: filter, category: categoryFilter, search: searchFilter });
 
@@ -123,11 +134,20 @@ export default function Inventory() {
       .catch(() => setCategories([]));
   }, []);
 
+  // Round-trips to ?search= so refresh/back/copy-URL preserve a typed
+  // search the same way availability and category already do.
   function handleSearchChange(value) {
     setSearchInput(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      setSearchFilter(value.trim());
+      const trimmed = value.trim();
+      setSearchFilter(trimmed);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (trimmed) next.set('search', trimmed);
+        else next.delete('search');
+        return next;
+      });
     }, 300);
   }
 
@@ -139,6 +159,11 @@ export default function Inventory() {
     setSearchInput('');
     setSearchFilter('');
     setCategoryFilter('');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('search');
+      return next;
+    });
   }
 
   function openCreateModal() {
@@ -282,6 +307,7 @@ export default function Inventory() {
               key={availability}
               title={availability}
               count={sections[i].total}
+              onViewAll={sections[i].total > sections[i].rows.length ? () => setFilter(availability) : undefined}
               loading={sections[i].loading}
               error={sections[i].error}
               columns={columns}
@@ -314,7 +340,7 @@ export default function Inventory() {
                 rowClassName={rowClassName}
                 emptyMessage="No units match the current filters."
               />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </>
           )}
         </>

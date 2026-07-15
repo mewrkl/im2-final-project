@@ -4,6 +4,13 @@
 
 const SAFE_COLUMNS = `staff_id, username, full_name, role, is_active, created_at`;
 
+// Escapes LIKE metacharacters (\, %, _) so a search term containing them is
+// treated as a literal prefix, not a wildcard pattern — mirrors
+// db/customers.js's helper of the same name.
+function escapeLikePrefix(term) {
+  return term.replace(/[\\%_]/g, '\\$&');
+}
+
 /**
  * Looks up a staff account by username for login. Returns the row (including
  * password_hash — stripped by the service layer, never by callers) or
@@ -31,7 +38,7 @@ export async function getAuthById(executor, id) {
 }
 
 // Shared WHERE builder — list() and count() must never drift.
-function buildFilter({ role, isActive } = {}) {
+function buildFilter({ role, isActive, search } = {}) {
   const conditions = [];
   const params = [];
 
@@ -43,20 +50,24 @@ function buildFilter({ role, isActive } = {}) {
     conditions.push('is_active = ?');
     params.push(isActive ? 1 : 0);
   }
+  if (search) {
+    const prefix = `${escapeLikePrefix(search)}%`;
+    conditions.push('(full_name LIKE ? OR username LIKE ?)');
+    params.push(prefix, prefix);
+  }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   return { where, params };
 }
 
 /**
- * Staff accounts, safe columns only, ordered by full name. `role` and
- * `isActive` are optional and AND-combine (Workstream D's role/status
- * grouping needs both). `{ limit, offset }` is optional — omitted returns
- * every matching row unchanged; when provided, `LIMIT ? OFFSET ?` is
- * appended (Workstream C pagination).
+ * Staff accounts, safe columns only, ordered by full name. `role`,
+ * `isActive`, and `search` (prefix-matches full_name/username) are optional
+ * and AND-combine. `{ limit, offset }` is optional — omitted returns every
+ * matching row unchanged; when provided, `LIMIT ? OFFSET ?` is appended.
  */
-export async function list(executor, { role, isActive } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ role, isActive });
+export async function list(executor, { role, isActive, search } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ role, isActive, search });
   const allParams = [...params];
 
   let sql = `SELECT ${SAFE_COLUMNS} FROM Staff_Users ${where} ORDER BY full_name`;
@@ -70,8 +81,8 @@ export async function list(executor, { role, isActive } = {}, { limit, offset } 
 }
 
 /** Total matching-row count for the same filter `list` uses — same WHERE, built once. */
-export async function count(executor, { role, isActive } = {}) {
-  const { where, params } = buildFilter({ role, isActive });
+export async function count(executor, { role, isActive, search } = {}) {
+  const { where, params } = buildFilter({ role, isActive, search });
   const [rows] = await executor.query(`SELECT COUNT(*) AS total FROM Staff_Users ${where}`, params);
   return rows[0].total;
 }
@@ -118,6 +129,21 @@ export async function updatePassword(executor, id, passwordHash) {
   return result.affectedRows;
 }
 
+/**
+ * Locks every currently active-Administrator row FOR UPDATE and returns
+ * their ids. Must run inside a transaction. The last-admin guard
+ * (staff.service.js) uses this to serialize concurrent role/active-status
+ * changes: two concurrent transactions touching different admin rows both
+ * select this same rowset, so the second blocks until the first commits
+ * and re-reads the post-commit truth before deciding.
+ */
+export async function lockActiveAdminIds(conn) {
+  const [rows] = await conn.query(
+    "SELECT staff_id FROM Staff_Users WHERE role = 'Administrator' AND is_active = 1 FOR UPDATE"
+  );
+  return rows.map((r) => r.staff_id);
+}
+
 /** Flips is_active (activate/deactivate both go through this, same as the customers module). Returns affectedRows. */
 export async function setActive(executor, id, isActive) {
   const [result] = await executor.query(
@@ -127,4 +153,15 @@ export async function setActive(executor, id, isActive) {
   return result.affectedRows;
 }
 
-export default { findByUsername, getAuthById, list, count, getById, create, update, updatePassword, setActive };
+export default {
+  findByUsername,
+  getAuthById,
+  list,
+  count,
+  getById,
+  create,
+  update,
+  updatePassword,
+  setActive,
+  lockActiveAdminIds,
+};

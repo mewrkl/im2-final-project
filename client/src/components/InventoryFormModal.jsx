@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createUnit, updateUnit } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
+import { todayIso } from '../lib/format.js';
 import Modal from './Modal.jsx';
 import Field from './form/Field.jsx';
 import TextInput from './form/TextInput.jsx';
@@ -114,6 +115,12 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       if (Number.isNaN(replacement) || replacement < 0) {
         errors.replacement_cost = 'Enter a non-negative amount.';
       }
+    }
+
+    // A unit can't be acquired in the future — mirrors the server-side
+    // check (inventory.service.js), which is the authoritative guard.
+    if (form.acquired_date && form.acquired_date > todayIso()) {
+      errors.acquired_date = 'Acquired date cannot be in the future.';
     }
     return errors;
   }
@@ -256,6 +263,7 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
         <Field label="Acquired date" error={fieldErrors.acquired_date}>
           <TextInput
             type="date"
+            max={todayIso()}
             value={form.acquired_date}
             onChange={(e) => updateField('acquired_date', e.target.value)}
             disabled={submitting}

@@ -92,16 +92,20 @@ describe('GET /api/deposits', () => {
     expect(createdAts).toEqual([...createdAts].sort());
   });
 
-  it('?status=all -> all 8 seeded deposits', async () => {
+  it('?status=all -> at least all seeded deposits', async () => {
     const res = await agent.get('/api/deposits?status=all&pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.rows.length).toBeGreaterThanOrEqual(8);
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(27);
   });
 
-  it('?status=Forfeited -> exactly deposit 6', async () => {
-    const res = await agent.get('/api/deposits?status=Forfeited');
+  it('?status=Forfeited -> deposit 6 present, every row Forfeited', async () => {
+    // Presence by id, not an exact list — the seed now carries more than
+    // one Forfeited deposit (deposit 22), so the filter is proven by
+    // "every row matches", not by pinning the full result set.
+    const res = await agent.get('/api/deposits?status=Forfeited&pageSize=100');
     expect(res.status).toBe(200);
-    expect(res.body.rows.map((d) => d.deposit_id)).toEqual([6]);
+    expect(res.body.rows.every((d) => d.status === 'Forfeited')).toBe(true);
+    expect(res.body.rows.map((d) => d.deposit_id)).toContain(6);
   });
 
   it('?status=Bogus -> 400', async () => {
