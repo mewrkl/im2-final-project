@@ -6,6 +6,14 @@ import { parsePagination } from '../shared/pagination.js';
 
 const BCRYPT_COST = 10;
 
+// Both duplicate-username paths (pre-check and ER_DUP_ENTRY backstop) share
+// this one message so they can never drift. Naming the deactivated-account
+// cause is safe here and deliberate: these routes are admin-only, and a
+// deactivated account holds its username forever (username is immutable), so
+// without the hint the conflicting row is invisible under the default filter.
+// Deliberately unlike the login 401, which must stay vague for anonymous callers.
+const USERNAME_TAKEN_MESSAGE = 'Username is already taken. It may belong to a deactivated account.';
+
 // Nothing in this module ever logs req.body, a password, or a hash.
 
 /**
@@ -40,7 +48,7 @@ export async function getById(id) {
 export async function create(data) {
   const existing = await staffDb.findByUsername(pool, data.username);
   if (existing) {
-    throw new AppError(409, 'Username is already taken');
+    throw new AppError(409, USERNAME_TAKEN_MESSAGE);
   }
 
   const password_hash = await bcrypt.hash(data.password, BCRYPT_COST);
@@ -55,7 +63,7 @@ export async function create(data) {
     return staffDb.getById(pool, insertId);
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
-      throw new AppError(409, 'Username is already taken');
+      throw new AppError(409, USERNAME_TAKEN_MESSAGE);
     }
     throw err;
   }
