@@ -154,9 +154,12 @@ hand.*
 
 The rental id is visible in the page header ("Rental #**<id>**") and in
 the URL (`/rentals/<id>`) after Act 5's checkout — note it down, it's used
-below and again in Acts 7–9. On a freshly reseeded database this is
-typically rental `8` (the seed data occupies ids 1–7), but always confirm
-against what's on screen.
+below, again in Acts 7–9, and once more in Act 11. On a freshly reseeded
+database it is `31` (the seed occupies ids 1–30), but **read it off the
+screen every time rather than trusting that number** — it moves whenever the
+seed grows. The SQL below rewrites whichever rental you name, so pointing it
+at a seeded id would silently corrupt an unrelated record and leave the
+overdue flip with nothing to show.
 
 1. Switch to the second, `mysql`-prompt window and run (replacing `<id>`).
    A real rental can't be created already overdue — checkout blocks past
@@ -192,54 +195,84 @@ Act 2.*
 4. Click **Confirm return**.
 
 **What the audience just saw:** the rental's status is now **Returned**
-(never left sitting in "Overdue"), a **Pending** late penalty appears for
-**2 days × ₱150.00 = ₱300.00**, and the Godox unit (returned Good) is back
-to **Available** on the Inventory page.
+(never left sitting in "Overdue"), and a **Pending** late penalty was
+recorded for **2 days × ₱150.00 = ₱300.00** — the rate from Act 2, applied
+without anyone typing it. The Godox unit, returned Good, is already back to
+**Available**. Notice where the app has put us: not back on the rental page
+to work out for ourselves what still needs doing, but in a settlement
+walkthrough that names the outstanding work itself — starting with the
+camera that came back damaged.
 
-### 8. Damage → Maintenance
+### 8. Settlement — pricing the damage
 
-*Proves: a damage assessment can spawn a maintenance log, and creating or
-completing that log flips unit availability automatically.*
+*Proves: the app names what a return leaves outstanding, and a damage
+assessment can spawn a maintenance job.*
 
-1. On the same Rental #<id> page, find line 2 (Nikon Z6 III, condition
-   Damaged) and click **Record damage**.
-2. Fill in: Severity **Moderate**, Description `Sensor unit visibly
-   scratched, needs inspection`, Repair cost `1200.00`, Charge to customer
-   `800.00`, and check **Send unit to maintenance**.
-3. Click **Record damage** → the Nikon Z6 III flips to **Under
-   Maintenance** on the Inventory page.
-4. Click **Maintenance** in the sidebar, open the new log (Nikon
-   Z6 III, type Corrective, status Scheduled), and click **Mark
-   completed**.
-5. The Nikon Z6 III flips back to **Available**.
+1. The walkthrough opened on **Damage**, showing the Nikon Z6 III — the one
+   line that came back damaged. Point at the stepper: **Damage → Penalty →
+   Deposit**, built from what this rental actually needs, nothing else.
+2. Fill in:
+   - Severity: **Moderate**
+   - Description: `Sensor unit visibly scratched, needs inspection`
+   - Repair cost: `1200.00`
+   - Charge to customer: `800.00`
+   - Check **Send unit to maintenance**
+3. Click **Record damage** → the Nikon flips to **Under Maintenance**, and
+   the walkthrough moves itself on to **Penalty**.
 
-**What the audience just saw:** one damage record spawned a linked
-maintenance job, and the unit's availability moved through the lifecycle
-automatically at both ends — into maintenance on creation, back to
-Available on completion.
+**What the audience just saw:** two different numbers, kept apart on
+purpose — ₱1,200.00 is what the repair will cost the shop, ₱800.00 is what
+the customer is charged, and only the second one ever reaches the deposit.
+The same record also opened a maintenance job and pulled the unit out of
+circulation on its own. And nothing had to be remembered: the walkthrough
+knew a penalty was still pending and went there next.
 
 ### 9. Deposits + Penalties — the money close (5 steps)
 
 *Proves: the full deposit lifecycle, and the refund suggestion that nets
 out the penalty and the damage charge.*
 
-1. Navigate back to **Rental #<id>**. In the Late penalty card, click
-   **Resolve penalty**.
-2. Leave the action on **Resolve**, set Resolution method to **Deposit
-   Deduction**, click **Resolve penalty**.
-3. In the Deposit card, click **Resolve deposit**.
-4. Read the suggestion out loud: Deposit amount ₱16,500.00 − Penalty due
+1. The walkthrough is on **Penalty**, showing the ₱300.00 from Act 7. Leave
+   the action on **Resolve**, set Resolution method to **Deposit
+   Deduction**, and click **Resolve penalty** → it moves on to **Deposit**.
+2. Read the suggestion out loud: Deposit amount ₱16,500.00 − Penalty due
    ₱300.00 − Damage charges ₱800.00 = **Suggested refund ₱15,400.00**.
-   Select **Partial Refund** (the refund amount field is pre-filled with
-   the suggested ₱15,400.00).
+3. Point out that **Partial Refund** is already chosen and the refund
+   amount pre-filled at **₱15,400.00** — and that **Full Refund** is
+   greyed out, because ₱1,100.00 of charges stand against this rental.
+4. Set Refund method to **Cash**.
 5. Click **Resolve deposit**.
 
 **What the audience just saw:** the penalty resolved by deducting from the
 deposit, and the deposit itself resolved to a Partial Refund whose amount
 the system computed — deposit minus penalty minus damage — with a human
-still clicking "confirm."
+still clicking "confirm." The order was not left to memory either: the
+penalty had to be decided first, because a refund worked out against a
+penalty that might still be waived would be wrong the moment it was.
 
-### 10. Reports
+### 10. Maintenance — closing the repair
+
+*Proves: completing a maintenance log flips the unit's availability back
+automatically, closing the lifecycle opened in Act 8.*
+
+The money is settled and the customer has gone, but the shop is one unit
+short — that camera is still out of circulation. In a real week this act
+happens days later, when the repair actually comes back.
+
+1. Click **Maintenance** in the sidebar and open the new log (Nikon Z6 III,
+   type **Corrective**, status **Scheduled**).
+2. Click **Mark completed**.
+3. Click **Inventory** in the sidebar → the Nikon Z6 III is back to
+   **Available**.
+
+**What the audience just saw:** the unit's availability moved through the
+whole lifecycle without anyone setting it by hand — into maintenance when
+the damage was recorded, back to Available when the job was closed. Note
+what did *not* have to happen: the deposit did not wait for the repair.
+The customer's money was settled at the counter; the equipment's own
+schedule runs separately.
+
+### 11. Reports
 
 *Proves: the five admin-only operational reports, and that today's demo
 activity shows up in them immediately.*
@@ -269,6 +302,11 @@ separate export or nightly job.
   replacement cost, a returned rental still awaiting settlement, all four
   deposit resolutions, a waived penalty, and a maintenance history) — worst
   case, narrate over the seed data instead of the live actions.
+- **If you click out of the settlement walkthrough mid-flow** (a stray
+  sidebar click in Acts 8–9, or **Skip for now**): nothing is lost. Open
+  **Rental #<id>** and click **Settle** to re-enter — the walkthrough
+  rebuilds itself from whatever is still outstanding, so it picks up exactly
+  where you left off rather than starting again.
 - **If the panel asks what happens when the loss costs more than the
   deposit** (the memory card, rental 6): open **Deposits → rental 6**. The
   card's ₱6,500.00 replacement charge outran the ₱5,000.00 held, so the

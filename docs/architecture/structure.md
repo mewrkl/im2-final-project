@@ -173,7 +173,7 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 | **categories** | S: `GET /api/categories` · `POST /api/categories` · `PUT /api/categories/:id` — A: `DELETE /api/categories/:id` (FK RESTRICT blocks if referenced) |
 | **inventory** | S: `GET /api/inventory?availability=&category=&search=` · `POST /api/inventory` · `GET /api/inventory/:id` · `PUT /api/inventory/:id` · `PATCH /api/inventory/:id/availability` (manual Under Maintenance / Retired only) · `GET /api/inventory/:id/history` |
 | **rentals** | S: `GET /api/rentals?status=&customer=` ★ · `GET /api/rentals/overdue` ★ · `GET /api/rentals/:id` ★ · `POST /api/rentals` (checkout, txn) · `POST /api/rentals/:id/return` (txn, §3.1) |
-| **deposits** | S: `GET /api/deposits?status=` (default Held view) · `GET /api/deposits/:id` · `GET /api/deposits/:id/suggestion` (A7: `amount − penalty − damage charges`) · `POST /api/deposits/:id/resolve` (rental must be closed out — Returned/Cancelled, D13; Full Refund refused while charges stand; blocked while a `Lost` line has no assessment) · `POST /api/deposits/:id/settle-balance` (`{uncovered_status:'Paid'` or `'Written Off'}` — D12, ADR-0012). *Deposits are created inside the checkout txn — no standalone POST.* |
+| **deposits** | S: `GET /api/deposits?status=&uncovered=` (default Held view; `uncovered` filters `uncovered_status` and **suppresses** the Held default — a Held deposit's balance is always NULL, so inheriting it would make the page structurally empty) · `GET /api/deposits/:id` · `GET /api/deposits/:id/suggestion` (A7: `amount − penalty − damage charges`, + `unassessed_lines`) · `POST /api/deposits/:id/resolve` (rental must be closed out — Returned/Cancelled, D13; Full Refund refused while charges stand; blocked while a `Damaged` **or** `Lost` line has no assessment — ADR-0016) · `POST /api/deposits/:id/settle-balance` (`{uncovered_status:'Paid'` or `'Written Off'}` — D12, ADR-0012). *Deposits are created inside the checkout txn — no standalone POST.* |
 | **damage** | S: `POST /api/damage` (body may set `spawnMaintenance: true`) · `GET /api/damage/:id` · `GET /api/damage?rental_item=` |
 | **maintenance** | S: `GET /api/maintenance?status=&inventory=` · `POST /api/maintenance` (flips unit → Under Maintenance) · `GET /api/maintenance/:id` · `PATCH /api/maintenance/:id/status` (→ Completed reverts unit → Available) |
 | **penalties** | S: `GET /api/penalties?status=` · `GET /api/penalties/:id` · `POST /api/penalties/:id/resolve` (`{status:'Resolved', resolution_method}` or `{status:'Waived'}`). *Created Pending inside the late-return txn — no standalone POST.* |
@@ -229,15 +229,34 @@ not repaired. An assessment is refused once the rental's deposit is resolved
 (409) — the shortfall is snapshotted there, so a later charge could never reach
 it.
 
-### Lazy overdue flip (ADR-0009)
+### Lazy overdue flip (ADR-0009, ADR-0015)
 
-`db/rentals.js` exports `markOverdue(executor)`:
+`db/rentals.js` exports `markOverdue(executor)` — **two statements, and the
+order matters** (ADR-0015). Select the candidates, then update them **by
+primary key**:
 
 ```sql
-UPDATE Rentals SET status = 'Overdue'
+SELECT rental_id FROM Rentals
 WHERE status = 'Active' AND actual_return_date IS NULL
   AND expected_return_date < CURDATE();
+
+UPDATE Rentals SET status = 'Overdue'
+WHERE rental_id IN (...)          -- drives the PRIMARY key first
+  AND status = 'Active' AND actual_return_date IS NULL
+  AND expected_return_date < CURDATE();
 ```
+
+Do **not** collapse this back into one `UPDATE ... WHERE status = 'Active'`.
+That form is driven by `idx_rentals_status`, so it holds index locks and then
+waits for the PRIMARY rows it updates — the opposite order from a return, which
+holds its PRIMARY row (`SELECT ... FOR UPDATE`) and then waits to maintain that
+same index. The two deadlocked (errno 1213) and InnoDB rolled a victim back into
+a bare HTTP 500. `EXPLAIN` is the check: the UPDATE must report `key: PRIMARY`.
+Skip the UPDATE entirely when the SELECT returns nothing — `IN ()` is a syntax
+error. The gap between the two is benign: the UPDATE re-checks the same
+predicate, so a row that stopped being Active is simply not flipped. The SELECT
+must stay non-locking — `FOR UPDATE` there reintroduces the very order this
+removes.
 
 Called on the **pool** (autocommit, never inside another transaction) by the ★
 endpoints above, before their SELECT. It is a named, greppable service-layer
@@ -277,6 +296,16 @@ Wrong order shadows API 404s with index.html. `app.js` never calls
   not change cost without re-seeding (ADR-0002).
 - **Generated column:** never name `Late_Penalties.penalty_amount` in
   INSERT/UPDATE (ADR-0007).
+- **Lock order — PRIMARY before any secondary index.** An `UPDATE` whose
+  `WHERE` is driven by a secondary index holds index locks and then waits for
+  the PRIMARY rows it updates; anything holding a PRIMARY row (`SELECT … FOR
+  UPDATE`) and then maintaining that same index waits the other way, and the
+  two deadlock (errno 1213 → a bare 500). Select the ids first, update by
+  primary key, and check with `EXPLAIN` that the UPDATE reports `key:
+  PRIMARY` — this is why `markOverdue` is two statements (ADR-0015). The
+  table-level order is checkout/return `Rentals → Rental_Items → Inventory`
+  (ascending id), damage `Rental_Items → Deposits → Inventory`, deposit
+  resolution `Deposits` only (ADR-0005, ADR-0012).
 - **Reports:** two-SELECT reports = two awaited `?` queries; date `?`s inside
   the LEFT JOIN subqueries bind in statement order; `multipleStatements`
   stays `false` (ADR-0010).
@@ -301,11 +330,16 @@ client/
     pages/        # one page component per module (10 modules), plus
                   # CustomerDetail.jsx (consumes the pre-existing
                   # GET /api/customers/:id + /:id/rentals, routed at
-                  # customers/:id)
+                  # customers/:id) and RentalSettle.jsx (the guided
+                  # settlement walkthrough — steps built from live rental
+                  # state, routed at rentals/:id/settle; ADR-0017)
     components/   # shared table / form / modal / status-badge set —
                   # build FIRST, reuse everywhere; plus StatTile.jsx
                   # (extracted from Reports.jsx), ErrorBoundary.jsx,
-                  # ChangePasswordModal.jsx
+                  # ChangePasswordModal.jsx, and DamageBody.jsx /
+                  # PenaltyResolveBody.jsx / DepositResolveBody.jsx
+                  # (extracted from their *Modal.jsx so one form renders
+                  # both in a modal and inline on RentalSettle)
     context/      # AuthContext, EnumsContext, and ToastContext
                   # (ToastProvider + useToast(), success/error variants)
     lib/          # format.js, plus csv.js (toCsv/downloadCsv, RFC 4180)

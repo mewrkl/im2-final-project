@@ -1,9 +1,13 @@
 # ADR-0009: Overdue status — lazy flip on read, no scheduler
 
-- **Status:** Accepted
+- **Status:** Accepted. The decision below stands; the SQL quoted in it does
+  not. ADR-0015 replaced the single statement with a select-then-update-by-
+  primary-key pair to fix a lock-order deadlock — flip-on-read, on the pool,
+  Active→Overdue only, is all unchanged. Read the statement shape there, not
+  here.
 - **Date:** 2026-07-07 (owner interview)
 - **Related:** D5 (Overdue = while-out state), A2 (Reserved/Cancelled inert);
-  ADR-0006
+  ADR-0006; ADR-0015 (the statement shape, revised)
 
 ## Context
 
