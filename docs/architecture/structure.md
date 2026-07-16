@@ -318,7 +318,7 @@ Wrong order shadows API 404s with index.html. `app.js` never calls
 
 ---
 
-## 6. Client structure (summary — conventions in CLAUDE.md)
+## 6. Client structure (summary)
 
 ```
 client/

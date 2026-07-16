@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-07-07
-- **Related:** PRD §5.12, §6 (report criteria); CLAUDE.md ("5 report queries
-  live in /db/queries/"); ADR-0005 (parameterization rule)
+- **Related:** PRD §5.12, §6 (report criteria); the project rule that the 5
+  report queries live in /db/queries/; ADR-0005 (parameterization rule)
 
 ## Context
 

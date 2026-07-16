@@ -6,9 +6,9 @@
 
 ## Context
 
-The backend is implemented feature-by-feature, largely by cheaper models.
-Per-feature judgment calls ("does this need a service? where does validation
-go?") are exactly where drift and bugs creep in. Separately, Express 4 swallows
+The backend is implemented module by module, over time. Per-feature judgment
+calls ("does this need a service? where does validation go?") are exactly where
+drift and bugs creep in. Separately, Express 4 swallows
 rejected promises inside route handlers — an unhandled async error hangs the
 request instead of reaching error middleware.
 

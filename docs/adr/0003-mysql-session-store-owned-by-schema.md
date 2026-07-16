@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-07-07 (owner interview)
-- **Related:** ADR-0002; CLAUDE.md database rule "apply schema only by running
-  the committed .sql files"
+- **Related:** ADR-0002; the project's database rule — apply schema only by
+  running the committed .sql files
 
 ## Context
 
