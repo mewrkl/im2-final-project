@@ -33,12 +33,18 @@ run it once before rehearsing and once before the real demo.
    is the `.env.example` default — see the README's "Setup — configuration"
    section).
 4. Open `http://localhost:3000` in the browser you'll present from.
-5. Open a **second window** with a `mysql` prompt against the project
+5. **Pre-clear the camera permission prompt.** Act 5 opens a scan modal
+   that Chrome will ask camera permission for, even though the modal also
+   has an always-visible manual serial field that needs no camera. Open
+   **Rentals → New Rental → Units step → Scan** once now, grant or dismiss
+   the permission prompt, then close the modal — so it doesn't pop up as a
+   surprise in front of the audience.
+6. Open a **second window** with a `mysql` prompt against the project
    database — it's used once, in Act 6:
    ```
    "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -h 127.0.0.1 -u root -p photo_rental
    ```
-6. Keep this credentials table within reach:
+7. Keep this credentials table within reach:
 
    | Username | Password | Role | Notes |
    |---|---|---|---|
@@ -62,10 +68,20 @@ run it once before rehearsing and once before the real demo.
 4. Sign in as `admin` / `admin123`.
 5. Point out the sidebar now has an extra "Administration" group: Reports,
    Staff, Settings.
+6. You're already looking at it — logging in lands on the **Dashboard**, the
+   app's home page. Point out the five stat tiles across the top: **Active
+   rentals**, **Overdue**, **Available units**, **Held deposits** (a ₱ total),
+   and **Outstanding balances**. Say that every tile is a link — clicking
+   "Overdue" jumps straight to Rentals pre-filtered to Overdue, "Held
+   deposits" to Deposits pre-filtered to Held, and so on. Below the tiles,
+   point out the three tables — **Active rentals**, **Due today**,
+   **Overdue** — updating from the same data live.
 
 **What the audience just saw:** the same login screen, two different
 navigation menus — access to reports, staff accounts, and system
-configuration is gated by role.
+configuration is gated by role. And the page both roles land on first is a
+live operational summary, not an empty shell — five numbers that are each a
+shortcut into the exact list behind them.
 
 ### 2. Settings — the configurable penalty rate
 
@@ -75,9 +91,15 @@ configuration is gated by role.
 2. Point at the **Daily penalty rate** field: **₱150.00**. Say "remember
    this number — we'll see it charged automatically in a few minutes."
 3. Leave it unchanged and move on (no need to save).
+4. Scroll down to **Shop identity**, labeled "Shown on printable receipts."
+   It's already filled in from the seed — **GGF Rentals**, 210 Aguirre Ave,
+   BF Homes, Parañaque City, (02) 8234-5678. Don't retype it, just point at
+   it and say it'll reappear verbatim on a printed receipt in a few minutes.
 
 **What the audience just saw:** the number that later drives the late-fee
-math lives in a database table an administrator can edit, not in code.
+math lives in a database table an administrator can edit, not in code — and
+so does the shop's own name and address, which is why a receipt can carry
+them without anyone hardcoding a letterhead.
 
 ### 3. Customers — registration with masked government ID
 
@@ -96,10 +118,18 @@ math lives in a database table an administrator can edit, not in code.
 4. Point at the new row's Gov-ID column: it reads **Driver's License
    ••••6789** — the full number that was just typed is gone from the
    screen and never touches the database.
+5. Click the row reading **Bautista, Miguel** to open his customer detail page
+   (`/customers/<id>`).
+6. Point at **Gov-ID on file** in the detail header: it still reads
+   **Driver's License ••••6789** — the masking isn't just a list-view trick,
+   it's what the record actually holds. Point at the empty **Rental
+   history** table below it too — say it'll fill in within the next couple
+   of minutes, once he checks out.
 
 **What the audience just saw:** government ID is captured once,
 in-flight, and stored as type + last 4 digits only — never the full
-number.
+number, and that holds on every screen that shows it, not just the one it
+was typed into.
 
 ### 4. Categories + Inventory — a new serialized unit
 
@@ -124,7 +154,7 @@ level, with a friendly error instead of a crash.*
 serial numbers is real — a duplicate is rejected with a clean message, not
 a crash, and a corrected retry succeeds.
 
-### 5. Checkout — New Rental (5 steps)
+### 5. Checkout — New Rental (5 script steps below — the wizard itself has 4: Customer, Units, Dates & payment, Confirm)
 
 *Proves: multi-item checkout, deposit auto-summing, minimum-1-day billing,
 and the availability flip — all in one transaction.*
@@ -132,9 +162,14 @@ and the availability flip — all in one transaction.*
 1. Click **Rentals** in the sidebar, then **New Rental**.
 2. **Customer** step: search for `Bautista`, select **Miguel Bautista**,
    click **Next**.
-3. **Units** step: check the new **GDV1PRO-015** (Godox) row, then check
-   the **NK-Z6M3-003** (Nikon Z6 III) row — in that order, so the Godox
-   unit becomes line 1 and the Nikon becomes line 2. Click **Next**.
+3. **Units** step: check the new **GDV1PRO-015** (Godox) row first, so it
+   becomes line 1. Then click **Scan** (next to Add unit) to open the
+   scanner modal — no camera needed, it has an always-visible **Serial
+   number** field that doubles as a target for a USB scanner gun. Type
+   `GDV1PRO-015` (the unit already added) and click **Look up** → a red
+   error reads **"GDV1PRO-015 is already added."**, and the modal stays
+   open. Now type `NK-Z6M3-003` and click **Look up** → it resolves, adds
+   as line 2, and the modal closes on its own. Click **Next**.
 4. **Dates & payment** step: set Expected return date to **today**, set
    Deposit method to **Cash**. Point out the deposit is auto-summed to
    **₱16,500.00** (₱3,500 + ₱13,000) — leave it unoverridden. Click
@@ -146,6 +181,11 @@ Both units flip to **Rented Out** on the Inventory page.
 **What the audience just saw:** one rental, two lines, one deposit, one
 database transaction — and because the expected return date is today, the
 system bills the minimum 1 day per line (₱400 + ₱1,000 = ₱1,400 total).
+The scan step also proved the same two rules apply whether a unit is
+checked from the list or scanned in: it can't be added twice, and it has
+to actually be Available — a scanned serial skips the step's own search
+filter, so the app checks both by hand instead of trusting the filter to
+have already done it.
 
 ### 6. Overdue flip — live, via SQL
 
@@ -175,14 +215,21 @@ overdue flip with nothing to show.
    list.
 3. Point out the rental's status is now **Overdue**, and switch to the
    **Overdue** tab to show it listed there with **2** days overdue.
+4. Click **Dashboard** in the sidebar. Point at the **Overdue** stat tile —
+   the seed data already has a few overdue rentals sitting in its red alert
+   state, and the count just went up by one. Scroll to the Dashboard's own
+   **Overdue** table and point out Rental #<id> listed there too, carrying
+   the same **2d** day count next to its status badge.
 
 **What the audience just saw:** nobody clicked a button to mark this
 rental overdue — the system flips it on read because it's still out past
-its expected return date. The billed total from Act 5 (₱1,400.00) doesn't
-change — it was locked in at checkout — only the lateness gets charged,
-and only through the penalty in the next act.
+its expected return date, and that read happens wherever the rental shows
+up, Dashboard included, not just on the Rentals page. The billed total
+from Act 5 (₱1,400.00) doesn't change — it was locked in at checkout —
+only the lateness gets charged, and only through the penalty in the next
+act.
 
-### 7. Return — late (4 steps)
+### 7. Return — late (4 script steps below)
 
 *Proves: a late return always resolves to "Returned" (never stuck
 "Overdue"), and a penalty is recorded automatically from the rate seen in
@@ -227,7 +274,7 @@ The same record also opened a maintenance job and pulled the unit out of
 circulation on its own. And nothing had to be remembered: the walkthrough
 knew a penalty was still pending and went there next.
 
-### 9. Deposits + Penalties — the money close (5 steps)
+### 9. Deposits + Penalties — the money close (5 script steps below)
 
 *Proves: the full deposit lifecycle, and the refund suggestion that nets
 out the penalty and the damage charge.*
@@ -239,16 +286,35 @@ out the penalty and the damage charge.*
    ₱300.00 − Damage charges ₱800.00 = **Suggested refund ₱15,400.00**.
 3. Point out that **Partial Refund** is already chosen and the refund
    amount pre-filled at **₱15,400.00** — and that **Full Refund** is
-   greyed out, because ₱1,100.00 of charges stand against this rental.
+   greyed out, because the screen itself says "this rental carries
+   ₱300.00 in penalty and ₱800.00 in damage charges" — ₱1,100.00 between
+   the two, by the presenter's own arithmetic.
 4. Set Refund method to **Cash**.
-5. Click **Resolve deposit**.
+5. Click **Resolve deposit** → the walkthrough shows **Settlement
+   complete** — "Nothing is outstanding on this rental." Click **← Back
+   to rental**.
+6. On **Rental #<id>**, click **Print receipt** (top right, next to the
+   total).
+
+Read the printed page top to bottom: the shop identity from Act 2 (**GGF
+Rentals**, its address, its phone) as the letterhead; Rental #<id>,
+Returned, the masked gov-ID; the two line items and their subtotals
+totaling ₱1,400.00; the Deposit section showing ₱16,500.00 Cash; then a
+**Settlement** block with the return condition per line (Good / Damaged),
+the **Late penalty** line — "2 day(s) overdue × ₱150.00/day = ₱300.00" —
+the **Damage charges** line for the Nikon (₱800.00, the description, and
+"Repair cost: ₱1,200.00" underneath it), and the **Deposit resolution**
+line: ₱16,500.00 − ₱300.00 (penalty) − ₱800.00 (damage) = **₱15,400.00**.
 
 **What the audience just saw:** the penalty resolved by deducting from the
 deposit, and the deposit itself resolved to a Partial Refund whose amount
 the system computed — deposit minus penalty minus damage — with a human
 still clicking "confirm." The order was not left to memory either: the
 penalty had to be decided first, because a refund worked out against a
-penalty that might still be waived would be wrong the moment it was.
+penalty that might still be waived would be wrong the moment it was. And
+the receipt is the same story told once more, end to end, on one printable
+page — every number on it traces back to something this act or the two
+before it just did.
 
 ### 10. Maintenance — closing the repair
 
@@ -282,14 +348,65 @@ activity shows up in them immediately.*
 2. Point out **Rental #<id>**, its customer (Miguel Bautista), its
    Returned status, and its deposit's Partial Refund — all from the last
    few minutes.
-3. Click the **Penalty Collection** tab and point out the ₱300.00
-   penalty, Resolved / Deposit Deduction.
-4. Click the **Equipment Utilization** tab and point out the bar chart —
+3. Click the **Equipment Utilization** tab and point out the bar chart —
    the Godox and Nikon units just rented now show up with revenue.
+4. Click the **Deposit Summary** tab. Point at the **Still owed** stat
+   tile — this is where rental 6's ₱1,500.00 shortfall from the closing
+   notes lives; it's also broken out per status below, in the
+   **Forfeited** row's own **Still owed** column, not just a fact buried
+   on one deposit's detail view.
+5. Click the **Maintenance Cost** tab. Point out the Nikon Z6 III's
+   **₱1,700.00** across **2** logs — the ₱1,200.00 repair Act 10 just
+   completed, on top of a ₱500.00 preventive service already in the seed.
+   Note the distinction from Act 8: this report totals what the repairs
+   cost the shop, not the ₱800.00 charged to the customer that showed up
+   on the receipt.
+6. Click the **Penalty Collection** tab and point out the ₱300.00
+   penalty, Resolved / Deposit Deduction.
+7. Click **Download CSV** — it saves the current tab's rows to a file, no
+   server round trip beyond what's already on screen.
+8. Click **Print report** — point out the print preview carries a masthead
+   (shop identity from Act 2, which report this is, the exact date range
+   and filters it was run with) that only appears on paper, not on screen.
 
-**What the audience just saw:** the same data just created by hand, five
-minutes ago, already summarized across all five reports — nothing needs a
-separate export or nightly job.
+**What the audience just saw:** the same data just created by hand, a few
+minutes ago, already summarized across all five reports, exportable to CSV,
+and printable with its own filter-scoped masthead — nothing needs a
+separate export tool or a nightly batch job to get there.
+
+### 12. If time permits / if asked — four more corners of the app
+
+*Optional. The story above is a complete 12–15 minute arc on its own —
+only open this if there's time left or a panelist asks about one of these
+by name.*
+
+1. **QR label sheet.** Click **Inventory** in the sidebar, then **Print
+   labels** (top right) → `/inventory/labels`. Each unit gets a small
+   printable card: a QR code, its serial number, its brand/model. Say this
+   is the other half of Act 5's scan step — a label printed here is exactly
+   what a USB scanner gun or a phone camera reads back at checkout.
+2. **Blocked login.** Click **Logout**. Try to sign in as `rdela` /
+   `staff123` (the inactive staff account from the Act 0 credentials
+   table) → the same **"Invalid username or password"** error as a wrong
+   password. Say that's deliberate, not a missing feature: the login
+   endpoint gives one identical error for an unknown username, a wrong
+   password, and an inactive account, so a failed login never confirms
+   which one it was. Sign back in as `admin` / `admin123` afterward.
+3. **Staff.** Click **Staff** in the sidebar (admin-only). Point out Rosa
+   Dela Cruz sitting under the collapsed **Inactive staff** disclosure —
+   the account that just got blocked above. Point out every other row has
+   a **Deactivate** button except your own, which reads "You can't change
+   your own access."
+4. **Self-service change password.** Click **Change password** in the
+   sidebar's account footer (bottom left, under your name and role) — say
+   it's reachable by both Staff and Administrator, not gated behind the
+   admin-only Settings page. Close the modal without submitting.
+5. **Categories' default daily rate.** Click **Categories** in the
+   sidebar. Point at **Lighting Equipment**'s **Daily rate**: ₱400.00 —
+   the exact number that auto-filled in Act 4 when a new unit was created
+   in that category. Say this is the cause the earlier act only showed the
+   effect of: a category's default daily rate prefills new units, though
+   each unit can still be given its own rate at creation.
 
 ---
 
