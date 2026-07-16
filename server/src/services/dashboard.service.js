@@ -19,12 +19,14 @@ export async function getDashboard() {
   const due_today = await rentalsDb.listDueToday(pool);
   const overdue = await rentalsDb.listOverdue(pool);
   const active = await rentalsDb.list(pool, { status: 'Active' });
+  const outstanding = await dashboardDb.listOutstandingBalances(pool, { limit: 8 });
 
   return {
     stats: { active_rentals, overdue_rentals, available_units, held_deposit_total, outstanding_balances },
     due_today,
     overdue,
     active,
+    outstanding,
   };
 }
 

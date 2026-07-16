@@ -36,4 +36,30 @@ export async function countOutstandingUncovered(executor) {
   return rows[0].count;
 }
 
-export default { countRentalsByStatus, countAvailableUnits, sumHeldDeposits, countOutstandingUncovered };
+/**
+ * Top-N Outstanding-balance deposits, biggest balance first — feeds the
+ * dashboard's "Outstanding balances" table (the stat tile above it already
+ * carries the true total via countOutstandingUncovered; this is a bounded
+ * preview, not a paginated list).
+ */
+export async function listOutstandingBalances(executor, { limit } = {}) {
+  const [rows] = await executor.query(
+    `SELECT d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name, d.uncovered_amount
+       FROM Deposits d
+       JOIN Rentals r ON r.rental_id = d.rental_id
+       JOIN Customers c ON c.customer_id = r.customer_id
+      WHERE d.uncovered_status = 'Outstanding'
+      ORDER BY d.uncovered_amount DESC
+      LIMIT ?`,
+    [limit]
+  );
+  return rows;
+}
+
+export default {
+  countRentalsByStatus,
+  countAvailableUnits,
+  sumHeldDeposits,
+  countOutstandingUncovered,
+  listOutstandingBalances,
+};

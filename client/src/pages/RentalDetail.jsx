@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getRental, returnRental } from '../api/rentals.js';
 import { listDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
@@ -56,7 +56,15 @@ function Detail({ label, children }) {
 export default function RentalDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { showToast } = useToast();
+  // Dashboard row clicks (Dashboard.jsx) pass this so the back link can
+  // return there instead of the Rentals list. Absent on every other entry
+  // point, including a hard refresh (router state doesn't survive one) —
+  // "Back to Rentals" is the correct fallback in all of those cases.
+  const fromDashboard = location.state?.from === 'dashboard';
+  const backTo = fromDashboard ? '/' : '/rentals';
+  const backLabel = fromDashboard ? '← Back to Dashboard' : '← Back to Rentals';
   const [rental, setRental] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -260,8 +268,8 @@ export default function RentalDetail() {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Link to="/rentals" className="text-sm font-medium text-accent-600 hover:text-accent-700">
-          ← Back to Rentals
+        <Link to={backTo} className="text-sm font-medium text-accent-600 hover:text-accent-700">
+          {backLabel}
         </Link>
       </div>
 

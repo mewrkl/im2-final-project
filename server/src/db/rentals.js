@@ -13,6 +13,7 @@ const LIST_JOIN = `
   FROM Rentals r
   JOIN Customers c ON c.customer_id = r.customer_id
   LEFT JOIN Rental_Items ri ON ri.rental_id = r.rental_id
+  LEFT JOIN Deposits d ON d.rental_id = r.rental_id
 `;
 
 /**
@@ -120,7 +121,7 @@ export async function list(executor, { status, customerId, search } = {}, { limi
   const { where, params } = buildFilter({ status, customerId, search });
   const allParams = [...params];
 
-  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
+  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount
      ${LIST_JOIN}
      ${where}
      GROUP BY r.rental_id, c.customer_id
@@ -158,7 +159,7 @@ export async function count(executor, { status, customerId, search } = {}) {
  */
 export async function listDueToday(executor) {
   const [rows] = await executor.query(
-    `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count
+    `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount
      ${LIST_JOIN}
      WHERE r.status = 'Active' AND r.expected_return_date = CURDATE()
      GROUP BY r.rental_id, c.customer_id
@@ -185,7 +186,7 @@ export async function listOverdue(executor, { limit, offset, search } = {}) {
   const { conditions, params: searchParams } = buildConditions({ search });
   const where = [`r.status = 'Overdue'`, ...conditions].join(' AND ');
 
-  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count,
+  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount,
             DATEDIFF(CURDATE(), r.expected_return_date) AS days_overdue
      ${LIST_JOIN}
      WHERE ${where}

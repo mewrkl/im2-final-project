@@ -50,6 +50,9 @@ const DASHBOARD_DATA = {
       total_amount: '3200.00',
     },
   ],
+  outstanding: [
+    { rental_id: 11, customer_name: 'Ben Santos', uncovered_amount: '850.00' },
+  ],
 };
 
 describe('Dashboard page', () => {

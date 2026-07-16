@@ -4,6 +4,7 @@ import { getDashboard } from '../api/dashboard.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
+import TableSection from '../components/TableSection.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import StatTile from '../components/StatTile.jsx';
 import Spinner from '../components/Spinner.jsx';
@@ -36,6 +37,15 @@ const RENTAL_COLUMNS = [
   },
   { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
   { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+];
+
+// The "who owes the most" preview table below — separate column set since it
+// shows a balance owed, not a rental total, and doesn't need Expected
+// return/Items/Status.
+const OUTSTANDING_COLUMNS = [
+  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'customer_name', header: 'Customer' },
+  { key: 'uncovered_amount', header: 'Balance owed', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.uncovered_amount} /> },
 ];
 
 export default function Dashboard() {
@@ -140,7 +150,7 @@ export default function Dashboard() {
                 // so drop those rows here to avoid listing it twice.
                 rows={data.active.filter((row) => !dueTodayIds.has(row.rental_id))}
                 rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
                 emptyMessage="No active rentals right now."
               />
             </div>
@@ -151,7 +161,7 @@ export default function Dashboard() {
                 columns={RENTAL_COLUMNS}
                 rows={data.due_today}
                 rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
                 emptyMessage="No rentals due back today."
               />
             </div>
@@ -162,10 +172,25 @@ export default function Dashboard() {
                 columns={RENTAL_COLUMNS}
                 rows={data.overdue}
                 rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`)}
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
                 emptyMessage="No overdue rentals right now."
               />
             </div>
+
+            <TableSection
+              title="Balances owed"
+              count={data.stats.outstanding_balances}
+              onViewAll={
+                data.stats.outstanding_balances > data.outstanding.length
+                  ? () => navigate('/deposits?uncovered=Outstanding')
+                  : undefined
+              }
+              columns={OUTSTANDING_COLUMNS}
+              rows={data.outstanding}
+              rowKey="rental_id"
+              onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+              emptyMessage="No outstanding balances right now."
+            />
           </>
         )
       )}

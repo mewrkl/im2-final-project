@@ -58,6 +58,7 @@ const BASE_COLUMNS = [
   },
   { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
   { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+  { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
 ];
 
 export default function Rentals() {
