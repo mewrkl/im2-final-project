@@ -12,8 +12,8 @@ describe('Pagination', () => {
   it('hides Prev/Next/page-count when every row already fits on one page, but still shows the range', () => {
     render(<Pagination page={1} pageSize={20} total={20} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />);
     expect(screen.getByText('1–20 of 20')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Prev' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Previous page' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
   });
 
@@ -32,6 +32,25 @@ describe('Pagination', () => {
     const select = screen.getByRole('combobox', { name: 'Rows per page' });
     expect(select).toBeInTheDocument();
     expect(select).toHaveValue('50');
+  });
+
+  it('defaults the rows-per-page choices to the app-wide options', () => {
+    render(<Pagination page={1} pageSize={20} total={45} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />);
+
+    const select = screen.getByRole('combobox', { name: 'Rows per page' });
+    expect([...select.options].map((o) => o.value)).toEqual(['10', '20', '50']);
+  });
+
+  // The rental wizard's pickers are denser and shorter-lived than a table page,
+  // so they pass their own sizes instead of inheriting 10/20/50.
+  it('renders a caller-supplied option list instead of the app-wide one', () => {
+    render(
+      <Pagination page={1} pageSize={5} total={45} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} options={[5, 10, 20]} />,
+    );
+
+    const select = screen.getByRole('combobox', { name: 'Rows per page' });
+    expect([...select.options].map((o) => o.value)).toEqual(['5', '10', '20']);
+    expect(select).toHaveValue('5');
   });
 
   it('omits the rows-per-page select when onPageSizeChange is not provided', () => {
@@ -53,16 +72,27 @@ describe('Pagination', () => {
 
     expect(screen.getByText('1–20 of 45')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Prev' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
   });
 
   it('disables Next on the last page and shows the trailing range', () => {
     render(<Pagination page={3} pageSize={20} total={45} onPageChange={vi.fn()} />);
 
     expect(screen.getByText('41–45 of 45')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Prev' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+  });
+
+  // The wizard renders its own "Next" step button beside this control, so the
+  // accessible names must not collide — while the visible labels stay short
+  // enough to sit either side of "Page x of y".
+  it('spells the page controls out to assistive tech but keeps the short visible label', () => {
+    render(<Pagination page={2} pageSize={20} total={45} onPageChange={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Previous page' })).toHaveTextContent('Prev');
+    expect(screen.getByRole('button', { name: 'Next page' })).toHaveTextContent('Next');
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
   });
 
   it('calls onPageChange with the next/prev page number', async () => {
@@ -70,10 +100,10 @@ describe('Pagination', () => {
     const onPageChange = vi.fn();
     render(<Pagination page={2} pageSize={20} total={45} onPageChange={onPageChange} />);
 
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
     expect(onPageChange).toHaveBeenCalledWith(3);
 
-    await user.click(screen.getByRole('button', { name: 'Prev' }));
+    await user.click(screen.getByRole('button', { name: 'Previous page' }));
     expect(onPageChange).toHaveBeenCalledWith(1);
   });
 });

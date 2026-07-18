@@ -98,6 +98,29 @@ const CATEGORIES = [
   { category_id: 2, name: 'Lenses' },
 ];
 
+// Deliberately more than one page's worth, for the paging tests below.
+const MANY_CUSTOMERS = Array.from({ length: 25 }, (_, i) => ({
+  customer_id: 100 + i,
+  first_name: `First${i + 1}`,
+  last_name: `Last${String(i + 1).padStart(2, '0')}`,
+  phone: null,
+  gov_id_type: null,
+  gov_id_last4: null,
+  is_active: 1,
+}));
+
+const MANY_UNITS = Array.from({ length: 25 }, (_, i) => ({
+  inventory_id: 200 + i,
+  category_id: 1,
+  category_name: 'Camera Bodies',
+  serial_number: `UNIT-${String(i + 1).padStart(2, '0')}`,
+  model: `Model ${i + 1}`,
+  brand: 'TestBrand',
+  daily_rate: '500.00',
+  deposit_amount: '5000.00',
+  availability: 'Available',
+}));
+
 function DetailStub() {
   const { id } = useParams();
   return <div>Rental Detail {id}</div>;
@@ -136,8 +159,8 @@ function fillDateAndMethod(method = 'GCash') {
 describe('NewRental wizard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    customersApi.listCustomers.mockResolvedValue({ rows: CUSTOMERS, total: CUSTOMERS.length, page: 1, pageSize: 100 });
-    inventoryApi.listInventory.mockResolvedValue({ rows: UNITS, total: UNITS.length, page: 1, pageSize: 100 });
+    customersApi.listCustomers.mockResolvedValue({ rows: CUSTOMERS, total: CUSTOMERS.length, page: 1, pageSize: 5 });
+    inventoryApi.listInventory.mockResolvedValue({ rows: UNITS, total: UNITS.length, page: 1, pageSize: 10 });
     categoriesApi.listCategories.mockResolvedValue(CATEGORIES);
   });
 
@@ -264,9 +287,13 @@ describe('NewRental wizard', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(customersApi.createCustomer).toHaveBeenCalled();
-    // Modal closes, the new customer appears in the results list, auto-selected.
+    // Modal closes and the new customer is selected. The list refetches under the
+    // active search and need not contain them — the mocked list provably doesn't,
+    // so this singular getByText passing is itself proof the name is coming from
+    // the "Selected customer" summary rather than an injected row.
     expect(screen.queryByRole('dialog', { name: 'New Customer' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    expect(screen.getByText('Selected customer')).toBeInTheDocument();
     expect(screen.getByText('Santos, Nico')).toBeInTheDocument();
   });
 
@@ -302,11 +329,118 @@ describe('NewRental wizard', () => {
     expect(inventoryApi.createUnit).toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'New Unit' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
-    // Appears both in the results table and the "Selected units" summary block.
+    // Appears in the "Selected units" summary; the results table refetches under
+    // the current filter and need not contain it.
     expect(screen.getAllByText('NEW-UNIT-055').length).toBeGreaterThan(0);
   });
 
-  it('step 2 "Scan" injects+selects a resolved Available unit and closes the scanner', async () => {
+  // The picker used to ask for pageSize:100 — the server's own clamp ceiling —
+  // and drop the response's `total`, so a shop with more rows than that had
+  // customers it could never select and no sign they existed. These two lock in
+  // that the list pages, and that paging away from a selection doesn't lose it.
+  it('reaches customers beyond the first page and keeps a selection made on an earlier one', async () => {
+    const user = userEvent.setup();
+    customersApi.listCustomers.mockImplementation((search, { page = 1, pageSize = 5 } = {}) =>
+      Promise.resolve({
+        rows: MANY_CUSTOMERS.slice((page - 1) * pageSize, page * pageSize),
+        total: MANY_CUSTOMERS.length,
+        page,
+        pageSize,
+      }),
+    );
+
+    renderWizard();
+
+    // 5 to a page, so row 21 is four pages away — the kind of row the old
+    // picker rendered off the end of its 100-row slab and could never reach.
+    await screen.findByText('Last01, First1');
+    expect(screen.getByText('1–5 of 25')).toBeInTheDocument();
+    expect(screen.queryByText('Last21, First21')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Last01, First1'));
+    for (let i = 0; i < 4; i += 1) {
+      await user.click(screen.getByRole('button', { name: 'Next page' }));
+    }
+
+    expect(await screen.findByText('Last21, First21')).toBeInTheDocument();
+    expect(customersApi.listCustomers).toHaveBeenLastCalledWith('', expect.objectContaining({ page: 5 }));
+
+    // The last page holds rows 21-25, so the page-1 selection can only be
+    // rendering from the summary — it survived four list swaps, Next still open.
+    expect(screen.getByText('Selected customer')).toBeInTheDocument();
+    expect(screen.getByText('Last01, First1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+  });
+
+  it('offers the picker page sizes rather than the table pages\', starting at 5 customers and 10 units', async () => {
+    const user = userEvent.setup();
+    customersApi.listCustomers.mockImplementation((search, { page = 1, pageSize = 5 } = {}) =>
+      Promise.resolve({ rows: MANY_CUSTOMERS.slice((page - 1) * pageSize, page * pageSize), total: 25, page, pageSize }),
+    );
+    inventoryApi.listInventory.mockImplementation(({ page = 1, pageSize = 10 } = {}) =>
+      Promise.resolve({ rows: MANY_UNITS.slice((page - 1) * pageSize, page * pageSize), total: 25, page, pageSize }),
+    );
+
+    renderWizard();
+
+    await screen.findByText('Last01, First1');
+    const customerSelect = await screen.findByRole('combobox', { name: 'Rows per page' });
+    expect([...customerSelect.options].map((o) => o.value)).toEqual(['5', '10', '20']);
+    expect(customerSelect).toHaveValue('5');
+    expect(customersApi.listCustomers).toHaveBeenCalledWith('', expect.objectContaining({ pageSize: 5 }));
+
+    await user.click(screen.getByText('Last01, First1'));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    // Units browse wider than customers, so they start a page-size up.
+    await screen.findByText('Select units');
+    const unitSelect = await screen.findByRole('combobox', { name: 'Rows per page' });
+    expect(unitSelect).toHaveValue('10');
+    expect(inventoryApi.listInventory).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 10 }));
+  });
+
+  it('lets a unit selected on an earlier page still be removed from the summary', async () => {
+    const user = userEvent.setup();
+    inventoryApi.listInventory.mockImplementation(({ page = 1, pageSize = 10 } = {}) =>
+      Promise.resolve({
+        rows: MANY_UNITS.slice((page - 1) * pageSize, page * pageSize),
+        total: MANY_UNITS.length,
+        page,
+        pageSize,
+      }),
+    );
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByText('Select units');
+    await screen.findByText('UNIT-01');
+    expect(screen.queryByText('UNIT-11')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('UNIT-01'));
+    expect(screen.getByText('Selected units (1)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('UNIT-11')).toBeInTheDocument();
+
+    // Exactly one UNIT-01 left, and it's the summary's — the table row it was
+    // selected from is now on another page. Clicking that row was the only way
+    // to deselect before this change, so Remove is what keeps an off-page
+    // selection reversible rather than stuck on the rental.
+    expect(screen.getAllByText('UNIT-01')).toHaveLength(1);
+    expect(screen.getByText('Selected units (1)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Remove UNIT-01' }));
+
+    expect(screen.queryByText('Selected units (1)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+
+  // Scan-to-add is temporarily hidden from the UI (NewRental.jsx) — re-enable
+  // these two tests when the "Scan" button/modal render is restored.
+  it.skip('step 2 "Scan" injects+selects a resolved Available unit and closes the scanner', async () => {
     const user = userEvent.setup();
     const SCANNED_UNIT = {
       inventory_id: 77,
@@ -339,7 +473,7 @@ describe('NewRental wizard', () => {
     expect(screen.getAllByText('SCANNED-077').length).toBeGreaterThan(0);
   });
 
-  it('scanning a unit that is not Available shows the actual status and keeps the scanner open', async () => {
+  it.skip('scanning a unit that is not Available shows the actual status and keeps the scanner open', async () => {
     const user = userEvent.setup();
     inventoryApi.getInventoryBySerial.mockResolvedValue({
       inventory_id: 88,

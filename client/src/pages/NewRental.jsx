@@ -6,7 +6,9 @@ import { listCategories } from '../api/categories.js';
 import { createRental } from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, todayIso } from '../lib/format.js';
+import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import Button from '../components/Button.jsx';
+import Pagination from '../components/Pagination.jsx';
 import Spinner from '../components/Spinner.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Field from '../components/form/Field.jsx';
@@ -27,6 +29,20 @@ const STEPS = [
   { key: 3, label: 'Dates & payment' },
   { key: 4, label: 'Confirm' },
 ];
+
+// The pickers run shorter than the table pages (10/20/50): here the list is a
+// step to get through, not a screen to work in, so the useful sizes are small
+// and 50 — which would bury the step buttons — isn't offered at all. Customers
+// start at 5 and units at 10: you pick exactly one customer, usually by search,
+// but you often browse several units.
+//
+// These sizes are deliberately not persisted (see the two usePaginatedList
+// calls). Persistence is one app-wide key by design, so two pickers on one
+// screen can't remember two different sizes — and 5 isn't in the app-wide
+// allowlist, so writing it would read back as "not set" everywhere else.
+const PICKER_PAGE_SIZES = [5, 10, 20];
+const CUSTOMER_PAGE_SIZE = 5;
+const UNIT_PAGE_SIZE = 10;
 
 // Plain string/Date diff for the confirm-step preview only — never sent to
 // the server and never used to compute the real bill (that happens in SQL).
@@ -86,10 +102,11 @@ export default function NewRental() {
   const { showToast } = useToast();
   const [step, setStep] = useState(1);
 
-  // Step 1 — customer
+  // Step 1 — customer. `customerSearch` is the input's value; `customerSearchFilter`
+  // is the debounced copy the fetch actually keys off, so a keystroke doesn't
+  // refetch (and reset the page) on every character.
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customerResults, setCustomerResults] = useState([]);
-  const [customersLoading, setCustomersLoading] = useState(false);
+  const [customerSearchFilter, setCustomerSearchFilter] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const customerDebounce = useRef(null);
@@ -98,8 +115,7 @@ export default function NewRental() {
   const [categories, setCategories] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [unitSearch, setUnitSearch] = useState('');
-  const [unitResults, setUnitResults] = useState([]);
-  const [unitsLoading, setUnitsLoading] = useState(false);
+  const [unitSearchFilter, setUnitSearchFilter] = useState('');
   const [selectedUnits, setSelectedUnits] = useState([]); // [{ inventory_id, serial_number, brand, model, daily_rate, deposit_amount, checkout_condition }]
   const [showAddUnit, setShowAddUnit] = useState(false);
   const [showScanUnit, setShowScanUnit] = useState(false);
@@ -115,60 +131,77 @@ export default function NewRental() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const loadCustomers = useCallback(async (search) => {
-    setCustomersLoading(true);
-    try {
-      // Search-select, not a paginated table — pageSize maxed out (100, the
-      // server's clamp ceiling) so the picker still shows every match.
-      const { rows } = await listCustomers(search, { pageSize: 100 });
-      setCustomerResults(rows);
-    } catch {
-      setCustomerResults([]);
-    } finally {
-      setCustomersLoading(false);
-    }
-  }, []);
+  // Both pickers page through the server rather than asking for one oversized
+  // slab: the previous `pageSize: 100` was the server's own clamp ceiling, so
+  // once a shop passed 100 customers the 101st was unreachable here — silently,
+  // since the response's `total` was discarded too.
+  //
+  // The fetcher's closed-over values and the `filters` object below it must stay
+  // in lock-step. The hook only reads `filters` to notice a change (and reset to
+  // page 1); the values it actually sends come from the fetcher's closure.
+  const fetchCustomers = useCallback(
+    ({ page, pageSize }) => listCustomers(customerSearchFilter, { page, pageSize }),
+    [customerSearchFilter],
+  );
+  const {
+    rows: customerResults,
+    total: customerTotal,
+    page: customerPage,
+    pageSize: customerPageSize,
+    loading: customersLoading,
+    error: customersError,
+    setPage: setCustomerPage,
+    setPageSize: setCustomerPageSize,
+    reload: reloadCustomers,
+  } = usePaginatedList(fetchCustomers, { search: customerSearchFilter }, { pageSize: CUSTOMER_PAGE_SIZE });
+
+  // No `isActive` filter: inactive customers stay listed but disabled, so a
+  // staffer can tell "Ramon is inactive" apart from "Ramon isn't registered".
+  const fetchUnits = useCallback(
+    ({ page, pageSize }) =>
+      listInventory({
+        availability: 'Available',
+        category: categoryFilter || undefined,
+        search: unitSearchFilter || undefined,
+        page,
+        pageSize,
+      }),
+    [categoryFilter, unitSearchFilter],
+  );
+  const {
+    rows: unitResults,
+    total: unitTotal,
+    page: unitPage,
+    pageSize: unitPageSize,
+    loading: unitsLoading,
+    error: unitsError,
+    setPage: setUnitPage,
+    setPageSize: setUnitPageSize,
+    reload: reloadUnits,
+  } = usePaginatedList(
+    fetchUnits,
+    { availability: 'Available', category: categoryFilter, search: unitSearchFilter },
+    { pageSize: UNIT_PAGE_SIZE },
+  );
 
   useEffect(() => {
-    loadCustomers('');
     listCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
-  }, [loadCustomers]);
+  }, []);
 
+  // Both handlers only move the debounced filter; the hook owns the refetch and
+  // resets to page 1 itself, so nothing here calls setPage.
   function handleCustomerSearchChange(value) {
     setCustomerSearch(value);
     if (customerDebounce.current) clearTimeout(customerDebounce.current);
-    customerDebounce.current = setTimeout(() => loadCustomers(value.trim()), 300);
+    customerDebounce.current = setTimeout(() => setCustomerSearchFilter(value.trim()), 300);
   }
-
-  const loadUnits = useCallback(async (filters) => {
-    setUnitsLoading(true);
-    try {
-      // Search-select, not a paginated table — pageSize maxed out (100, the
-      // server's clamp ceiling) so the picker still shows every match.
-      const { rows } = await listInventory({ availability: 'Available', pageSize: 100, ...filters });
-      setUnitResults(rows);
-    } catch {
-      setUnitResults([]);
-    } finally {
-      setUnitsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (step === 2) {
-      loadUnits({ category: categoryFilter || undefined, search: unitSearch || undefined });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, categoryFilter]);
 
   function handleUnitSearchChange(value) {
     setUnitSearch(value);
     if (unitDebounce.current) clearTimeout(unitDebounce.current);
-    unitDebounce.current = setTimeout(() => {
-      loadUnits({ category: categoryFilter || undefined, search: value || undefined });
-    }, 300);
+    unitDebounce.current = setTimeout(() => setUnitSearchFilter(value.trim()), 300);
   }
 
   useEffect(
@@ -206,23 +239,25 @@ export default function NewRental() {
     );
   }
 
-  // Step 1 "Add customer": the new row is active by definition, so it's
-  // always selectable — inject it at the top of the results and select it.
+  // Step 1 "Add customer": select the row we were just handed, then refetch.
+  // The selection deliberately doesn't wait on the refetch, which reloads under
+  // whatever search is active and so need not contain the new customer at all —
+  // wrong search, or simply a later page. The "Selected customer" summary below
+  // the list, not a row injected into it, is what confirms the choice.
   function handleCustomerCreated(newCustomer) {
     setShowAddCustomer(false);
-    setCustomerResults((prev) => [newCustomer, ...prev.filter((c) => c.customer_id !== newCustomer.customer_id)]);
     setSelectedCustomer(newCustomer);
+    reloadCustomers();
   }
 
-  // Step 2 "Add unit": a freshly created unit is always Available, so it
-  // matches the step's availability filter — inject it and auto-select via
-  // the same toggleUnit path the table rows use.
+  // Step 2 "Add unit": same shape — a new unit is always Available, but "matches
+  // the filter" no longer implies "is on the page you're looking at".
   function handleUnitCreated(newUnit) {
     setShowAddUnit(false);
-    setUnitResults((prev) => [newUnit, ...prev.filter((u) => u.inventory_id !== newUnit.inventory_id)]);
     if (!selectedUnits.some((u) => u.inventory_id === newUnit.inventory_id)) {
       toggleUnit(newUnit);
     }
+    reloadUnits();
   }
 
   // Scan-to-add: the scanner resolves a full unit row by serial and hands it
@@ -237,7 +272,10 @@ export default function NewRental() {
     if (unit.availability !== 'Available') {
       throw new Error(`${unit.serial_number} is ${unit.availability}.`);
     }
-    setUnitResults((prev) => [unit, ...prev.filter((u) => u.inventory_id !== unit.inventory_id)]);
+    // No refetch: a scan reads, it doesn't mutate — nothing changed server-side,
+    // and a scanned unit bypasses the step's Available+search filter by design,
+    // so a reload couldn't surface it anyway. The toast confirms the add and the
+    // "Selected units" block (with its Remove) is where it lives afterwards.
     toggleUnit(unit);
     setShowScanUnit(false);
     showToast(`${unit.serial_number} added`);
@@ -291,7 +329,11 @@ export default function NewRental() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    // min-h-full so this column always fills <main>, which is what lets the
+    // step bar's mt-auto push it to the bottom on a short step instead of
+    // letting it ride up under the content. Resolves at lg+, where the shell
+    // (lg:h-screen) gives <main> a definite height to take a percentage of.
+    <div className="flex min-h-full flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link to="/rentals" className="text-sm font-medium text-accent-600 hover:text-accent-700">
@@ -327,6 +369,12 @@ export default function NewRental() {
                 Add customer
               </Button>
             </div>
+
+            {customersError && (
+              <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                {customersError}
+              </div>
+            )}
 
             {customersLoading ? (
               <div className="flex justify-center py-10">
@@ -369,6 +417,38 @@ export default function NewRental() {
                 })}
               </ul>
             )}
+
+            {/* Outside the loading ternary on purpose: hiding the Prev/Next you
+                just clicked behind the spinner it triggered makes paging feel
+                broken. Pagination self-hides when there is nothing to page. */}
+            <Pagination
+              page={customerPage}
+              pageSize={customerPageSize}
+              total={customerTotal}
+              onPageChange={setCustomerPage}
+              onPageSizeChange={setCustomerPageSize}
+              options={PICKER_PAGE_SIZES}
+            />
+
+            {/* Also outside the ternary, and the reason paging is safe here: the
+                chosen customer can now sit on another page or behind a search
+                that excludes them, so the row highlight alone would leave the
+                step looking empty while Next is inexplicably enabled. Reads
+                "Last, First" to match the list it summarises. */}
+            {selectedCustomer && (
+              <div className="flex flex-col gap-3 rounded-md border border-gray-200 bg-gray-50 p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Selected customer</h3>
+                <div>
+                  <p className="text-sm font-medium text-gray-900">
+                    {selectedCustomer.last_name}, {selectedCustomer.first_name}
+                  </p>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    {selectedCustomer.phone || '—'}
+                    {maskedGovId(selectedCustomer) ? ` · ${maskedGovId(selectedCustomer)}` : ''}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         </Card>
       )}
@@ -394,14 +474,8 @@ export default function NewRental() {
                   onChange={(e) => setCategoryFilter(e.target.value)}
                 />
               </div>
-              <Button
-                type="button"
-                variant="secondary"
-                icon={<QrIcon />}
-                onClick={() => setShowScanUnit(true)}
-              >
-                Scan
-              </Button>
+              {/* Scan-to-add temporarily hidden from the UI (kept in source —
+                  ScannerModal.jsx and handleUnitScanned are unchanged). */}
               <Button
                 type="button"
                 variant="secondary"
@@ -411,6 +485,12 @@ export default function NewRental() {
                 Add unit
               </Button>
             </div>
+
+            {unitsError && (
+              <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                {unitsError}
+              </div>
+            )}
 
             {unitsLoading ? (
               <div className="flex justify-center py-10">
@@ -478,6 +558,20 @@ export default function NewRental() {
               </div>
             )}
 
+            <Pagination
+              page={unitPage}
+              pageSize={unitPageSize}
+              total={unitTotal}
+              onPageChange={setUnitPage}
+              onPageSizeChange={setUnitPageSize}
+              options={PICKER_PAGE_SIZES}
+            />
+
+            {/* Remove is not a convenience: deselecting used to mean clicking the
+                table row again, which only works while that row is on screen.
+                Paging (and scan-to-add, which bypasses the filter entirely) can
+                strand a selected unit off-page, so without this the staffer
+                could add a unit and then have no way to take it back off. */}
             {selectedUnits.length > 0 && (
               <div className="flex flex-col gap-3 rounded-md border border-gray-200 bg-gray-50 p-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
@@ -493,6 +587,15 @@ export default function NewRental() {
                         onChange={(e) => updateUnitCondition(u.inventory_id, e.target.value)}
                       />
                     </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="shrink-0 px-3 py-1.5 text-xs"
+                      onClick={() => toggleUnit(u)}
+                      aria-label={`Remove ${u.serial_number}`}
+                    >
+                      Remove
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -647,7 +750,31 @@ export default function NewRental() {
         </Card>
       )}
 
-      <div className="flex justify-between">
+      {/* Pinned so the step controls stay reachable no matter how far down the
+          picker list runs. The negative insets all pay for <main>'s padding
+          (p-4, sm:p-6): -mx bleeds the bar to its edges, -mb makes the resting
+          position flush so it doesn't hop when it unsticks, and the negative
+          `bottom` matters most — sticky resolves the offset against main's
+          *content* box, so a plain bottom-0 leaves a padding-height strip of
+          rows scrolling visibly underneath. Keep these three in step with
+          Layout's padding if it ever changes.
+          mt-auto carries the case sticky cannot: sticky only pins while the
+          bar's natural position would fall below the scrollport, so on a step
+          short enough not to overflow (step 1 with no customer picked yet) it
+          would simply sit wherever the content happened to end, drifting up
+          and down as the selected-customer summary appears. Filling the column
+          (min-h-full on the root) and pushing the bar down with mt-auto fixes
+          its resting place at the bottom; sticky then takes over once a list
+          is long enough to scroll. -mb-4 keeps both positions identical, so
+          the handover is invisible.
+          Both only engage at lg and up: Layout's bounded shell (lg:h-screen
+          lg:overflow-hidden) is what makes <main> a real scroll container and
+          gives it the definite height min-h-full needs. Below lg the document
+          scrolls instead, so the bar sits in flow. That's tolerable because
+          paging keeps the page about a viewport tall — the two changes cover
+          for each other, which is why forcing this on mobile isn't worth
+          reworking the app-wide shell. */}
+      <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 mt-auto flex justify-between border-t border-gray-200 bg-white px-4 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
         <Button variant="secondary" onClick={goBack} disabled={step === 1 || submitting}>
           Back
         </Button>
@@ -674,13 +801,6 @@ export default function NewRental() {
         onClose={() => setShowAddUnit(false)}
         mode="create"
         onSaved={handleUnitCreated}
-      />
-
-      <ScannerModal
-        open={showScanUnit}
-        onClose={() => setShowScanUnit(false)}
-        onResolved={handleUnitScanned}
-        title="Scan unit"
       />
     </div>
   );
