@@ -37,6 +37,41 @@ export async function countOutstandingUncovered(executor) {
 }
 
 /**
+ * Rentals that are closed out but whose deposit is still Held — the cash that
+ * is sitting in the till waiting on a decision, oldest wait first.
+ *
+ * This is the rest of `sumHeldDeposits`. A Held deposit lives on a rental that
+ * is either still out (Active/Overdue — the three rental tables above it) or
+ * closed out and unsettled (here); a deposit row only ever exists from
+ * checkout onward (deposits.service.create is called from rentals.service's
+ * checkout alone), so Reserved rentals have none and those two sets together
+ * account for every Held peso. That is what lets the Deposit column on this
+ * screen add up to the Held-deposits tile.
+ *
+ * `Returned, Cancelled` is not an arbitrary pair — it is deposits.service's
+ * RESOLVABLE_RENTAL_STATUSES, i.e. exactly the rentals whose deposit the
+ * server would allow to resolve right now. Anything listed here is genuinely
+ * actionable, not merely unfinished.
+ *
+ * Deliberately unbounded, unlike listOutstandingBalances below: a bounded
+ * preview would break the reconciliation this table exists to provide. It is
+ * self-limiting in practice — a row leaves the moment its deposit resolves.
+ */
+export async function listAwaitingSettlement(executor) {
+  const [rows] = await executor.query(
+    `SELECT r.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+            r.status, r.actual_return_date, d.amount AS deposit_amount
+       FROM Deposits d
+       JOIN Rentals r ON r.rental_id = d.rental_id
+       JOIN Customers c ON c.customer_id = r.customer_id
+      WHERE d.status = 'Held'
+        AND r.status IN ('Returned', 'Cancelled')
+      ORDER BY r.actual_return_date ASC`
+  );
+  return rows;
+}
+
+/**
  * Top-N Outstanding-balance deposits, biggest balance first — feeds the
  * dashboard's "Outstanding balances" table (the stat tile above it already
  * carries the true total via countOutstandingUncovered; this is a bounded
@@ -61,5 +96,6 @@ export default {
   countAvailableUnits,
   sumHeldDeposits,
   countOutstandingUncovered,
+  listAwaitingSettlement,
   listOutstandingBalances,
 };

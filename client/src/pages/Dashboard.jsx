@@ -37,6 +37,29 @@ const RENTAL_COLUMNS = [
   },
   { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
   { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+  { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
+];
+
+// Closed-out rentals whose deposit is still Held. Its own column set: the
+// operational question here is "how long has this cash been sitting and how
+// much is it", so the return date replaces Expected return, and Items/Total
+// are dropped as irrelevant once the gear is already back.
+const AWAITING_COLUMNS = [
+  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'customer_name', header: 'Customer' },
+  {
+    key: 'actual_return_date',
+    header: 'Returned',
+    width: COL.date,
+    // Cancelled rentals are settleable too (deposits.service's
+    // RESOLVABLE_RENTAL_STATUSES) but never came back, so they have no return
+    // date — they sort first and read as cancelled rather than as a blank.
+    render: (row) =>
+      row.actual_return_date
+        ? formatDate(row.actual_return_date)
+        : <span className="text-gray-400">— cancelled</span>,
+  },
+  { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
 ];
 
 // The "who owes the most" preview table below — separate column set since it
@@ -129,7 +152,7 @@ export default function Dashboard() {
               <StatTile
                 label="Held deposits"
                 value={formatMoney(data.stats.held_deposit_total)}
-                caption="Cash currently held across active rentals"
+                caption="Cash held on rentals not yet settled"
                 to="/deposits?status=Held"
               />
               <StatTile
@@ -174,6 +197,25 @@ export default function Dashboard() {
                 rowKey="rental_id"
                 onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
                 emptyMessage="No overdue rentals right now."
+              />
+            </div>
+
+            <div>
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Awaiting settlement</h2>
+              {/* The gear is already back but the deposit is still Held, so
+                  this cash is in the till pending a decision. Sometimes that
+                  is staff's to make; sometimes the server is holding the
+                  deposit open on purpose, because a Damaged/Lost line has no
+                  assessment yet (ADR-0016) or a late penalty is still Pending
+                  (ADR-0018). Either way it belongs on the landing screen —
+                  without it the Held-deposits tile counts money that no table
+                  on this page accounts for. */}
+              <Table
+                columns={AWAITING_COLUMNS}
+                rows={data.awaiting_settlement}
+                rowKey="rental_id"
+                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                emptyMessage="Every returned rental's deposit has been settled."
               />
             </div>
 

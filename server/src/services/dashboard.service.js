@@ -19,6 +19,7 @@ export async function getDashboard() {
   const due_today = await rentalsDb.listDueToday(pool);
   const overdue = await rentalsDb.listOverdue(pool);
   const active = await rentalsDb.list(pool, { status: 'Active' });
+  const awaiting_settlement = await dashboardDb.listAwaitingSettlement(pool);
   const outstanding = await dashboardDb.listOutstandingBalances(pool, { limit: 8 });
 
   return {
@@ -26,6 +27,7 @@ export async function getDashboard() {
     due_today,
     overdue,
     active,
+    awaiting_settlement,
     outstanding,
   };
 }

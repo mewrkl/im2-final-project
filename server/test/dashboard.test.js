@@ -28,7 +28,7 @@ beforeAll(async () => {
   expect(res.status).toBe(200);
 
   // Dedicated Available units, not touched by any other suite's checkout flow.
-  const specs = ['dueToday', 'overdue'];
+  const specs = ['dueToday', 'overdue', 'awaiting'];
   for (const name of specs) {
     const [result] = await pool.query(
       `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
@@ -63,6 +63,30 @@ beforeAll(async () => {
     `UPDATE Rentals SET rental_date = '2020-04-01 09:00:00', expected_return_date = '2020-04-03' WHERE rental_id = ?`,
     [rentalIds.overdue]
   );
+
+  // Fixture 3: awaiting settlement — checked out, returned in Good condition,
+  // deposit deliberately left alone afterwards. No special setup is needed to
+  // reach this state: returnRental never touches the Deposits row, so every
+  // return lands here, and resolving is a separate call this fixture simply
+  // never makes.
+  const awaitingRes = await agent.post('/api/rentals').send({
+    customer_id: 1,
+    items: [{ inventory_id: UNIT_IDS.awaiting }],
+    expected_return_date: isoDate(3),
+    deposit_method: 'Cash',
+  });
+  expect(awaitingRes.status).toBe(201);
+  rentalIds.awaiting = awaitingRes.body.rental_id;
+
+  const [awaitingLines] = await pool.query(
+    'SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?',
+    [rentalIds.awaiting]
+  );
+  const awaitingReturn = await agent.post(`/api/rentals/${rentalIds.awaiting}/return`).send({
+    items: [{ rental_item_id: awaitingLines[0].rental_item_id, return_condition: 'Good' }],
+  });
+  expect(awaitingReturn.status).toBe(200);
+  expect(awaitingReturn.body.status).toBe('Returned');
 });
 
 afterAll(async () => {
@@ -102,6 +126,7 @@ describe('GET /api/dashboard', () => {
     expect(Array.isArray(res.body.due_today)).toBe(true);
     expect(Array.isArray(res.body.overdue)).toBe(true);
     expect(Array.isArray(res.body.active)).toBe(true);
+    expect(Array.isArray(res.body.awaiting_settlement)).toBe(true);
   });
 
   it('due_today includes the own fixture rental by id', async () => {
@@ -146,13 +171,55 @@ describe('GET /api/dashboard', () => {
     expect(res.body.stats.outstanding_balances).toBeGreaterThanOrEqual(2);
   });
 
+  it('awaiting_settlement includes the returned-but-unsettled fixture, carrying its still-Held deposit', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    const row = res.body.awaiting_settlement.find((r) => r.rental_id === rentalIds.awaiting);
+    expect(row).toBeTruthy();
+    expect(row.status).toBe('Returned');
+    expect(row.actual_return_date).toBeTruthy();
+    // The fixture unit's deposit_amount, held and untouched by the return.
+    expect(Number(row.deposit_amount)).toBe(500);
+  });
+
+  it('the awaiting fixture is in no other list — a Held deposit is counted once, not twice', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    // The Deposit column can only add up to the Held-deposits tile if the
+    // out-on-rent tables and awaiting_settlement partition the Held deposits
+    // rather than overlap. Checked against an own fixture by id, so parallel
+    // suites cannot influence it.
+    for (const list of ['active', 'due_today', 'overdue']) {
+      expect(res.body[list].find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
+    }
+  });
+
+  it('every awaiting_settlement row is a rental the server would let settle now', async () => {
+    const res = await agent.get('/api/dashboard');
+    expect(res.status).toBe(200);
+
+    // Mirrors deposits.service's RESOLVABLE_RENTAL_STATUSES: a row here is
+    // actionable right now, not merely unfinished. Asserted as a property of
+    // whatever rows came back — never a count — so concurrent suites settling
+    // their own deposits cannot flake it.
+    for (const row of res.body.awaiting_settlement) {
+      expect(['Returned', 'Cancelled']).toContain(row.status);
+      expect(Number(row.deposit_amount)).toBeGreaterThan(0);
+      expect(row.customer_name).toBeTruthy();
+    }
+  });
+
   it('held_deposit_total is at least the own fixtures\' deposit total', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
-    // Both fixture units have deposit_amount 500.00, so the two checkouts
-    // together hold at least 1000.00 — a floor, never an exact total
-    // (parallel suites hold their own deposits concurrently).
-    expect(Number(res.body.stats.held_deposit_total)).toBeGreaterThanOrEqual(1000);
+    // All three fixture units have deposit_amount 500.00, so together they
+    // hold at least 1500.00 — the awaiting fixture counts too, since its
+    // deposit stays Held through the return and is never settled. A floor,
+    // never an exact total (parallel suites hold their own deposits
+    // concurrently).
+    expect(Number(res.body.stats.held_deposit_total)).toBeGreaterThanOrEqual(1500);
   });
 });
