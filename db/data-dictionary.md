@@ -37,7 +37,7 @@ One row per physical, serialized equipment unit — the core asset ledger.
 | brand | VARCHAR(100) | YES | NULL | — | Manufacturer |
 | daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_rate`) | Per-day rental rate for this specific unit |
 | deposit_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_deposit`) | Per-unit security deposit (D7) — refundable, and deliberately distinct from `replacement_cost` |
-| replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Anchors the charge staff record in `Damage_Assessments.charge_to_customer` when a unit is Lost or written off as a Total Loss; never auto-charged. Typically far above `deposit_amount` — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
+| replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Multiplied by the severity tier percentage (Minor 10 / Moderate 30 / Severe 60 / Total Loss 100, ADR-0019) to compute `Damage_Assessments.charge_to_customer` server-side inside the assessment transaction. Typically far above `deposit_amount` — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
 | availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules; a Lost line or a Total Loss assessment retires the unit |
 | condition_notes | VARCHAR(255) | YES | NULL | — | Current stored condition summary |
 | acquired_date | DATE | YES | NULL | CHECK >= '1900-01-01' (`chk_inventory_acquired`), NULL allowed | Date unit entered inventory. The real "not in the future" rule is enforced in `inventory.service.js`, not a CHECK — see note below |
@@ -176,7 +176,7 @@ Attaches to a returned rental line; may spawn a maintenance log.
 | severity | ENUM('Minor','Moderate','Severe','Total Loss') | NO | — | — | Damage severity |
 | description | VARCHAR(500) | NO | — | — | What was found |
 | repair_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Estimated/actual repair cost |
-| charge_to_customer | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Amount charged to the customer (deducted from deposit) |
+| charge_to_customer | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Amount charged to the customer (deducted from deposit). **Server-computed** (ADR-0019) from the locked unit's `replacement_cost` × the severity tier percentage; rejected if a caller supplies it for a priced unit. An Administrator may substitute a figure via `charge_override`. Units with `replacement_cost = 0` are unpriced — nothing to compute from, so a manual charge is required instead |
 | assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
 
 ---

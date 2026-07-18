@@ -17,14 +17,20 @@ export const DAMAGE_CHARGE_PERCENT = {
 
 /**
  * Charge for one damaged/lost line: `severity`'s percentage of
- * `replacementCost`, rounded to 2dp (money columns are DECIMAL(10,2)).
- * `+ Number.EPSILON` before rounding guards against the classic
- * 1.005 * 100 -> 100.49999999999999 float error.
+ * `replacementCost`, rounded half-up to 2dp (money columns are DECIMAL(10,2)).
+ *
+ * The arithmetic runs in integer cents rather than on the decimal value.
+ * Multiplying the float directly loses half-cent boundaries: 21.35 is stored
+ * as 21.349999999999998, so 10% of it lands just under 2.135 and rounds down
+ * to 2.13 instead of the correct 2.14 — a cent the customer is never charged,
+ * which then propagates into the deposit refund and the uncovered balance.
+ * Converting to cents first snaps the value back onto the exact integer, and
+ * a true .5 boundary is representable in binary, so Math.round is reliable.
  */
 export function computeDamageCharge(replacementCost, severity) {
   const percent = DAMAGE_CHARGE_PERCENT[severity];
-  const raw = (Number(replacementCost) * percent) / 100;
-  return Math.round((raw + Number.EPSILON) * 100) / 100;
+  const cents = Math.round(Number(replacementCost) * 100);
+  return Math.round((cents * percent) / 100) / 100;
 }
 
 export default { DAMAGE_CHARGE_PERCENT, computeDamageCharge };

@@ -173,7 +173,8 @@ export async function create(sessionUser, payload = {}) {
     // The charge is computed from this unit's replacement_cost, so
     // it is locked on every assessment now, not only the spawn/Total-Loss
     // paths that mutate its availability — same row, same position in the
-    // lock order (Rental_Items -> Inventory), just read unconditionally.
+    // lock order (Rental_Items -> Deposits -> Inventory), just read
+    // unconditionally.
     const [unit] = await inventoryDb.lockByIds(conn, [line.inventory_id]);
     if (!unit) {
       throw new AppError(404, 'Unit not found');

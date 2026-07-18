@@ -31,12 +31,15 @@ describe('computeDamageCharge', () => {
     expect(computeDamageCharge(10.01, 'Severe')).toBe(6.01);
   });
 
-  it('rounds a .xx5 boundary up, not down (classic float trap)', () => {
-    // 10.05 * 10% = 1.005 exactly on paper, but 1.005 * 100 evaluates in IEEE
-    // 754 to 100.49999999999999 — Math.round on that floors to 1.00 instead
-    // of the correct 1.01. computeDamageCharge's `+ Number.EPSILON` guard
-    // nudges it back over the boundary.
-    expect(computeDamageCharge(10.05, 'Minor')).toBe(1.01);
+  it('rounds a half-cent boundary up, not down (classic float trap)', () => {
+    // Every one of these is a .xx5 boundary on paper. Multiplying the decimal
+    // value directly rounds the first three DOWN a cent, because the costs are
+    // stored just under their written value (21.35 -> 21.349999999999998).
+    // Computing in integer cents is what keeps them honest.
+    expect(computeDamageCharge(21.35, 'Minor')).toBe(2.14); // 2.135
+    expect(computeDamageCharge(7.25, 'Moderate')).toBe(2.18); // 2.175
+    expect(computeDamageCharge(16.65, 'Moderate')).toBe(5.0); // 4.995
+    expect(computeDamageCharge(10.05, 'Minor')).toBe(1.01); // 1.005
   });
 
   it('a 0.00 replacement cost computes to 0 (the unpriced case is handled by the caller, not this function)', () => {

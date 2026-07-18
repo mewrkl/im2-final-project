@@ -33,8 +33,11 @@ Two edge cases forced a decision:
 
 `charge_to_customer` is computed inside the transaction as
 `DAMAGE_CHARGE_PERCENT[severity] * Inventory.replacement_cost / 100`, rounded
-to 2dp, using the same replacement_cost row already locked
-(`Rental_Items -> Inventory`, unchanged order) for the Total-Loss/spawn-maintenance
+to 2dp — computed in integer cents, because multiplying the decimal value
+directly loses half-cent boundaries downward (10% of 21.35 yields 2.13 rather
+than 2.14) and that lost cent propagates into the refund and the uncovered
+balance. It uses the same replacement_cost row already locked
+(`Rental_Items -> Deposits -> Inventory`, unchanged order) for the Total-Loss/spawn-maintenance
 checks — now locked unconditionally since every assessment needs the figure,
 not only those two branches.
 
