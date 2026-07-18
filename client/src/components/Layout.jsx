@@ -5,6 +5,7 @@ import StatusBadge from './StatusBadge.jsx';
 import Button from './Button.jsx';
 import ChangePasswordModal from './ChangePasswordModal.jsx';
 import ScannerModal from './ScannerModal.jsx';
+import TermsModal from './TermsModal.jsx';
 import { QrIcon } from './icons.jsx';
 
 const OPERATIONS_LINKS = [
@@ -42,6 +43,7 @@ export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
 
   function closeSidebar() {
     setSidebarOpen(false);
@@ -123,6 +125,16 @@ export default function Layout() {
             <Button
               variant="ghost"
               className="w-full justify-start px-3 py-2 text-xs"
+              onClick={() => {
+                closeSidebar();
+                setTermsModalOpen(true);
+              }}
+            >
+              Terms & policies
+            </Button>
+            <Button
+              variant="ghost"
+              className="w-full justify-start px-3 py-2 text-xs"
               onClick={() => setPasswordModalOpen(true)}
             >
               Change password
@@ -158,6 +170,7 @@ export default function Layout() {
       </div>
 
       <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
+      <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} initialTab="penalties" />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import * as customersApi from '../api/customers.js';
 import * as inventoryApi from '../api/inventory.js';
 import * as categoriesApi from '../api/categories.js';
 import * as rentalsApi from '../api/rentals.js';
+import * as settingsApi from '../api/settings.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
@@ -54,6 +55,10 @@ vi.mock('../api/categories.js', () => ({
 
 vi.mock('../api/rentals.js', () => ({
   createRental: vi.fn(),
+}));
+
+vi.mock('../api/settings.js', () => ({
+  getSettings: vi.fn(),
 }));
 
 const MOCK_ENUMS = {
@@ -175,6 +180,7 @@ describe('NewRental wizard', () => {
     customersApi.listCustomers.mockResolvedValue({ rows: CUSTOMERS, total: CUSTOMERS.length, page: 1, pageSize: 5 });
     inventoryApi.listInventory.mockResolvedValue({ rows: UNITS, total: UNITS.length, page: 1, pageSize: 10 });
     categoriesApi.listCategories.mockResolvedValue(CATEGORIES);
+    settingsApi.getSettings.mockResolvedValue({ daily_penalty_rate: '150.00' });
   });
 
   it('gates Next until a customer, then a unit, then a valid date + method are provided', async () => {
@@ -252,6 +258,28 @@ describe('NewRental wizard', () => {
     });
 
     expect(await screen.findByText('Rental Detail 42')).toBeInTheDocument();
+  });
+
+  it('step 4 "View rental terms" opens the terms modal on the Rental terms tab', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await selectUnits(user, ['NK-Z6M3-003']);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    fillDateAndMethod('Cash');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Confirm rental')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Terms & conditions' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View rental terms' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Terms & conditions' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Rental terms' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('a 409 from the server renders inline on the confirm step and keeps wizard state', async () => {

@@ -122,6 +122,26 @@ describe('Modal', () => {
     void firstField; // first focusable is the close button, not firstField
   });
 
+  it('defaults to the original max-w-lg panel width when no size is passed', () => {
+    render(
+      <Modal open onClose={() => {}} title="Add Customer">
+        <p>form fields</p>
+      </Modal>,
+    );
+    expect(screen.getByRole('dialog')).toHaveClass('max-w-lg');
+  });
+
+  it('renders a wider panel when size="lg" is passed', () => {
+    render(
+      <Modal open onClose={() => {}} title="Terms" size="lg">
+        <p>terms content</p>
+      </Modal>,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveClass('max-w-2xl');
+    expect(dialog).not.toHaveClass('max-w-lg');
+  });
+
   it('wraps Shift+Tab from the first focusable element to the last', async () => {
     const user = userEvent.setup();
     render(

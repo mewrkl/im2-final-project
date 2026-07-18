@@ -7,12 +7,19 @@ import { XIcon } from './icons.jsx';
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// Panel width by size — 'md' reproduces the original hardcoded max-w-lg
+// exactly so no existing caller (which omits `size`) changes appearance.
+const SIZE_CLASSES = {
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+};
+
 // Dependency-free modal: portal + overlay. Closes on Escape and overlay
 // click; focus moves into the panel on open. Mounts/unmounts exactly with
 // `open` (callers close it the moment an action completes, e.g. right after
 // a return or resolve submits, and that must take effect immediately) — the
 // transition below is a fade/scale-in on open, not a delayed close.
-export default function Modal({ open, onClose, title, footer, children }) {
+export default function Modal({ open, onClose, title, footer, children, size = 'md' }) {
   const panelRef = useRef(null);
   const [visible, setVisible] = useState(false);
   // Callers routinely pass an inline onClose that gets a new identity on every
@@ -91,7 +98,7 @@ export default function Modal({ open, onClose, title, footer, children }) {
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`flex max-h-[calc(100vh-2rem)] w-full max-w-lg flex-col rounded-lg bg-white shadow-panel outline-none transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
+        className={`flex max-h-[calc(100vh-2rem)] w-full ${SIZE_CLASSES[size] ?? SIZE_CLASSES.md} flex-col rounded-lg bg-white shadow-panel outline-none transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
           visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1 scale-95 opacity-0'
         }`}
       >

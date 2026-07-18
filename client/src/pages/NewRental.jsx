@@ -21,6 +21,7 @@ import { PlusIcon, QrIcon } from '../components/icons.jsx';
 import CustomerFormModal from '../components/CustomerFormModal.jsx';
 import InventoryFormModal from '../components/InventoryFormModal.jsx';
 import ScannerModal from '../components/ScannerModal.jsx';
+import TermsModal from '../components/TermsModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 const STEPS = [
@@ -130,6 +131,9 @@ export default function NewRental() {
   // Submission
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  // Step 4 — pre-checkout terms disclosure
+  const [showTerms, setShowTerms] = useState(false);
 
   // Both pickers page through the server rather than asking for one oversized
   // slab: the previous `pageSize: 100` was the server's own clamp ceiling, so
@@ -760,6 +764,16 @@ export default function NewRental() {
                 <p className="mt-1 text-sm text-gray-900">{notes.trim()}</p>
               </div>
             )}
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowTerms(true)}
+                className="text-sm font-medium text-accent-700 underline-offset-2 hover:underline"
+              >
+                View rental terms
+              </button>
+            </div>
           </div>
         </Card>
       )}
@@ -816,6 +830,8 @@ export default function NewRental() {
         mode="create"
         onSaved={handleUnitCreated}
       />
+
+      <TermsModal open={showTerms} onClose={() => setShowTerms(false)} initialTab="rental" />
     </div>
   );
 }
