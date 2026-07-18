@@ -13,7 +13,7 @@ const rentalIds = {};
 
 // Formats today + `offsetDays` on the LOCAL calendar, never UTC — this must
 // agree with the DB server's local clock the same way rentals.test.js's
-// isoDate does, since the action_returns/active/revenue queries all compare
+// isoDate does, since the open/overdue/revenue queries all compare
 // against CURDATE().
 function isoDate(offsetDays) {
   const d = new Date();
@@ -123,11 +123,11 @@ beforeAll(async () => {
   );
 
   // Fixture 5: healthy Active — due back well in the future. This is the
-  // crowding-regression canary: it must appear in `active.rows`, never in
-  // `action_returns.rows`, even while the overdue fixture above exists
-  // alongside it (the bug the sectioned reshape exists to prevent was a
-  // single shared LIMIT letting Overdue rows push rows like this one off the
-  // end of a merged feed).
+  // crowding-regression canary: it must appear in `open.rows` with status
+  // "Active", never in `overdue.rows`, even while the overdue fixture above
+  // exists alongside it (open and overdue are separate queries with
+  // separate LIMITs specifically to prevent a pile in one from pushing a
+  // row out of the other).
   const healthyRes = await agent.post('/api/rentals').send({
     customer_id: 1,
     items: [{ inventory_id: UNIT_IDS.healthyActive }],
@@ -190,7 +190,7 @@ describe('GET /api/dashboard', () => {
     expect(res.status).toBe(401);
   });
 
-  it('response shape: stats unchanged, sectioned payload present with the right nesting', async () => {
+  it('response shape: stats unchanged, open/overdue payload present with the right nesting', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
@@ -206,101 +206,92 @@ describe('GET /api/dashboard', () => {
     expect(typeof stats.outstanding_balances).toBe('number');
     expect(stats.outstanding_balances).toBeGreaterThanOrEqual(0);
 
-    expect(Array.isArray(res.body.action_returns.rows)).toBe(true);
-    expect(typeof res.body.action_returns.total).toBe('number');
-    expect(Array.isArray(res.body.action_settlements.rows)).toBe(true);
-    expect(typeof res.body.action_settlements.total).toBe('number');
-    expect(Array.isArray(res.body.active.rows)).toBe(true);
-    expect(typeof res.body.active.total).toBe('number');
+    expect(Array.isArray(res.body.open.rows)).toBe(true);
+    expect(typeof res.body.open.total).toBe('number');
+    expect(Array.isArray(res.body.overdue.rows)).toBe(true);
+    expect(typeof res.body.overdue.total).toBe('number');
     expect(Array.isArray(res.body.fleet.by_availability)).toBe(true);
     expect(res.body.fleet.by_category).toBeUndefined();
     expect(Array.isArray(res.body.revenue_30d)).toBe(true);
   });
 
   // Content-correctness checks go straight at the db function with a big
-  // limit, not through the endpoint's PREVIEW_LIMIT=6 preview: vitest runs
+  // limit, not through the endpoint's PREVIEW_LIMIT=8 preview: vitest runs
   // every test file in parallel against one shared DB (the parallel-tests
   // rule — no global assertions), and other suites' own Active/Overdue
-  // fixtures can easily fill a 6-row preview and crowd a specific fixture out
+  // fixtures can easily fill an 8-row preview and crowd a specific fixture out
   // without that being a real defect. Only the true-count/shape/ordering
   // assertions below exercise the live endpoint, since those hold regardless
   // of how many other rows exist.
-  it('action_returns includes the due-today fixture with attention_status "Due today" and no days_overdue', async () => {
-    const rows = await dashboardDb.listActionReturns(pool, { limit: 1000 });
+  it('open includes the due-today fixture with status "Due today", the expected return date, and its held deposit', async () => {
+    const rows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
     const row = rows.find((r) => r.rental_id === rentalIds.dueToday);
     expect(row).toBeTruthy();
-    expect(row.attention_status).toBe('Due today');
-    expect(row.days_overdue).toBeFalsy();
-    expect(row.item_count).toBe(1);
+    expect(row.status).toBe('Due today');
+    expect(row.return_date).toBe(isoDate(0));
+    expect(Number(row.amount)).toBe(500);
   });
 
-  it('action_returns includes the backdated overdue fixture with attention_status "Overdue" and days_overdue >= 1', async () => {
-    const rows = await dashboardDb.listActionReturns(pool, { limit: 1000 });
+  it('overdue includes the backdated overdue fixture with days_overdue >= 1', async () => {
+    const rows = await dashboardDb.listOverdueReturns(pool, { limit: 1000 });
     const row = rows.find((r) => r.rental_id === rentalIds.overdue);
     expect(row).toBeTruthy();
     expect(row.attention_status).toBe('Overdue');
     expect(row.days_overdue).toBeGreaterThanOrEqual(1);
   });
 
-  it('action_returns excludes the already-returned awaiting fixture', async () => {
-    const rows = await dashboardDb.listActionReturns(pool, { limit: 1000 });
-    expect(rows.find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
+  it('open excludes the Overdue fixture — Overdue rentals live only in the overdue table', async () => {
+    const rows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
+    expect(rows.find((r) => r.rental_id === rentalIds.overdue)).toBeFalsy();
   });
 
-  it('action_returns.total is a true count, at least the two fixtures that must be in it', async () => {
+  it('overdue.total is a true count, at least the one fixture that must be in it', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
     // A floor, never an exact count — other suites can have their own
-    // Active/Overdue rentals in flight concurrently.
-    expect(res.body.action_returns.total).toBeGreaterThanOrEqual(2);
+    // Overdue rentals in flight concurrently.
+    expect(res.body.overdue.total).toBeGreaterThanOrEqual(1);
   });
 
-  it('every Overdue action_returns row sorts ahead of every Due-today row (urgency order)', async () => {
-    const res = await agent.get('/api/dashboard');
-    expect(res.status).toBe(200);
-
-    // No Overdue row may appear after a row that isn't Overdue — i.e. once
-    // the list leaves the Overdue block, it never returns to it.
-    const statuses = res.body.action_returns.rows.map((r) => r.attention_status);
-    const firstNonOverdue = statuses.findIndex((s) => s !== 'Overdue');
-    const lateOverdue = firstNonOverdue === -1 ? -1 : statuses.slice(firstNonOverdue).indexOf('Overdue');
-    expect(lateOverdue).toBe(-1);
+  it('every overdue row sorts worst (most days overdue) first, rental_id ASC as the tiebreak', async () => {
+    const rows = await dashboardDb.listOverdueReturns(pool, { limit: 1000 });
+    for (let i = 1; i < rows.length; i++) {
+      const prev = rows[i - 1];
+      const cur = rows[i];
+      expect(
+        prev.days_overdue > cur.days_overdue ||
+          (prev.days_overdue === cur.days_overdue && prev.rental_id <= cur.rental_id)
+      ).toBe(true);
+    }
   });
 
-  // Crowding regression: the whole reason action_returns/active were split
-  // into separate queries with separate LIMITs is that a merged feed's
-  // single LIMIT let Overdue rows push a healthy Active rental off the end.
-  // This fixture set deliberately has an Overdue row present alongside the
-  // healthy-active row. Content correctness is checked against the db
-  // functions directly with a big limit (see the comment above) — but the
-  // regression this guards against is specifically about the bounded preview,
-  // so it's also worth confirming the live endpoint's own PREVIEW_LIMIT=6
-  // action_returns preview never contains this fixture (it never should,
-  // being a healthy Active rental — that assertion holds regardless of
-  // preview crowding).
-  it('the healthy-active fixture appears in active.rows (queried directly), never in action_returns at any limit', async () => {
-    const actionReturnRows = await dashboardDb.listActionReturns(pool, { limit: 1000 });
-    expect(actionReturnRows.find((r) => r.rental_id === rentalIds.healthyActive)).toBeFalsy();
+  // Crowding regression: open/overdue are separate queries with separate
+  // LIMITs specifically so a pile in one table can never push a row out of
+  // the other. This fixture set deliberately has an Overdue rental present
+  // alongside the healthy-active one.
+  it('the healthy-active fixture appears in open.rows as status "Active", never in overdue at any limit', async () => {
+    const overdueRows = await dashboardDb.listOverdueReturns(pool, { limit: 1000 });
+    expect(overdueRows.find((r) => r.rental_id === rentalIds.healthyActive)).toBeFalsy();
 
-    const activeRows = await dashboardDb.listActiveRentals(pool, { limit: 1000 });
-    const row = activeRows.find((r) => r.rental_id === rentalIds.healthyActive);
+    const openRows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
+    const row = openRows.find((r) => r.rental_id === rentalIds.healthyActive);
     expect(row).toBeTruthy();
-    expect(row.expected_return_date).toBe(isoDate(14));
-    expect(row.item_count).toBe(1);
-    expect(row.attention_status).toBeUndefined();
-    expect(row.days_overdue).toBeUndefined();
+    expect(row.status).toBe('Active');
+    expect(row.return_date).toBe(isoDate(14));
 
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
-    expect(res.body.action_returns.rows.find((r) => r.rental_id === rentalIds.healthyActive)).toBeFalsy();
+    expect(res.body.overdue.rows.find((r) => r.rental_id === rentalIds.healthyActive)).toBeFalsy();
   });
 
-  it('active.total is a true count, at least the one fixture that must be in it', async () => {
+  it('open.total is a true count, at least the fixtures that must be in it', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
-    expect(res.body.active.total).toBeGreaterThanOrEqual(1);
+    // dueToday, awaiting, balance, healthyActive, penaltyPending — 5 fixtures
+    // land in open (overdue does not). A floor, never an exact count.
+    expect(res.body.open.total).toBeGreaterThanOrEqual(5);
   });
 
   it('fleet.by_availability only ever uses the four real availability values, each with a non-negative count', async () => {
@@ -341,80 +332,81 @@ describe('GET /api/dashboard', () => {
     expect(Number(today.revenue)).toBeGreaterThanOrEqual(100);
   });
 
-  it('action_settlements includes the returned-but-unsettled fixture as "Awaiting settlement", carrying its still-Held deposit', async () => {
-    // Direct db call, big limit — same crowding rationale as the
-    // action_returns content checks above.
-    const rows = await dashboardDb.listSettlementQueue(pool, { limit: 1000 });
+  it('open includes the returned-but-unsettled fixture as "Awaiting settlement", carrying its still-Held deposit', async () => {
+    // Direct db call, big limit — same crowding rationale as the open/
+    // overdue content checks above.
+    const rows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
     const row = rows.find((r) => r.rental_id === rentalIds.awaiting);
     expect(row).toBeTruthy();
-    expect(row.settlement_status).toBe('Awaiting settlement');
-    expect(row.actual_return_date).toBeTruthy();
+    expect(row.status).toBe('Awaiting settlement');
+    expect(row.return_date).toBeTruthy();
     expect(Number(row.amount)).toBe(500);
   });
 
-  it('action_settlements reads the penalty-pending fixture as "Penalty pending", not "Awaiting settlement"', async () => {
-    const rows = await dashboardDb.listSettlementQueue(pool, { limit: 1000 });
+  it('open reads the penalty-pending fixture as "Penalty pending", not "Awaiting settlement"', async () => {
+    const rows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
     const row = rows.find((r) => r.rental_id === rentalIds.penaltyPending);
     expect(row).toBeTruthy();
-    expect(row.settlement_status).toBe('Penalty pending');
-    expect(row.actual_return_date).toBeTruthy();
+    expect(row.status).toBe('Penalty pending');
+    expect(row.return_date).toBeTruthy();
   });
 
   it('a Balance-owed row carries its rental\'s real return date, not a blank', async () => {
     // Straight at the db function with a big limit — the endpoint's LIMIT
     // preview could crowd this fixture out on a shared/seeded DB, and what's
     // under test is the union's column carry-through, not the preview bound.
-    const rows = await dashboardDb.listSettlementQueue(pool, { limit: 1000 });
-    const row = rows.find((r) => r.rental_id === rentalIds.balance && r.settlement_status === 'Balance owed');
+    const rows = await dashboardDb.listOpenRentals(pool, { limit: 1000 });
+    const row = rows.find((r) => r.rental_id === rentalIds.balance && r.status === 'Balance owed');
     expect(row).toBeTruthy();
     // The fixture rental really was returned — a NULL here would make the
     // dashboard read a returned rental as "— cancelled".
-    expect(row.actual_return_date).toBeTruthy();
+    expect(row.return_date).toBeTruthy();
     expect(row.amount).toBe('123.45');
   });
 
-  it('the awaiting fixture is in no action_returns row — a Held deposit is counted once, not twice', async () => {
+  it('the awaiting fixture is in no overdue row — a Held deposit is counted once, not twice', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
-    expect(res.body.action_returns.rows.find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
+    expect(res.body.overdue.rows.find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
   });
 
-  it('every action_settlements row is Awaiting settlement, Penalty pending, or Balance owed', async () => {
+  it('every open row is Due today, Awaiting settlement, Penalty pending, Balance owed, or Active', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
-    for (const row of res.body.action_settlements.rows) {
-      expect(['Awaiting settlement', 'Penalty pending', 'Balance owed']).toContain(row.settlement_status);
+    for (const row of res.body.open.rows) {
+      expect(['Due today', 'Awaiting settlement', 'Penalty pending', 'Balance owed', 'Active']).toContain(row.status);
       expect(row.customer_name).toBeTruthy();
-      expect(Number(row.amount)).toBeGreaterThan(0);
     }
   });
 
-  it('every Awaiting-group row (Awaiting settlement or Penalty pending) sorts ahead of every Balance-owed row', async () => {
+  it('every settlement-group row (Awaiting settlement or Penalty pending) sorts ahead of every Balance-owed row, which sorts ahead of every Active row', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
     // Once a Balance-owed row is seen, no later row may belong to the
-    // Awaiting group — i.e. the list never returns to that group after
-    // leaving it. (A naive "everything before the first Balance-owed row is
-    // Awaiting" check is vacuously true when Balance owed sorts first, so it
-    // would not catch a reversed sort_order — this checks the other
-    // direction instead.)
-    const statuses = res.body.action_settlements.rows.map((r) => r.settlement_status);
+    // Awaiting/Penalty group; once an Active row is seen, no later row may
+    // belong to Balance owed. (Checks the "never returns to an earlier
+    // class" direction, which a reversed sort_class would actually violate.)
+    const statuses = res.body.open.rows.map((r) => r.status);
     const firstBalance = statuses.indexOf('Balance owed');
     const lateAwaiting =
       firstBalance === -1
         ? -1
         : statuses.slice(firstBalance).findIndex((s) => s === 'Awaiting settlement' || s === 'Penalty pending');
     expect(lateAwaiting).toBe(-1);
+
+    const firstActive = statuses.indexOf('Active');
+    const lateBalance = firstActive === -1 ? -1 : statuses.slice(firstActive).indexOf('Balance owed');
+    expect(lateBalance).toBe(-1);
   });
 
-  it('action_settlements.total is a true count, at least the two fixtures that must be in it', async () => {
+  it('open.total is a true count, at least the fixtures that must be in it (settlement group)', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
-    expect(res.body.action_settlements.total).toBeGreaterThanOrEqual(2);
+    expect(res.body.open.total).toBeGreaterThanOrEqual(5);
   });
 
   it('held_deposit_total is at least the own fixtures\' deposit total', async () => {

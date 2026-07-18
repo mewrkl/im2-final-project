@@ -7,12 +7,11 @@ import pool from '../db/pool.js';
 import * as rentalsDb from '../db/rentals.js';
 import * as dashboardDb from '../db/dashboard.js';
 
-// Bento cell preview size — how many rows each sectioned table shows before
-// "View all ->" hands off to the full paginated page. Each section pairs its
+// Bento cell preview size — how many rows each table shows before
+// "View all ->" hands off to the full paginated page. Each table pairs its
 // bounded preview with a separate true-count query, same pattern the old
-// awaiting/outstanding tables used. Lowered from 8 to 6 as part of the
-// sectioned reshape (three sections on one screen now, not one merged feed).
-const PREVIEW_LIMIT = 6;
+// awaiting/outstanding tables used.
+const PREVIEW_LIMIT = 8;
 
 export async function getDashboard() {
   await rentalsDb.markOverdue(pool);
@@ -24,17 +23,13 @@ export async function getDashboard() {
   const held_deposit_total = await dashboardDb.sumHeldDeposits(pool);
   const outstanding_balances = await dashboardDb.countOutstandingUncovered(pool);
 
-  // Three independent sections, each with its own bounded preview + true
-  // count — no shared LIMIT, so an Overdue pile can never crowd a healthy
-  // Active rental out of its own section.
-  const actionReturnsRows = await dashboardDb.listActionReturns(pool, { limit: PREVIEW_LIMIT });
-  const actionReturnsTotal = await dashboardDb.countActionReturns(pool);
+  // Two independent tables, each with its own bounded preview + true count —
+  // no shared LIMIT, so a pile in one can never crowd a row out of the other.
+  const openRows = await dashboardDb.listOpenRentals(pool, { limit: PREVIEW_LIMIT });
+  const openTotal = await dashboardDb.countOpenRentals(pool);
 
-  const settlementRows = await dashboardDb.listSettlementQueue(pool, { limit: PREVIEW_LIMIT });
-  const settlementTotal = await dashboardDb.countSettlementQueue(pool);
-
-  const activeRows = await dashboardDb.listActiveRentals(pool, { limit: PREVIEW_LIMIT });
-  const activeTotal = await dashboardDb.countActiveRentals(pool);
+  const overdueRows = await dashboardDb.listOverdueReturns(pool, { limit: PREVIEW_LIMIT });
+  const overdueTotal = await dashboardDb.countOverdueReturns(pool);
 
   const fleetByAvailability = await dashboardDb.fleetByAvailability(pool);
 
@@ -42,9 +37,8 @@ export async function getDashboard() {
 
   return {
     stats: { active_rentals, overdue_rentals, available_units, held_deposit_total, outstanding_balances },
-    action_returns: { rows: actionReturnsRows, total: actionReturnsTotal },
-    action_settlements: { rows: settlementRows, total: settlementTotal },
-    active: { rows: activeRows, total: activeTotal },
+    open: { rows: openRows, total: openTotal },
+    overdue: { rows: overdueRows, total: overdueTotal },
     fleet: { by_availability: fleetByAvailability },
     revenue_30d,
   };

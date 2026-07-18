@@ -15,11 +15,36 @@ import MoneyCell from '../components/MoneyCell.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-// "Returns due" — the Action-required band's largest cell. Only Overdue rows
-// carry a day count (the server's listActionReturns only computes
-// days_overdue for them), so the badge composite silently drops the "Nd"
-// suffix for Due-today rows rather than showing a stray "null".
-const RETURNS_COLUMNS = [
+// "Open rentals" — every rental not fully closed out, one row per rental
+// with a derived `status` (server's listOpenRentals: Due today, Awaiting
+// settlement, Penalty pending, Balance owed, or Active). `return_date` is
+// the expected return for the Due-today/Active classes and the actual
+// return for the settlement classes — NULL there only on a Cancelled
+// rental, which never went out, so it reads as "— cancelled" rather than a
+// blank cell. `amount` means "the held deposit" for Due-today/Awaiting/
+// Penalty-pending/Active rows and "the uncovered balance" for Balance-owed
+// rows (the server already aliases it to mean whichever applies).
+const OPEN_COLUMNS = [
+  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+  { key: 'customer_name', header: 'Customer' },
+  {
+    key: 'status',
+    header: 'Status',
+    width: COL.status,
+    render: (row) => <StatusBadge value={row.status} />,
+  },
+  {
+    key: 'return_date',
+    header: 'Return',
+    width: COL.date,
+    render: (row) => (row.return_date ? formatDate(row.return_date) : <span className="text-gray-500">— cancelled</span>),
+  },
+  { key: 'amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.amount} /> },
+];
+
+// "Overdue" — worst-first, every row genuinely Overdue (unlike the old
+// merged action-returns table, days_overdue is always populated here).
+const OVERDUE_COLUMNS = [
   { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
   { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
@@ -31,38 +56,11 @@ const RETURNS_COLUMNS = [
     render: (row) => (
       <span className="inline-flex items-center gap-1.5">
         <StatusBadge value={row.attention_status} />
-        {row.attention_status === 'Overdue' && row.days_overdue != null && (
-          <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>
-        )}
+        {row.days_overdue != null && <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>}
       </span>
     ),
   },
   { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
-];
-
-// "Settlements waiting" — narrower cell (col-span-2), so the Returned-date
-// column is dropped for width; the rental detail page still owns it.
-// `amount` means "the held deposit" for an Awaiting row and "the uncovered
-// balance" for a Balance-owed/Penalty-pending row (the server already
-// aliases it to mean whichever applies).
-const SETTLEMENTS_COLUMNS = [
-  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
-  { key: 'customer_name', header: 'Customer' },
-  {
-    key: 'settlement_status',
-    header: 'Status',
-    width: COL.status,
-    render: (row) => <StatusBadge value={row.settlement_status} />,
-  },
-  { key: 'amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.amount} /> },
-];
-
-// "Active rentals" — the Overview band's plain preview table; no status
-// column (every row here is Active by definition of the query).
-const ACTIVE_COLUMNS = [
-  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
-  { key: 'customer_name', header: 'Customer' },
-  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
 ];
 
 // Fleet donut colors — deliberately not a generic categorical assignment:
@@ -232,140 +230,122 @@ export default function Dashboard() {
               />
             </div>
 
-            {/* Band 1 — Action required: the two operational queues that
-                change minute to minute. Returns due gets the wider cell
-                since it is the one everyone checks first; Settlements
-                waiting is narrower and never grows the page (fixed-height
-                surface — everything here drills into its owning page). */}
-            <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Action required</h2>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-                <div className="lg:col-span-3">
-                  <TableSection
-                    title="Returns due"
-                    count={data.action_returns.total}
-                    onViewAll={() => navigate('/rentals')}
-                    columns={RETURNS_COLUMNS}
-                    rows={data.action_returns.rows}
-                    rowKey="rental_id"
-                    onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                    emptyMessage="No returns are overdue or due today."
-                  />
-                </div>
+            {/* Every rental not fully closed out, split into two tables:
+                Open rentals (the wider cell — everything from a fresh
+                checkout to a lingering balance) and Overdue (worst first,
+                its own table so a pile of overdue returns can never crowd a
+                healthy rental out of the other one). */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+              <div className="lg:col-span-3">
+                <TableSection
+                  title="Open rentals"
+                  count={data.open.total}
+                  onViewAll={() => navigate('/rentals')}
+                  columns={OPEN_COLUMNS}
+                  rows={data.open.rows}
+                  rowKey="rental_id"
+                  onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                  emptyMessage="Nothing is open — every rental is closed out."
+                />
+              </div>
 
-                <div className="lg:col-span-2">
-                  <TableSection
-                    title="Settlements waiting"
-                    count={data.action_settlements.total}
-                    onViewAll={() => navigate('/deposits')}
-                    columns={SETTLEMENTS_COLUMNS}
-                    rows={data.action_settlements.rows}
-                    rowKey="rental_id"
-                    onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                    emptyMessage="No settlements waiting on a decision."
-                  />
-                </div>
+              <div className="lg:col-span-2">
+                <TableSection
+                  title="Overdue"
+                  count={data.overdue.total}
+                  onViewAll={() => navigate('/rentals?status=Overdue')}
+                  columns={OVERDUE_COLUMNS}
+                  rows={data.overdue.rows}
+                  rowKey="rental_id"
+                  onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                  emptyMessage="No returns are overdue right now."
+                />
               </div>
             </div>
 
-            {/* Band 2 — Overview: informational, no urgency. Same row height
-                across the band via the grid; charts stay at a fixed 220px so
-                the whole surface never changes height. */}
-            <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Overview</h2>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:auto-rows-fr">
-                <TableSection
-                  title="Active rentals"
-                  count={data.active.total}
-                  onViewAll={() => navigate('/rentals?status=Active')}
-                  columns={ACTIVE_COLUMNS}
-                  rows={data.active.rows}
-                  rowKey="rental_id"
-                  onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                  emptyMessage="No active rentals right now."
-                />
-
-                <Card title="Fleet status" onViewAll={() => navigate('/inventory')}>
-                  {data.fleet.by_availability.length === 0 ? (
-                    <p className="py-8 text-center text-sm text-gray-500">No inventory yet.</p>
-                  ) : (
-                    <div className="relative">
-                      <ResponsiveContainer width="100%" height={220}>
-                        <PieChart>
-                          <Pie
-                            data={data.fleet.by_availability}
-                            dataKey="count"
-                            nameKey="availability"
-                            innerRadius={55}
-                            outerRadius={80}
-                            paddingAngle={2}
-                            strokeWidth={0}
-                          >
-                            {data.fleet.by_availability.map((entry) => (
-                              <Cell key={entry.availability} fill={FLEET_COLORS[entry.availability] ?? '#898781'} />
-                            ))}
-                          </Pie>
-                          <Tooltip content={<FleetTooltip />} />
-                          <Legend
-                            verticalAlign="bottom"
-                            height={48}
-                            formatter={(value) => {
-                              const row = data.fleet.by_availability.find((r) => r.availability === value);
-                              return <span className="text-xs text-gray-700">{value} ({row?.count ?? 0})</span>;
-                            }}
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                      {/* Center label so the total reads without hovering any slice. */}
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-12">
-                        <span className="text-xl font-semibold tabular-nums text-gray-900">{fleetTotal}</span>
-                        <span className="text-xs text-gray-500">units</span>
-                      </div>
-                    </div>
-                  )}
-                </Card>
-
-                {/* The plain "View all →" affordance is admin-only: Reports
-                    is a RequireAdmin route (App.jsx), so a non-admin would
-                    only hit a redirect — the header link simply isn't
-                    offered rather than offering a dead end. */}
-                <Card
-                  title="Revenue — last 30 days"
-                  viewAllLabel="View report →"
-                  onViewAll={
-                    isAdmin
-                      ? () => navigate(`/reports?tab=revenue&start=${localIsoDaysAgo(29)}&end=${localIsoDaysAgo(0)}`)
-                      : undefined
-                  }
-                >
-                  {(data.revenue_30d ?? []).length === 0 ? (
-                    <p className="py-8 text-center text-sm text-gray-500">No revenue in the last 30 days.</p>
-                  ) : (
+            {/* Charts — informational, no urgency. Fixed 220px height so the
+                surface never changes size regardless of data. */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Card title="Fleet status" onViewAll={() => navigate('/inventory')}>
+                {data.fleet.by_availability.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-gray-500">No inventory yet.</p>
+                ) : (
+                  <div className="relative">
                     <ResponsiveContainer width="100%" height={220}>
-                      <BarChart data={revenueDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                        <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                        <XAxis
-                          dataKey="day"
-                          tickLine={false}
-                          axisLine={{ stroke: '#e2e8f0' }}
-                          tick={{ fontSize: 11, fill: '#64748b' }}
-                          tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
-                          interval={Math.max(0, Math.ceil(revenueDays.length / 6) - 1)}
+                      <PieChart>
+                        <Pie
+                          data={data.fleet.by_availability}
+                          dataKey="count"
+                          nameKey="availability"
+                          innerRadius={55}
+                          outerRadius={80}
+                          paddingAngle={2}
+                          strokeWidth={0}
+                        >
+                          {data.fleet.by_availability.map((entry) => (
+                            <Cell key={entry.availability} fill={FLEET_COLORS[entry.availability] ?? '#898781'} />
+                          ))}
+                        </Pie>
+                        <Tooltip content={<FleetTooltip />} />
+                        <Legend
+                          verticalAlign="bottom"
+                          height={48}
+                          formatter={(value) => {
+                            const row = data.fleet.by_availability.find((r) => r.availability === value);
+                            return <span className="text-xs text-gray-700">{value} ({row?.count ?? 0})</span>;
+                          }}
                         />
-                        <YAxis
-                          tickLine={false}
-                          axisLine={false}
-                          width={56}
-                          tick={{ fontSize: 11, fill: '#64748b' }}
-                          tickFormatter={(v) => axisMoneyFormatter.format(v)}
-                        />
-                        <Tooltip content={<RevenueTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                        <Bar dataKey="revenue" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
-                      </BarChart>
+                      </PieChart>
                     </ResponsiveContainer>
-                  )}
-                </Card>
-              </div>
+                    {/* Center label so the total reads without hovering any slice. */}
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-12">
+                      <span className="text-xl font-semibold tabular-nums text-gray-900">{fleetTotal}</span>
+                      <span className="text-xs text-gray-500">units</span>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              {/* The plain "View all →" affordance is admin-only: Reports
+                  is a RequireAdmin route (App.jsx), so a non-admin would
+                  only hit a redirect — the header link simply isn't
+                  offered rather than offering a dead end. */}
+              <Card
+                title="Revenue — last 30 days"
+                viewAllLabel="View report →"
+                onViewAll={
+                  isAdmin
+                    ? () => navigate(`/reports?tab=revenue&start=${localIsoDaysAgo(29)}&end=${localIsoDaysAgo(0)}`)
+                    : undefined
+                }
+              >
+                {(data.revenue_30d ?? []).length === 0 ? (
+                  <p className="py-8 text-center text-sm text-gray-500">No revenue in the last 30 days.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height={220}>
+                    <BarChart data={revenueDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                      <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                      <XAxis
+                        dataKey="day"
+                        tickLine={false}
+                        axisLine={{ stroke: '#e2e8f0' }}
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
+                        interval={Math.max(0, Math.ceil(revenueDays.length / 6) - 1)}
+                      />
+                      <YAxis
+                        tickLine={false}
+                        axisLine={false}
+                        width={56}
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        tickFormatter={(v) => axisMoneyFormatter.format(v)}
+                      />
+                      <Tooltip content={<RevenueTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                      <Bar dataKey="revenue" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </Card>
             </div>
           </>
         )
