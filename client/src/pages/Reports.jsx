@@ -722,8 +722,13 @@ export default function Reports() {
           Download CSV
         </Button>
 
-        <Button variant="secondary" onClick={handlePrint} disabled={printDisabled}>
-          Print report
+        <Button
+          variant="secondary"
+          onClick={handlePrint}
+          disabled={printDisabled}
+          title='In the print dialog, choose "Save as PDF" as the destination.'
+        >
+          Print · Save as PDF
         </Button>
 
         {rangeInvalid && (
@@ -731,6 +736,12 @@ export default function Reports() {
             Start date must be on or before end date.
           </p>
         )}
+
+        {/* Browsers give no way to pre-select the PDF destination — this is
+            the only way to point the user at the right dropdown item. */}
+        <p className="w-full text-xs text-gray-500">
+          Tip: in the print dialog, choose &quot;Save as PDF&quot; as the destination to save this report as a PDF.
+        </p>
       </div>
 
       {loadError && (

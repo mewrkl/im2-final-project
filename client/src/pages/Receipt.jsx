@@ -109,14 +109,25 @@ export default function Receipt() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 sm:p-8">
-      <div className="no-print flex items-center justify-between">
+      <div className="no-print flex items-center justify-between gap-4">
         <Link to={rental ? `/rentals/${rental.rental_id}` : '/rentals'} className="text-sm font-medium text-accent-600 hover:text-accent-700">
           ← Back to rental
         </Link>
         {rental && (
-          <Button variant="primary" onClick={() => window.print()}>
-            Print
-          </Button>
+          <div className="flex flex-col items-end gap-1">
+            <Button
+              variant="primary"
+              onClick={() => window.print()}
+              title='In the print dialog, choose "Save as PDF" as the destination.'
+            >
+              Print · Save as PDF
+            </Button>
+            {/* Browsers give no way to pre-select the PDF destination — this
+                is the only way to point the user at the right dropdown item. */}
+            <p className="text-xs text-gray-500">
+              Tip: choose &quot;Save as PDF&quot; as the destination in the print dialog.
+            </p>
+          </div>
         )}
       </div>
 

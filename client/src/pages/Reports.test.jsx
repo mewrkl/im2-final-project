@@ -385,21 +385,28 @@ describe('Reports page', () => {
     vi.unstubAllGlobals();
   });
 
-  it('Print report is disabled until data loads, then calls window.print()', async () => {
+  it('Print · Save as PDF is disabled until data loads, then calls window.print()', async () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
 
     const user = userEvent.setup();
     renderPage();
 
-    expect(screen.getByRole('button', { name: 'Print report' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Print · Save as PDF' })).toBeDisabled();
 
     await screen.findAllByText('Doe, Jane');
-    expect(screen.getByRole('button', { name: 'Print report' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Print · Save as PDF' })).toBeEnabled();
 
-    await user.click(screen.getByRole('button', { name: 'Print report' }));
+    await user.click(screen.getByRole('button', { name: 'Print · Save as PDF' }));
     expect(printSpy).toHaveBeenCalledTimes(1);
 
     printSpy.mockRestore();
+  });
+
+  it('shows a hint to choose Save as PDF as the print destination', async () => {
+    renderPage();
+    await screen.findAllByText('Doe, Jane');
+
+    expect(screen.getByText(/choose "Save as PDF" as the destination/i)).toBeInTheDocument();
   });
 
   it('start and end date inputs carry a max of today, so a future range cannot be picked', async () => {
