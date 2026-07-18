@@ -10,6 +10,19 @@ import * as rentalsApi from '../api/rentals.js';
 import { ApiError } from '../api/client.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
+import { todayIso } from '../lib/format.js';
+
+// One calendar day after "today" (real clock — the wizard's own
+// previewDayCount reads todayIso() at render time, so fake timers aren't
+// needed; matching its local-midnight-to-local-midnight math here keeps the
+// diff pinned at exactly 1 regardless of which day the suite actually runs).
+function tomorrowIso() {
+  const d = new Date(`${todayIso()}T00:00:00`);
+  d.setDate(d.getDate() + 1);
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}
 
 vi.mock('../api/customers.js', () => ({
   listCustomers: vi.fn(),
@@ -471,6 +484,86 @@ describe('NewRental wizard', () => {
     expect(screen.queryByRole('dialog', { name: 'Scan unit' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
     expect(screen.getAllByText('SCANNED-077').length).toBeGreaterThan(0);
+  });
+
+  // The bug this pair guards: Step 3/4 used to label the item-cost-only figure
+  // "total" next to an unsummed deposit, so the displayed "total" could show
+  // smaller than the deposit. previewDays is pinned via fake system time so
+  // dailyRateSum * previewDays lands on exactly 1500 (one day), making the
+  // subtotal+deposit math ₱17,220.00 predictable rather than depending on the
+  // real clock at test-run time.
+  it('step 4 "Total due at checkout" is the subtotal plus the deposit, not the subtotal alone', async () => {
+    const user = userEvent.setup();
+    const BUDGET_UNIT = {
+      inventory_id: 9,
+      category_id: 1,
+      category_name: 'Camera Bodies',
+      serial_number: 'BUDGET-009',
+      model: 'Budget Cam',
+      brand: 'TestBrand',
+      daily_rate: '1500.00',
+      deposit_amount: '15720.00',
+      availability: 'Available',
+    };
+    inventoryApi.listInventory.mockResolvedValue({ rows: [BUDGET_UNIT], total: 1, page: 1, pageSize: 10 });
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await selectUnits(user, ['BUDGET-009']);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    fireEvent.change(screen.getByLabelText(/^Expected return date/), { target: { value: tomorrowIso() } });
+    fireEvent.change(screen.getByLabelText(/^Deposit method/), { target: { value: 'Cash' } });
+
+    // Step 3 shows all three figures — subtotal 1,500.00, deposit
+    // 15,720.00, and their sum 17,220.00 — never the subtotal alone.
+    expect(screen.getByText('Subtotal (preview):')).toBeInTheDocument();
+    expect(screen.getByText('Total due at checkout:')).toBeInTheDocument();
+    expect(screen.getByText(/₱17,220.00/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Confirm rental')).toBeInTheDocument();
+    expect(screen.getByText('Total due at checkout (preview)')).toBeInTheDocument();
+    expect(screen.getByText('₱17,220.00')).toBeInTheDocument();
+  });
+
+  it('step 4 "Total due at checkout" tracks a live deposit override, not the computed deposit sum', async () => {
+    const user = userEvent.setup();
+    const BUDGET_UNIT = {
+      inventory_id: 9,
+      category_id: 1,
+      category_name: 'Camera Bodies',
+      serial_number: 'BUDGET-009',
+      model: 'Budget Cam',
+      brand: 'TestBrand',
+      daily_rate: '1500.00',
+      deposit_amount: '15720.00',
+      availability: 'Available',
+    };
+    inventoryApi.listInventory.mockResolvedValue({ rows: [BUDGET_UNIT], total: 1, page: 1, pageSize: 10 });
+
+    renderWizard();
+    await selectCustomer(user);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await selectUnits(user, ['BUDGET-009']);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    fireEvent.change(screen.getByLabelText(/^Expected return date/), { target: { value: tomorrowIso() } });
+    fireEvent.change(screen.getByLabelText(/^Deposit method/), { target: { value: 'Cash' } });
+    fireEvent.change(screen.getByLabelText(/^Deposit override/), { target: { value: '3000' } });
+
+    // 1,500.00 subtotal + the 3,000.00 override, not the 15,720.00 computed sum.
+    expect(screen.getByText(/₱4,500.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/₱17,220.00/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Confirm rental')).toBeInTheDocument();
+    expect(screen.getByText('₱4,500.00')).toBeInTheDocument();
   });
 
   it.skip('scanning a unit that is not Available shows the actual status and keeps the scanner open', async () => {

@@ -207,6 +207,31 @@ describe('RentalDetail page', () => {
 
     expect(await screen.findByText('Rental not found')).toBeInTheDocument();
   });
+
+  // The bug this guards: the header used to label the item-cost-only
+  // total_amount "Total" with no summed figure anywhere, so it could read
+  // smaller than the deposit sitting right below it.
+  it('shows Subtotal and Grand total as total_amount and total_amount + deposit.amount', async () => {
+    rentalsApi.getRental.mockResolvedValue(RETURNED_LATE_RENTAL);
+    renderDetail();
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    // "Subtotal" also labels the line-items table column — the header block's
+    // copy is the one under test here.
+    expect(screen.getAllByText('Subtotal').length).toBeGreaterThan(0);
+    expect(screen.getByText('Grand total')).toBeInTheDocument();
+    // 2,250.00 (total_amount) + 5,000.00 (deposit.amount) = 7,250.00
+    expect(screen.getByText('₱7,250.00')).toBeInTheDocument();
+  });
+
+  it('shows Grand total for an active rental with no penalty yet', async () => {
+    rentalsApi.getRental.mockResolvedValue(ACTIVE_RENTAL);
+    renderDetail('1');
+
+    expect(await screen.findByText('Rental #1')).toBeInTheDocument();
+    // 6,000.00 (total_amount) + 15,000.00 (deposit.amount) = 21,000.00
+    expect(screen.getByText('₱21,000.00')).toBeInTheDocument();
+  });
 });
 
 describe('RentalDetail — return dialog (F9)', () => {

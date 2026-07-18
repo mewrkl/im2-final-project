@@ -30,7 +30,7 @@ const RENTAL_COLUMNS = [
   },
   { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
   { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
-  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+  { key: 'total_amount', header: 'Subtotal', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
 ];
 
 export default function CustomerDetail() {

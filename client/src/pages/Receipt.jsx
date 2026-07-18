@@ -198,10 +198,28 @@ export default function Receipt() {
                 <tfoot>
                   <tr className="border-t-2 border-gray-300 font-semibold">
                     <td colSpan={4} className="py-2 pr-2 text-right">
-                      Total
+                      Subtotal
                     </td>
                     <td className="py-2 pl-2 text-right">{formatMoney(rental.total_amount)}</td>
                   </tr>
+                  {rental.deposit && (
+                    <>
+                      <tr>
+                        <td colSpan={4} className="py-1 pr-2 text-right text-gray-600">
+                          Deposit
+                        </td>
+                        <td className="py-1 pl-2 text-right text-gray-600">{formatMoney(rental.deposit.amount)}</td>
+                      </tr>
+                      <tr className="border-t border-gray-200 font-semibold">
+                        <td colSpan={4} className="py-2 pr-2 text-right">
+                          Total collected at checkout
+                        </td>
+                        <td className="py-2 pl-2 text-right">
+                          {formatMoney(Number(rental.total_amount) + Number(rental.deposit.amount))}
+                        </td>
+                      </tr>
+                    </>
+                  )}
                 </tfoot>
               </table>
             </div>

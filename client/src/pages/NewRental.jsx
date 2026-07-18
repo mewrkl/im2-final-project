@@ -659,13 +659,19 @@ export default function NewRental() {
               </span>
               <span className="flex flex-wrap gap-x-6 gap-y-1">
                 <span>
-                  Preview total:{' '}
+                  Subtotal (preview):{' '}
                   <span className="font-medium text-gray-900">
                     {expectedReturnDate ? formatMoney(previewTotal) : '—'}
                   </span>
                 </span>
                 <span>
                   Deposit: <span className="font-medium text-gray-900">{formatMoney(depositDisplayAmount)}</span>
+                </span>
+                <span>
+                  Total due at checkout:{' '}
+                  <span className="font-medium text-gray-900">
+                    {expectedReturnDate ? formatMoney(previewTotal + depositDisplayAmount) : '—'}
+                  </span>
                 </span>
               </span>
             </div>
@@ -723,9 +729,9 @@ export default function NewRental() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Grand total (preview)</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Subtotal (preview)</h3>
                 <p className="mt-1 text-lg font-semibold text-gray-900">{formatMoney(previewTotal)}</p>
               </div>
               <div>
@@ -737,6 +743,14 @@ export default function NewRental() {
                   )}
                 </p>
                 <p className="text-xs text-gray-500">{depositMethod}</p>
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  Total due at checkout (preview)
+                </h3>
+                <p className="mt-1 text-xl font-bold text-gray-900">
+                  {formatMoney(previewTotal + depositDisplayAmount)}
+                </p>
               </div>
             </div>
 

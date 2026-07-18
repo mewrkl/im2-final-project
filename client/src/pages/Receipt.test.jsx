@@ -135,9 +135,25 @@ describe('Receipt page — checkout stage', () => {
     expect(screen.getByText('123 Rizal St, Manila')).toBeInTheDocument();
     expect(screen.getByText('CN-R6M2-001')).toBeInTheDocument();
     expect(screen.getAllByText(/₱6,000.00/)[0]).toBeInTheDocument();
-    expect(screen.getByText(/₱15,000.00/)).toBeInTheDocument();
+    expect(screen.getAllByText(/₱15,000.00/)[0]).toBeInTheDocument();
+    // "Subtotal" also labels the line-items table column — the footer's own
+    // "Subtotal" row is what the checkout-stage story below verifies.
+    expect(screen.getAllByText('Subtotal').length).toBeGreaterThan(0);
     expect(screen.queryByText('Settlement')).not.toBeInTheDocument();
     expect(damageApi.listDamage).not.toHaveBeenCalled();
+  });
+
+  it('shows the total collected at checkout as subtotal + deposit, not just the subtotal', async () => {
+    rentalsApi.getRental.mockResolvedValue(CHECKOUT_RENTAL);
+    settingsApi.getSettings.mockResolvedValue(SETTINGS);
+    renderReceipt();
+
+    expect(await screen.findByText('Lente Rentals')).toBeInTheDocument();
+    expect(screen.getByText('Total collected at checkout')).toBeInTheDocument();
+    // 6,000.00 subtotal + 15,000.00 deposit = 21,000.00 — the bug this
+    // regression guards was labeling the subtotal-only figure "Total" next
+    // to an unsummed deposit.
+    expect(screen.getByText(/₱21,000.00/)).toBeInTheDocument();
   });
 });
 

@@ -230,7 +230,7 @@ const RENTAL_HISTORY_COLUMNS = [
   { key: 'actual_return_date', header: 'Actual return', width: COL.date, render: (row) => formatDate(row.actual_return_date) },
   { key: 'expected_duration_days', header: 'Days', align: 'center', width: COL.count },
   { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'total_amount', header: 'Total', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
+  { key: 'total_amount', header: 'Subtotal', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
   { key: 'deposit_status', header: 'Deposit status', width: COL.status, render: (row) => statusOrDash(row.deposit_status) },
   { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
   { key: 'deposit_refund_amount', header: 'Refunded', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_refund_amount} /> },

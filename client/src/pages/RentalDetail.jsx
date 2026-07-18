@@ -301,9 +301,17 @@ export default function RentalDetail() {
                   <p className="mt-1 text-sm text-gray-500">Handled by {rental.staff_name}</p>
                 </div>
                 <div className="flex flex-col items-end gap-3">
-                  <div className="text-right">
-                    <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Total</p>
-                    <p className="text-xl font-semibold text-gray-900">{formatMoney(rental.total_amount)}</p>
+                  <div className="flex items-start gap-6 text-right">
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Subtotal</p>
+                      <p className="text-xl font-semibold text-gray-900">{formatMoney(rental.total_amount)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Grand total</p>
+                      <p className="text-xl font-semibold text-gray-900">
+                        {formatMoney(Number(rental.total_amount) + Number(rental.deposit?.amount ?? 0))}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <Link to={`/rentals/${rental.rental_id}/receipt`}>
