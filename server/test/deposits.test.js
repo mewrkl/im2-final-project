@@ -264,6 +264,74 @@ describe('POST /api/deposits/:id/resolve', () => {
     expect(rows[0].status).toBe('Held');
   });
 
+  describe('the penalty must be decided first (ADR-0018)', () => {
+    // The hole this closes: getSuggestion deducts a Pending penalty, so
+    // settling the deposit and waiving after would under-refund the customer
+    // against a penalty that no longer exists — and resolution is terminal, so
+    // there is no correction path. Rental 8 is clean, so each case brings its
+    // own penalty and removes it in `finally`.
+    it('a Pending penalty blocks resolution -> 422 naming the amount; row still Held', async () => {
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 2, 150.00, 'Pending')`
+      );
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/300\.00/);
+        expect(res.body.error).toMatch(/penalty/i);
+
+        const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+        expect(rows[0].status).toBe('Held');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+      }
+    });
+
+    it('once the penalty is Waived the deposit resolves, and the waived penalty is not deducted', async () => {
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 2, 150.00, 'Waived')`
+      );
+      try {
+        // The whole point of the ordering: a waived penalty leaves the refund
+        // whole. Full Refund is only available because nothing is claimable.
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        expect(res.status).toBe(200);
+        expect(res.body.refund_amount).toBe(res.body.amount);
+        expect(res.body.uncovered_amount).toBeNull();
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+        await restoreDeposit8();
+      }
+    });
+
+    it('a penalty Resolved by Separate Payment also unblocks, and is not deducted either', async () => {
+      const [result] = await pool.query(
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
+         VALUES (8, 2, 150.00, 'Resolved', 'Separate Payment')`
+      );
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        expect(res.status).toBe(200);
+        expect(res.body.refund_amount).toBe(res.body.amount);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
+        await restoreDeposit8();
+      }
+    });
+
+    it('a rental with no penalty at all is unaffected', async () => {
+      // restore in `finally`, not after the expect: a bare restore is skipped
+      // when the assertion throws, leaving deposit 8 Forfeited and cascading
+      // every later deposit-8 case into a 409 that buries the real failure.
+      try {
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+        expect(res.status).toBe(200);
+      } finally {
+        await restoreDeposit8();
+      }
+    });
+  });
+
   it('deposit 8 (rental 8 Returned): Forfeited -> 200, refund 0.00, resolved_at set; re-resolve -> 409', async () => {
     const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
     expect(res.status).toBe(200);
@@ -332,9 +400,17 @@ describe('POST /api/deposits/:id/resolve', () => {
     // the rules that fire against one. Each case adds its own row and removes
     // it in `finally` — never asserting on global counts, since vitest runs
     // test files in parallel against this one live DB.
+    //
+    // These penalties are inserted already Resolved via Deposit Deduction, not
+    // Pending: resolution is gated on the penalty being decided (ADR-0018), so
+    // a Pending one would be refused before any of the rules below could fire.
+    // getSuggestion's join counts both states identically, so every figure
+    // asserted here is unchanged — these cases are about charges being
+    // honoured, not about the gate, which has its own tests above.
     it('Full Refund while charges stand -> 422, naming both figures; row still Held', async () => {
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 3, 150.00, 'Pending')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
+         VALUES (8, 3, 150.00, 'Resolved', 'Deposit Deduction')`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
@@ -352,7 +428,8 @@ describe('POST /api/deposits/:id/resolve', () => {
       // 20 x 150 = 3,000 penalty against a 13,000 deposit is still covered, so
       // push the charge past it: 16,000 owed - 13,000 kept = 3,000 uncovered.
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 160, 100.00, 'Pending')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
+         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction')`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
@@ -371,7 +448,8 @@ describe('POST /api/deposits/:id/resolve', () => {
       // deposit is applied and the customer owes 4,000 — not the 3,000 the
       // suggestion assumed. The stored figure must follow the real refund.
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 160, 100.00, 'Pending')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
+         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction')`
       );
       try {
         const res = await agent

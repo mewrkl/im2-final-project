@@ -1,6 +1,7 @@
 import pool from '../db/pool.js';
 import * as depositsDb from '../db/deposits.js';
 import * as damageDb from '../db/damage.js';
+import * as penaltiesDb from '../db/penalties.js';
 import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
@@ -225,6 +226,21 @@ export async function resolve(id, body = {}) {
       throw new AppError(
         422,
         `Record a damage assessment for every Damaged or Lost unit before settling this deposit — still unassessed: ${named}`
+      );
+    }
+
+    // The penalty must be decided before the refund is worked out against it
+    // (ADR-0018). getSuggestion counts a Pending penalty exactly like a
+    // Resolved/Deposit Deduction one, so resolving the deposit first and
+    // waiving after under-refunds the customer against a penalty that no
+    // longer exists — and there is no way back, because resolution is
+    // terminal. Unlike the damage gate above, this asks staff for nothing they
+    // do not already have: collect it or waive it, no external figure needed.
+    const pendingPenalty = await penaltiesDb.findPendingByRental(conn, fresh.rental_id);
+    if (pendingPenalty) {
+      throw new AppError(
+        422,
+        `Resolve or waive this rental's ${pendingPenalty.penalty_amount} late penalty before settling the deposit — the suggested refund is worked out against it, and settling first would charge the customer for a penalty that may yet be waived`
       );
     }
 

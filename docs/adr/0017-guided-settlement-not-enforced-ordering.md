@@ -1,8 +1,13 @@
 # ADR-0017: Settlement is guided by the UI, not sequenced by new server state
 
-- **Status:** Accepted
+- **Status:** Accepted, with one give-up since reversed. The decision below stands —
+  settlement is still guided rather than sequenced — but its give-up that "nothing
+  stops a deposit resolving while a penalty is Pending" is no longer true: ADR-0018
+  gates exactly that case, because it was the one bad order that silently loses the
+  customer money. Read the give-up section here with that amendment.
 - **Date:** 2026-07-15
-- **Related:** ADR-0016 (the unassessed-line gate), ADR-0007 (frozen financial snapshots)
+- **Related:** ADR-0016 (the unassessed-line gate), ADR-0007 (frozen financial
+  snapshots); ADR-0018 (reverses the penalty-ordering give-up)
 
 ## Context
 
@@ -60,6 +65,15 @@ available from `RentalDetail`, which keeps every action independently reachable;
 hub was not replaced, only given a guided path through it. The fully-gated option's
 guarantee was given up with it: staff can still settle in a bad order by working
 from the hub, and nothing but ADR-0016's gate stops them.
+
+**Amended 2026-07-16 (ADR-0018).** That last sentence claimed too much. One bad
+order does not merely produce a worse audit trail — it under-refunds the customer
+permanently, because `getSuggestion` deducts a `Pending` penalty and resolution is
+terminal. That case is now gated too, and the reasoning generalises: this record's
+"guided, not gated" stance holds wherever a bad order is merely untidy, and yields
+wherever a bad order destroys money. The give-up that remains is the honest one —
+staff can still settle in a *suboptimal* order from the hub; they can no longer
+settle in a *destructive* one.
 
 ## Rejected alternatives
 

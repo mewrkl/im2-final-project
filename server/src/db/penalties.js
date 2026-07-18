@@ -85,6 +85,40 @@ export async function getById(executor, id) {
 }
 
 /**
+ * The rental's penalty, only while it is still undecided. Read inside the
+ * deposit-resolution transaction to gate it (ADR-0018) — `uq_penalty_rental`
+ * makes this at most one row, served `const` off that unique index.
+ *
+ * **Never make this `FOR UPDATE`.** Not merely unnecessary — actively harmful.
+ * Under REPEATABLE READ, `WHERE rental_id = ? AND status = 'Pending'` matching
+ * *no* row (the common case: most rentals have no penalty) takes a gap lock on
+ * `uq_penalty_rental`. That gap would block a concurrent return's penalty
+ * INSERT for the life of the deposit transaction, while this transaction still
+ * holds the Deposits X-lock — manufacturing a Deposits → Late_Penalties edge
+ * against the return flow's own order, which is the ADR-0015 deadlock shape
+ * exactly. Plain reads take no locks and add no edges.
+ *
+ * Non-locking is also sufficient, not a compromise. The transaction's read view
+ * is fixed at its first consistent read (`getById` in deposits.service.js), so
+ * this gate, `getSuggestion` and `computeUncovered` all see one snapshot — the
+ * gate cannot disagree with the figure it protects. A penalty cannot *become*
+ * Pending underneath it either: penalties insert as Pending and only ever move
+ * to Resolved/Waived (see the guarded UPDATE below), and a new one requires the
+ * return transaction, which the rental-state guard has already excluded off that
+ * same snapshot. The reverse — a penalty decided in the gap — only yields a
+ * spurious 422 that succeeds on retry, which is the safe way to be wrong.
+ */
+export async function findPendingByRental(executor, rentalId) {
+  const [rows] = await executor.query(
+    `SELECT penalty_id, penalty_amount
+       FROM Late_Penalties
+      WHERE rental_id = ? AND status = 'Pending'`,
+    [rentalId]
+  );
+  return rows[0];
+}
+
+/**
  * Guarded UPDATE (D2): resolves a Pending penalty to Resolved
  * (+ resolution_method) or Waived. The `WHERE status = 'Pending'` clause is
  * the only concurrency control needed. Never names `penalty_amount`.
@@ -100,4 +134,4 @@ export async function resolve(executor, id, { status, resolutionMethod }) {
   return result.affectedRows;
 }
 
-export default { list, count, getById, resolve };
+export default { list, count, getById, findPendingByRental, resolve };
