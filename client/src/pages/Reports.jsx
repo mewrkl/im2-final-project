@@ -15,7 +15,9 @@ import { getSettings } from '../api/settings.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate, todayIso } from '../lib/format.js';
 import { toCsv, downloadCsv } from '../lib/csv.js';
+import { useClientPagination } from '../hooks/useClientPagination.js';
 import Table from '../components/Table.jsx';
+import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Button from '../components/Button.jsx';
@@ -171,6 +173,51 @@ function PrintHeader({ settings, reportLabel, rangeSummary, scopeSummary }) {
   );
 }
 
+// A report table that pages on screen and prints whole.
+//
+// Every row stays mounted; the ones off the current page are display:none on
+// screen and table-row on paper. That is deliberate rather than handing Table
+// the sliced array: "Print report" is not the only way into the print
+// stylesheet — Ctrl+P and the browser's own menu are — so a report that is
+// complete only when the button was clicked is one that is silently short the
+// rest of the time. A printed report missing 290 of its 300 rows looks exactly
+// like a report of 10. The same reasoning already shapes CategoryBarChart
+// above, which pairs a print:hidden chart with a print-only table instead of
+// swapping content at print time.
+//
+// Slicing would save nothing anyway: every one of these tables renders every
+// row today, so keeping them mounted costs what the page already costs.
+// Pagination here buys a screen you can read, not a smaller DOM — the reports
+// are unbounded in time, and a year of rental history is a table nobody can
+// find anything in.
+function PaginatedTable({ columns, rows, rowKey, emptyMessage }) {
+  const { page, pageSize, total, pageRows, setPage, setPageSize } = useClientPagination(rows);
+  const pageKeys = useMemo(() => new Set(pageRows.map((row) => row[rowKey])), [pageRows, rowKey]);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Table
+        columns={columns}
+        rows={rows}
+        rowKey={rowKey}
+        emptyMessage={emptyMessage}
+        rowClassName={(row) => (pageKeys.has(row[rowKey]) ? '' : 'hidden print:table-row')}
+      />
+      {/* The control itself is screen-only: on paper the range label would
+          describe a page the printed table deliberately ignores. */}
+      <div className="no-print">
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      </div>
+    </div>
+  );
+}
+
 // Column lists double as the CSV export spec (toCsv only reads key/header,
 // so the same array works for both the rendered Table and the download) —
 // defined once at module scope rather than inside each view.
@@ -193,7 +240,7 @@ function RentalHistoryView({ rows }) {
   if (rows.length === 0) {
     return <EmptyState title="No rentals in this range" message="Adjust the filters and try again." />;
   }
-  return <Table columns={RENTAL_HISTORY_COLUMNS} rows={rows} rowKey="rental_id" />;
+  return <PaginatedTable columns={RENTAL_HISTORY_COLUMNS} rows={rows} rowKey="rental_id" />;
 }
 
 const UTILIZATION_COLUMNS = [
@@ -214,7 +261,7 @@ function UtilizationView({ data }) {
       {perCategory.length > 0 && (
         <CategoryBarChart title="Revenue per category" data={perCategory} xKey="category" yKey="revenue" valueLabel="Revenue" />
       )}
-      <Table columns={UTILIZATION_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+      <PaginatedTable columns={UTILIZATION_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
     </div>
   );
 }
@@ -277,7 +324,7 @@ function MaintenanceCostView({ data }) {
       {perCategory.length > 0 && (
         <CategoryBarChart title="Cost per category" data={perCategory} xKey="category" yKey="total_cost" valueLabel="Cost" />
       )}
-      <Table columns={MAINTENANCE_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
+      <PaginatedTable columns={MAINTENANCE_COLUMNS} rows={perUnit} rowKey="serial_number" emptyMessage="No units in this range." />
     </div>
   );
 }
@@ -338,7 +385,7 @@ function PenaltyCollectionView({ data }) {
       </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold text-gray-900">Detail</h3>
-        <Table columns={PENALTY_DETAIL_COLUMNS} rows={detail} rowKey="penalty_id" emptyMessage="No penalties in this range." />
+        <PaginatedTable columns={PENALTY_DETAIL_COLUMNS} rows={detail} rowKey="penalty_id" emptyMessage="No penalties in this range." />
       </div>
     </div>
   );

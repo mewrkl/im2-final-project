@@ -93,6 +93,44 @@ const PENALTY_DATA = {
   ],
 };
 
+// 25 rows — enough to spill past the 10/page default onto a third page.
+const MANY_RENTAL_ROWS = Array.from({ length: 25 }, (_, i) => ({
+  ...RENTAL_ROWS[0],
+  rental_id: i + 1,
+  customer_name: `Customer ${i + 1}`,
+}));
+
+const MANY_UTILIZATION_DATA = {
+  perCategory: UTILIZATION_DATA.perCategory,
+  perUnit: Array.from({ length: 25 }, (_, i) => ({
+    serial_number: `UNIT-${String(i + 1).padStart(3, '0')}`,
+    model: 'Z6 III',
+    category: 'Cameras',
+    times_rented: i,
+    revenue: '100.00',
+  })),
+};
+
+const MANY_MAINTENANCE_DATA = {
+  perCategory: MAINTENANCE_DATA.perCategory,
+  perUnit: Array.from({ length: 25 }, (_, i) => ({
+    serial_number: `UNIT-${String(i + 1).padStart(3, '0')}`,
+    model: 'Z6 III',
+    category: 'Cameras',
+    log_count: 1,
+    total_cost: '100.00',
+  })),
+};
+
+const MANY_PENALTY_DATA = {
+  rollup: PENALTY_DATA.rollup,
+  detail: Array.from({ length: 25 }, (_, i) => ({
+    ...PENALTY_DATA.detail[0],
+    penalty_id: i + 1,
+    rental_id: 500 + i,
+  })),
+};
+
 function renderPage(initialEntries = ['/reports']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
@@ -344,5 +382,171 @@ describe('Reports page', () => {
 
     expect(screen.getByLabelText(/^Start date/)).toHaveAttribute('max', todayIso());
     expect(screen.getByLabelText(/^End date/)).toHaveAttribute('max', todayIso());
+  });
+});
+
+// Off-page rows are display:none on screen and table-row on paper, so jsdom —
+// which loads no Tailwind stylesheet and therefore computes every row as
+// visible — cannot answer "is this row on screen?" with toBeVisible(). The
+// class is the assertable form of that state here; the rendered result is
+// checked in a real browser.
+function rowOf(text) {
+  const row = screen.getByText(text).closest('tr');
+  expect(row).not.toBeNull();
+  return row;
+}
+
+function isOffPage(text) {
+  return rowOf(text).className.split(/\s+/).includes('hidden');
+}
+
+describe('Reports pagination', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    reportsApi.rentalHistory.mockResolvedValue(MANY_RENTAL_ROWS);
+    reportsApi.equipmentUtilization.mockResolvedValue(MANY_UTILIZATION_DATA);
+    reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
+    reportsApi.maintenanceCost.mockResolvedValue(MANY_MAINTENANCE_DATA);
+    reportsApi.penaltyCollection.mockResolvedValue(MANY_PENALTY_DATA);
+    customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    categoriesApi.listCategories.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
+  });
+
+  it('rental history opens on the first page of 10 and pages forward', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(isOffPage('#10')).toBe(false);
+    expect(isOffPage('#11')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+
+    expect(screen.getByText('11–20 of 25')).toBeInTheDocument();
+    expect(isOffPage('#10')).toBe(true);
+    expect(isOffPage('#11')).toBe(false);
+
+    // Last page is the 5-row remainder.
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('21–25 of 25')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  });
+
+  it('keeps every row mounted so the printed report is the whole range, not the open page', async () => {
+    renderPage();
+    await screen.findByText('#1');
+
+    // The rows the screen is paging past must still reach the print
+    // stylesheet — Ctrl+P and the browser's print menu never run the page's
+    // own Print handler, so a sliced table would print silently short.
+    MANY_RENTAL_ROWS.forEach((row) => {
+      expect(screen.getByText(`#${row.rental_id}`)).toBeInTheDocument();
+    });
+    expect(isOffPage('#25')).toBe(true);
+    expect(rowOf('#25').className.split(/\s+/)).toContain('print:table-row');
+  });
+
+  it('CSV exports the whole report regardless of the page on screen', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:mock-url');
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    let blobText = '';
+    createObjectURL.mockImplementation((blob) => {
+      blobText = blob.__text ?? '';
+      return 'blob:mock-url';
+    });
+    // jsdom Blobs expose no synchronous text(), so capture what was passed in.
+    const OriginalBlob = global.Blob;
+    vi.stubGlobal(
+      'Blob',
+      class extends OriginalBlob {
+        constructor(parts, options) {
+          super(parts, options);
+          this.__text = parts.join('');
+        }
+      },
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(screen.getByRole('button', { name: 'Download CSV' }));
+
+    // Row 1 is paged away on screen; row 25 has never been on screen at all.
+    expect(blobText).toContain('Customer 1');
+    expect(blobText).toContain('Customer 25');
+    expect(blobText.trim().split('\n')).toHaveLength(26); // header + 25 rows
+
+    vi.unstubAllGlobals();
+  });
+
+  it('paginates the other three unbounded tables', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    expect(await screen.findByText('UNIT-001')).toBeInTheDocument();
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+    expect(isOffPage('UNIT-011')).toBe(true);
+
+    await user.click(screen.getByRole('tab', { name: 'Maintenance Cost' }));
+    expect(await screen.findByText('UNIT-001')).toBeInTheDocument();
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
+    await screen.findByText('#1');
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+  });
+
+  it('leaves the bounded rollups unpaginated: one rows-per-page control per screen', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    // Deposit Summary is one row per status — bounded by the enum, never long.
+    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
+    await screen.findByText('Full Refund');
+    expect(screen.queryByLabelText('Rows per page')).not.toBeInTheDocument();
+
+    // Penalties shows a bounded rollup above the unbounded detail. Only the
+    // detail pages — two controls on one screen could not both persist, since
+    // the remembered size is a single app-wide key.
+    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
+    await screen.findByText('#1');
+    expect(screen.getAllByLabelText('Rows per page')).toHaveLength(1);
+  });
+
+  it('switching tabs returns to page 1', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('11–20 of 25')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await screen.findByText('UNIT-001');
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+  });
+
+  it('the rows-per-page choice is remembered across a tab switch', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('#1');
+
+    await user.selectOptions(screen.getByLabelText('Rows per page'), '20');
+    expect(screen.getByText('1–20 of 25')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await screen.findByText('UNIT-001');
+    expect(screen.getByText('1–20 of 25')).toBeInTheDocument();
   });
 });
