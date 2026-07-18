@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell, Legend } from 'recharts';
 import { getDashboard } from '../api/dashboard.js';
 import { ApiError } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { formatMoney, formatDate } from '../lib/format.js';
-import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
+import Card from '../components/Card.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import StatTile from '../components/StatTile.jsx';
 import Spinner from '../components/Spinner.jsx';
@@ -13,66 +15,134 @@ import MoneyCell from '../components/MoneyCell.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-// Shared by the Active, Due-today, and Overdue tables below — one column set
-// for all three so the sibling tables align exactly.
-const RENTAL_COLUMNS = [
+// "Returns due" — the Action-required band's largest cell. Only Overdue rows
+// carry a day count (the server's listActionReturns only computes
+// days_overdue for them), so the badge composite silently drops the "Nd"
+// suffix for Due-today rows rather than showing a stray "null".
+const RETURNS_COLUMNS = [
   { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
   { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
   {
-    key: 'status',
+    key: 'attention_status',
     header: 'Status',
     width: COL.status,
     truncate: false, // badge + day-count composite — a truncating wrapper could clip it
-    // Only the overdue array supplies days_overdue; Active/Due-today rows
-    // render just the badge.
     render: (row) => (
       <span className="inline-flex items-center gap-1.5">
-        <StatusBadge value={row.status} />
-        {row.days_overdue != null && (
+        <StatusBadge value={row.attention_status} />
+        {row.attention_status === 'Overdue' && row.days_overdue != null && (
           <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>
         )}
       </span>
     ),
   },
-  { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
-  { key: 'total_amount', header: 'Subtotal', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
   { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
 ];
 
-// Closed-out rentals whose deposit is still Held. Its own column set: the
-// operational question here is "how long has this cash been sitting and how
-// much is it", so the return date replaces Expected return, and Items/Total
-// are dropped as irrelevant once the gear is already back.
-const AWAITING_COLUMNS = [
+// "Settlements waiting" — narrower cell (col-span-2), so the Returned-date
+// column is dropped for width; the rental detail page still owns it.
+// `amount` means "the held deposit" for an Awaiting row and "the uncovered
+// balance" for a Balance-owed/Penalty-pending row (the server already
+// aliases it to mean whichever applies).
+const SETTLEMENTS_COLUMNS = [
   { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
   {
-    key: 'actual_return_date',
-    header: 'Returned',
-    width: COL.date,
-    // Cancelled rentals are settleable too (deposits.service's
-    // RESOLVABLE_RENTAL_STATUSES) but never came back, so they have no return
-    // date — they sort first and read as cancelled rather than as a blank.
-    render: (row) =>
-      row.actual_return_date
-        ? formatDate(row.actual_return_date)
-        : <span className="text-gray-400">— cancelled</span>,
+    key: 'settlement_status',
+    header: 'Status',
+    width: COL.status,
+    render: (row) => <StatusBadge value={row.settlement_status} />,
   },
-  { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
+  { key: 'amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.amount} /> },
 ];
 
-// The "who owes the most" preview table below — separate column set since it
-// shows a balance owed, not a rental total, and doesn't need Expected
-// return/Items/Status.
-const OUTSTANDING_COLUMNS = [
-  { key: 'rental_id', header: 'Rental', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
+// "Active rentals" — the Overview band's plain preview table; no status
+// column (every row here is Active by definition of the query).
+const ACTIVE_COLUMNS = [
+  { key: 'rental_id', header: 'ID', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.rental_id}</span> },
   { key: 'customer_name', header: 'Customer' },
-  { key: 'uncovered_amount', header: 'Balance owed', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.uncovered_amount} /> },
+  { key: 'expected_return_date', header: 'Expected return', width: COL.date, render: (row) => formatDate(row.expected_return_date) },
 ];
+
+// Fleet donut colors — deliberately not a generic categorical assignment:
+// these four values are Inventory.availability (shared/enums.js), a fixed
+// status-like set, not an open series a filter could add to. Available reads
+// as the "good" state, Under Maintenance as the "needs attention" state, and
+// Retired as a muted terminal state; Rented Out is ordinary operational
+// information (equipment being used, not a problem), so it takes a neutral
+// blue rather than a status hue. Same StatusBadge tone families the rest of
+// the app already uses for these words, just as chart fills instead of chip
+// tints.
+const FLEET_COLORS = {
+  Available: '#0ca30c',
+  'Rented Out': '#2a78d6',
+  'Under Maintenance': '#fab219',
+  Retired: '#898781',
+};
+
+const axisMoneyFormatter = new Intl.NumberFormat('en-PH', {
+  style: 'currency',
+  currency: 'PHP',
+  maximumFractionDigits: 0,
+});
+
+function RevenueTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
+      <p className="font-medium text-gray-900">{formatDate(label)}</p>
+      <p className="text-gray-600">
+        Revenue: <span className="font-semibold text-gray-900">{formatMoney(payload[0].value)}</span>
+      </p>
+    </div>
+  );
+}
+
+function FleetTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const entry = payload[0];
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
+      <p className="font-medium text-gray-900">{entry.name}</p>
+      <p className="text-gray-600">
+        Units: <span className="font-semibold text-gray-900">{entry.value}</span>
+      </p>
+    </div>
+  );
+}
+
+// Formats a 'YYYY-MM-DD' string as local-calendar today minus N days, string
+// arithmetic only (no Date object touches anything the DB's CURDATE() also
+// touches) — matches lib/format.js's todayIso rationale: never toISOString(),
+// it reports the UTC calendar and lags a day behind PHT for the first eight
+// hours of every day.
+function localIsoDaysAgo(n) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// The server only returns days that actually had revenue (dashboard.js's
+// revenueLast30Days) — fills the other 29 in with zero so the bar chart shows
+// a real 30-day axis instead of a sparse, misleadingly-short one.
+function fillLast30Days(rows) {
+  const byDay = new Map(rows.map((row) => [row.day, Number(row.revenue)]));
+  const days = [];
+  for (let n = 29; n >= 0; n--) {
+    const day = localIsoDaysAgo(n);
+    days.push({ day, revenue: byDay.get(day) ?? 0 });
+  }
+  return days;
+}
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'Administrator';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -94,11 +164,9 @@ export default function Dashboard() {
     load();
   }, [load]);
 
-  // The server sends "active" and "due today" as independent arrays, so a
-  // rental due back today lands in both. It already gets its own row in the
-  // Due today table below — drop it from Active here so it isn't listed twice.
-  const dueTodayIds = useMemo(
-    () => new Set((data?.due_today ?? []).map((row) => row.rental_id)),
+  const revenueDays = useMemo(() => fillLast30Days(data?.revenue_30d ?? []), [data]);
+  const fleetTotal = useMemo(
+    () => (data?.fleet.by_availability ?? []).reduce((sum, row) => sum + Number(row.count), 0),
     [data],
   );
 
@@ -164,75 +232,141 @@ export default function Dashboard() {
               />
             </div>
 
+            {/* Band 1 — Action required: the two operational queues that
+                change minute to minute. Returns due gets the wider cell
+                since it is the one everyone checks first; Settlements
+                waiting is narrower and never grows the page (fixed-height
+                surface — everything here drills into its owning page). */}
             <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Active rentals</h2>
-              <Table
-                columns={RENTAL_COLUMNS}
-                // A rental due today is already shown in its own "Due today"
-                // table below — the server sends both arrays independently,
-                // so drop those rows here to avoid listing it twice.
-                rows={data.active.filter((row) => !dueTodayIds.has(row.rental_id))}
-                rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                emptyMessage="No active rentals right now."
-              />
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Action required</h2>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+                <div className="lg:col-span-3">
+                  <TableSection
+                    title="Returns due"
+                    count={data.action_returns.total}
+                    onViewAll={() => navigate('/rentals')}
+                    columns={RETURNS_COLUMNS}
+                    rows={data.action_returns.rows}
+                    rowKey="rental_id"
+                    onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                    emptyMessage="No returns are overdue or due today."
+                  />
+                </div>
+
+                <div className="lg:col-span-2">
+                  <TableSection
+                    title="Settlements waiting"
+                    count={data.action_settlements.total}
+                    onViewAll={() => navigate('/deposits')}
+                    columns={SETTLEMENTS_COLUMNS}
+                    rows={data.action_settlements.rows}
+                    rowKey="rental_id"
+                    onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                    emptyMessage="No settlements waiting on a decision."
+                  />
+                </div>
+              </div>
             </div>
 
+            {/* Band 2 — Overview: informational, no urgency. Same row height
+                across the band via the grid; charts stay at a fixed 220px so
+                the whole surface never changes height. */}
             <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Due today</h2>
-              <Table
-                columns={RENTAL_COLUMNS}
-                rows={data.due_today}
-                rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                emptyMessage="No rentals due back today."
-              />
-            </div>
+              <h2 className="mb-2 text-sm font-semibold text-gray-900">Overview</h2>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:auto-rows-fr">
+                <TableSection
+                  title="Active rentals"
+                  count={data.active.total}
+                  onViewAll={() => navigate('/rentals?status=Active')}
+                  columns={ACTIVE_COLUMNS}
+                  rows={data.active.rows}
+                  rowKey="rental_id"
+                  onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
+                  emptyMessage="No active rentals right now."
+                />
 
-            <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Overdue</h2>
-              <Table
-                columns={RENTAL_COLUMNS}
-                rows={data.overdue}
-                rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                emptyMessage="No overdue rentals right now."
-              />
-            </div>
+                <Card title="Fleet status" onViewAll={() => navigate('/inventory')}>
+                  {data.fleet.by_availability.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-gray-500">No inventory yet.</p>
+                  ) : (
+                    <div className="relative">
+                      <ResponsiveContainer width="100%" height={220}>
+                        <PieChart>
+                          <Pie
+                            data={data.fleet.by_availability}
+                            dataKey="count"
+                            nameKey="availability"
+                            innerRadius={55}
+                            outerRadius={80}
+                            paddingAngle={2}
+                            strokeWidth={0}
+                          >
+                            {data.fleet.by_availability.map((entry) => (
+                              <Cell key={entry.availability} fill={FLEET_COLORS[entry.availability] ?? '#898781'} />
+                            ))}
+                          </Pie>
+                          <Tooltip content={<FleetTooltip />} />
+                          <Legend
+                            verticalAlign="bottom"
+                            height={48}
+                            formatter={(value) => {
+                              const row = data.fleet.by_availability.find((r) => r.availability === value);
+                              return <span className="text-xs text-gray-700">{value} ({row?.count ?? 0})</span>;
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      {/* Center label so the total reads without hovering any slice. */}
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-12">
+                        <span className="text-xl font-semibold tabular-nums text-gray-900">{fleetTotal}</span>
+                        <span className="text-xs text-gray-500">units</span>
+                      </div>
+                    </div>
+                  )}
+                </Card>
 
-            <div>
-              <h2 className="mb-2 text-sm font-semibold text-gray-900">Awaiting settlement</h2>
-              {/* The gear is already back but the deposit is still Held, so
-                  this cash is in the till pending a decision. Sometimes that
-                  is staff's to make; sometimes the server is holding the
-                  deposit open on purpose, because a Damaged/Lost line has no
-                  assessment yet (ADR-0016) or a late penalty is still Pending
-                  (ADR-0018). Either way it belongs on the landing screen —
-                  without it the Held-deposits tile counts money that no table
-                  on this page accounts for. */}
-              <Table
-                columns={AWAITING_COLUMNS}
-                rows={data.awaiting_settlement}
-                rowKey="rental_id"
-                onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-                emptyMessage="Every returned rental's deposit has been settled."
-              />
+                {/* The plain "View all →" affordance is admin-only: Reports
+                    is a RequireAdmin route (App.jsx), so a non-admin would
+                    only hit a redirect — the header link simply isn't
+                    offered rather than offering a dead end. */}
+                <Card
+                  title="Revenue — last 30 days"
+                  viewAllLabel="View report →"
+                  onViewAll={
+                    isAdmin
+                      ? () => navigate(`/reports?tab=revenue&start=${localIsoDaysAgo(29)}&end=${localIsoDaysAgo(0)}`)
+                      : undefined
+                  }
+                >
+                  {(data.revenue_30d ?? []).length === 0 ? (
+                    <p className="py-8 text-center text-sm text-gray-500">No revenue in the last 30 days.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={220}>
+                      <BarChart data={revenueDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                        <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                        <XAxis
+                          dataKey="day"
+                          tickLine={false}
+                          axisLine={{ stroke: '#e2e8f0' }}
+                          tick={{ fontSize: 11, fill: '#64748b' }}
+                          tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
+                          interval={Math.max(0, Math.ceil(revenueDays.length / 6) - 1)}
+                        />
+                        <YAxis
+                          tickLine={false}
+                          axisLine={false}
+                          width={56}
+                          tick={{ fontSize: 11, fill: '#64748b' }}
+                          tickFormatter={(v) => axisMoneyFormatter.format(v)}
+                        />
+                        <Tooltip content={<RevenueTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                        <Bar dataKey="revenue" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </Card>
+              </div>
             </div>
-
-            <TableSection
-              title="Balances owed"
-              count={data.stats.outstanding_balances}
-              onViewAll={
-                data.stats.outstanding_balances > data.outstanding.length
-                  ? () => navigate('/deposits?uncovered=Outstanding')
-                  : undefined
-              }
-              columns={OUTSTANDING_COLUMNS}
-              rows={data.outstanding}
-              rowKey="rental_id"
-              onRowClick={(row) => navigate(`/rentals/${row.rental_id}`, { state: { from: 'dashboard' } })}
-              emptyMessage="No outstanding balances right now."
-            />
           </>
         )
       )}

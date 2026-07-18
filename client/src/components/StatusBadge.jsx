@@ -24,6 +24,13 @@ const TONE_BY_VALUE = {
   Minor: 'amber',
   Moderate: 'amber',
   Outstanding: 'amber',
+  // Derived dashboard-only labels (never a DB enum value, computed in
+  // server/src/db/dashboard.js): a rental due back today, and a Held deposit
+  // still awaiting a settlement decision — same tone family as their nearest
+  // real-enum cousins (Pending, Held) above.
+  'Due today': 'amber',
+  'Awaiting settlement': 'amber',
+  'Penalty pending': 'amber',
   // red
   Overdue: 'red',
   Forfeited: 'red',
@@ -31,6 +38,9 @@ const TONE_BY_VALUE = {
   'Total Loss': 'red',
   Lost: 'red',
   Retired: 'red',
+  // A settled deposit that still left the customer owing money — the same
+  // urgency family as Overdue/Forfeited above.
+  'Balance owed': 'red',
   // gray
   Reserved: 'gray',
   Cancelled: 'gray',
