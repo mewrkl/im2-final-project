@@ -98,13 +98,13 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <EnumsProvider>
-          <ToastProvider>
+        <ToastProvider>
+          <EnumsProvider>
             <ErrorBoundary>
               <AppRoutes />
             </ErrorBoundary>
-          </ToastProvider>
-        </EnumsProvider>
+          </EnumsProvider>
+        </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
   );

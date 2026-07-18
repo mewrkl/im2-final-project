@@ -38,4 +38,17 @@ describe('Select (enumKey)', () => {
     expect(select).toBeDisabled();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
+
+  it('stays disabled while loading even when the caller passes disabled={false}', () => {
+    // Every form passes its own `disabled={submitting}`-style flag; when that
+    // flag is false it lands in the JSX spread and must not override the
+    // loading state (spread order inside Select decides who wins).
+    render(
+      <EnumsContext.Provider value={null}>
+        <Select enumKey="availability" aria-label="Availability" disabled={false} />
+      </EnumsContext.Provider>,
+    );
+
+    expect(screen.getByRole('combobox')).toBeDisabled();
+  });
 });
