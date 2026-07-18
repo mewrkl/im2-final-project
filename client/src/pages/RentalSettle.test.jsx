@@ -9,6 +9,11 @@ import * as penaltiesApi from '../api/penalties.js';
 import * as depositsApi from '../api/deposits.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
+
+vi.mock('../context/AuthContext.jsx', () => ({
+  useAuth: vi.fn(),
+}));
 
 vi.mock('../api/rentals.js', () => ({
   getRental: vi.fn(),
@@ -45,6 +50,7 @@ function RentalDetailStub() {
 }
 
 function renderSettle(id = '1') {
+  useAuth.mockReturnValue({ user: { staff_id: 1, username: 'user', full_name: 'Test User', role: 'Staff' } });
   return render(
     <MemoryRouter initialEntries={[`/rentals/${id}/settle`]}>
       <ToastProvider>

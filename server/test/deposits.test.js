@@ -492,12 +492,14 @@ describe('POST /api/deposits/:id/resolve', () => {
       const depositId = depRows[0].deposit_id;
 
       try {
+        // Total Loss on this unit computes to its full 50,000.00
+        // replacement_cost (100% tier) — no charge_to_customer to send; a
+        // priced unit now computes it server-side and rejects the field.
         const [damageRes, resolveRes] = await Promise.all([
           agent.post('/api/damage').send({
             rental_item_id: rentalItemId,
-            severity: 'Severe',
+            severity: 'Total Loss',
             description: 'Charge racing the settlement',
-            charge_to_customer: 50000,
           }),
           agent.post(`/api/deposits/${depositId}/resolve`).send({ status: 'Forfeited' }),
         ]);
@@ -580,11 +582,14 @@ describe('POST /api/deposits/:id/resolve', () => {
       await pool.query(`UPDATE Rental_Items SET return_condition = 'Damaged' WHERE rental_item_id = 9`);
       let assessmentId;
       try {
+        // No charge_to_customer here — the unit (NK-Z6M3-003) is priced
+        // (replacement_cost 125000.00), so the charge is computed
+        // automatically (Minor -> 12500.00); this test only cares that the
+        // gate clears once an assessment exists, not the amount.
         const assess = await agent.post('/api/damage').send({
           rental_item_id: 9,
           severity: 'Minor',
           description: 'Priced before settlement so the gate clears',
-          charge_to_customer: 200,
         });
         expect(assess.status).toBe(201);
         assessmentId = assess.body.assessment_id;

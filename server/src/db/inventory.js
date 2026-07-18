@@ -172,7 +172,7 @@ export async function setAvailability(executor, id, availability) {
 export async function lockByIds(executor, ids) {
   const placeholders = ids.map(() => '?').join(', ');
   const [rows] = await executor.query(
-    `SELECT inventory_id, serial_number, daily_rate, deposit_amount, availability
+    `SELECT inventory_id, serial_number, daily_rate, deposit_amount, replacement_cost, availability
        FROM Inventory
       WHERE inventory_id IN (${placeholders})
       FOR UPDATE`,

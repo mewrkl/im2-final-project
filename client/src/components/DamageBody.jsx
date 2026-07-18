@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { createDamage, getDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { DAMAGE_TIERS } from '../content/terms.jsx';
 import Button from './Button.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
@@ -25,18 +27,20 @@ const EMPTY_FORM = {
   severity: '',
   description: '',
   repair_cost: '',
+  // Manual charge — only ever used on an unpriced unit (replacement_cost = 0),
+  // where nothing can be computed. On a priced unit the charge is computed
+  // from replacement_cost (ADR-0019) and never carried in this field.
   charge_to_customer: '',
+  // Admin-only escape hatch from the computed charge on a priced unit.
+  overrideEnabled: false,
+  charge_override: '',
   spawnMaintenance: false,
 };
 
-// A charge_to_customer of exactly 0.00 is indistinguishable from "not priced
-// yet" (replacement_cost defaults to 0.00, Inventory.jsx's controller
-// comment) — presenting it as a real prefill would silently under-charge a
-// lost unit. Only a positive replacement_cost is offered as a starting
-// value; staff still type the amount themselves when it's unset.
-function chargeSuggestion(line) {
-  const cost = Number(line?.replacement_cost);
-  return Number.isFinite(cost) && cost > 0 ? String(line.replacement_cost) : '';
+// Rounds to 2dp the same way the server does (server/src/shared/damageTiers.js)
+// so the live preview matches what create() will actually store.
+function roundMoney(n) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
 /**
@@ -58,28 +62,32 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
   // choice that can only fail.
   const isLostLine = line?.return_condition === 'Lost';
 
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'Administrator';
+
+  // replacement_cost travels on `line` already — RentalDetail/RentalSettle both
+  // build it from rentals.js's listItems, which already selects it, so there is
+  // no second fetch here. 0 (or missing) means "never priced" — nothing to
+  // compute a percentage of (damage.service.js's create()).
+  const replacementCost = Number(line?.replacement_cost) || 0;
+  const isPriced = replacementCost > 0;
+
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
 
   const [form, setForm] = useState(EMPTY_FORM);
-  // Tracks a hand-edit to charge_to_customer so the replacement-cost prefill
-  // (on Lost, or on switching severity to Total Loss) never clobbers a value
-  // staff already typed — mirrors InventoryFormModal's rateTouched.
-  const [chargeTouched, setChargeTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const tierPercent = DAMAGE_TIERS.find((t) => t.severity === form.severity)?.percent ?? null;
+  const computedCharge = isPriced && tierPercent != null ? roundMoney((replacementCost * tierPercent) / 100) : null;
 
   useEffect(() => {
     if (!open) return undefined;
 
     setFormError('');
-    setChargeTouched(false);
-    setForm(
-      isLostLine
-        ? { ...EMPTY_FORM, severity: 'Total Loss', charge_to_customer: chargeSuggestion(line) }
-        : EMPTY_FORM,
-    );
+    setForm(isLostLine ? { ...EMPTY_FORM, severity: 'Total Loss' } : EMPTY_FORM);
 
     if (!viewMode) return undefined;
 
@@ -106,19 +114,10 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
 
   function updateField(key, value) {
     setForm((prev) => ({ ...prev, [key]: value }));
-    if (key === 'charge_to_customer') setChargeTouched(true);
   }
 
-  // Elevating a Damaged line's severity to Total Loss carries the same
-  // replacement-cost anchor as a Lost line — prefill it the same way,
-  // unless staff already hand-typed a charge.
   function updateSeverity(value) {
-    setForm((prev) => ({
-      ...prev,
-      severity: value,
-      charge_to_customer:
-        value === 'Total Loss' && !chargeTouched ? chargeSuggestion(line) : prev.charge_to_customer,
-    }));
+    setForm((prev) => ({ ...prev, severity: value }));
   }
 
   async function handleSubmit(event) {
@@ -129,6 +128,14 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
       setFormError('Severity and description are required.');
       return;
     }
+    if (!isPriced && form.charge_to_customer === '') {
+      setFormError('This unit has no replacement cost on file — enter the charge to the customer manually.');
+      return;
+    }
+    if (isPriced && isAdmin && form.overrideEnabled && form.charge_override === '') {
+      setFormError('Enter an override amount, or turn off the override to use the computed charge.');
+      return;
+    }
 
     const body = {
       rental_item_id: line.rental_item_id,
@@ -136,7 +143,18 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
       description: form.description.trim(),
     };
     if (form.repair_cost !== '') body.repair_cost = Number(form.repair_cost);
-    if (form.charge_to_customer !== '') body.charge_to_customer = Number(form.charge_to_customer);
+    // charge_to_customer/charge_override — see damage.service.js's create():
+    // a priced unit computes the charge server-side and rejects a plain
+    // charge_to_customer outright; only an admin's charge_override may
+    // replace it. An unpriced unit has nothing to compute from, so
+    // charge_to_customer is the only field that ever applies there.
+    if (isPriced) {
+      if (isAdmin && form.overrideEnabled && form.charge_override !== '') {
+        body.charge_override = Number(form.charge_override);
+      }
+    } else if (form.charge_to_customer !== '') {
+      body.charge_to_customer = Number(form.charge_to_customer);
+    }
     if (form.spawnMaintenance) body.spawnMaintenance = true;
 
     setSubmitting(true);
@@ -257,14 +275,60 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
             disabled={submitting}
           />
         </Field>
-        <Field label="Charge to customer">
-          <MoneyInput
-            value={form.charge_to_customer}
-            onChange={(e) => updateField('charge_to_customer', e.target.value)}
-            placeholder="0.00"
-            disabled={submitting}
-          />
-        </Field>
+
+        {isPriced ? (
+          <div className="flex flex-col gap-2">
+            <Field label="Charge to customer">
+              <div className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-900">
+                {form.severity ? formatMoney(computedCharge) : '—'}
+              </div>
+            </Field>
+            <p className="text-xs text-gray-500">
+              {form.severity
+                ? `${form.severity} — ${tierPercent}% of ${formatMoney(replacementCost)} replacement cost`
+                : 'Select a severity to compute the charge.'}
+            </p>
+            {isAdmin && (
+              <div className="flex flex-col gap-2 rounded-md border border-gray-200 p-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={form.overrideEnabled}
+                    onChange={(e) => updateField('overrideEnabled', e.target.checked)}
+                    disabled={submitting}
+                    className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
+                  />
+                  Override computed charge (admin)
+                </label>
+                {form.overrideEnabled && (
+                  <Field label="Override amount">
+                    <MoneyInput
+                      value={form.charge_override}
+                      onChange={(e) => updateField('charge_override', e.target.value)}
+                      placeholder="0.00"
+                      disabled={submitting}
+                    />
+                  </Field>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <Field label="Charge to customer" required>
+              <MoneyInput
+                value={form.charge_to_customer}
+                onChange={(e) => updateField('charge_to_customer', e.target.value)}
+                placeholder="0.00"
+                disabled={submitting}
+              />
+            </Field>
+            <p className="text-xs text-gray-500">
+              This unit has no replacement cost on file, so the charge can&apos;t be computed automatically —
+              enter it manually.
+            </p>
+          </div>
+        )}
       </div>
 
       {isLostLine ? (

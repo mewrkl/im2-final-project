@@ -1,12 +1,11 @@
 // Hardcoded Terms & Conditions copy, shared by the sidebar footer entry and
 // the checkout wizard's step-4 disclosure.
 //
-// DAMAGE_TIERS is the single source of truth for the damage-severity
-// percentages: the prose below renders from it rather than retyping the
-// numbers, so this stays the one place they are declared once the charge is
-// computed from them rather than typed in by staff. Today the charge is still
-// entered manually, so these percentages state shop policy that the code does
-// not yet enforce — keep that in mind before citing this file as behavior.
+// DAMAGE_TIERS is this client's copy of the damage-severity percentages: the
+// prose below renders from it rather than retyping the numbers. The server
+// enforces the same numbers from its own copy, server/src/shared/damageTiers.js
+// (ADR-0019) — the two packages can't share a module, so keep them in step by
+// hand if a rate ever changes.
 import { formatMoney } from '../lib/format.js';
 
 export const DAMAGE_TIERS = [

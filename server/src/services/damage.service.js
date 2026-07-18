@@ -6,6 +6,7 @@ import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { positiveInt, boolean, MONEY_MAX } from '../shared/validate.js';
+import { computeDamageCharge } from '../shared/damageTiers.js';
 
 const MAX_DESCRIPTION_LENGTH = 500;
 
@@ -58,6 +59,11 @@ function nonNegativeMoney(value, field) {
  * string — rejected here rather than silently falling through to "list
  * all" (Number(['6']) would otherwise coerce a single-element array).
  */
+/** True when a field was actually supplied (mirrors the inline checks already used for spawnMaintenance/resolution-style flags). */
+function hasField(value) {
+  return value !== undefined && value !== null && value !== '';
+}
+
 function optionalRentalItemFilter(value) {
   if (value === undefined) {
     return null;
@@ -97,7 +103,19 @@ export async function create(sessionUser, payload = {}) {
   const severity = severityEnum(payload.severity);
   const description = requiredDescription(payload.description);
   const repairCost = nonNegativeMoney(payload.repair_cost, 'repair_cost');
-  const chargeToCustomer = nonNegativeMoney(payload.charge_to_customer, 'charge_to_customer');
+  // Cheap shape validation only, up front, so a malformed value 422s
+  // immediately like every other field here (mirrors repair_cost) instead of
+  // waiting on a DB round trip. *Whether* either field may be supplied at all
+  // (business rule, not shape) depends on the unit's DB-read replacement_cost
+  // and the session's role — neither known yet here — so that decision is
+  // made inside the transaction below; the values themselves are re-read
+  // there once it's known which one actually applies.
+  if (hasField(payload.charge_to_customer)) {
+    nonNegativeMoney(payload.charge_to_customer, 'charge_to_customer');
+  }
+  if (hasField(payload.charge_override)) {
+    nonNegativeMoney(payload.charge_override, 'charge_override');
+  }
 
   let spawnMaintenance = false;
   if (payload.spawnMaintenance !== undefined && payload.spawnMaintenance !== null && payload.spawnMaintenance !== '') {
@@ -152,17 +170,62 @@ export async function create(sessionUser, payload = {}) {
       throw new AppError(409, 'This line already has a damage assessment');
     }
 
-    // Both a maintenance booking and a Total Loss write-off turn on the unit's
-    // current state, so lock it once for either.
-    let unit = null;
-    if (spawnMaintenance || severity === 'Total Loss') {
-      [unit] = await inventoryDb.lockByIds(conn, [line.inventory_id]);
-      if (!unit) {
-        throw new AppError(404, 'Unit not found');
+    // The charge is computed from this unit's replacement_cost, so
+    // it is locked on every assessment now, not only the spawn/Total-Loss
+    // paths that mutate its availability — same row, same position in the
+    // lock order (Rental_Items -> Inventory), just read unconditionally.
+    const [unit] = await inventoryDb.lockByIds(conn, [line.inventory_id]);
+    if (!unit) {
+      throw new AppError(404, 'Unit not found');
+    }
+    // Only the branches that actually move the unit (retire it, or send it to
+    // maintenance) need to refuse a re-rented unit — an assessment that just
+    // records a charge does not touch availability, so it is unaffected by a
+    // concurrent re-rental. Guard left exactly where it was.
+    if ((spawnMaintenance || severity === 'Total Loss') && unit.availability === 'Rented Out') {
+      throw new AppError(409, 'Unit is Rented Out — it was re-rented before this damage was recorded');
+    }
+
+    // Charge to the customer: a percentage of replacement_cost (ADR-0019),
+    // never a client-sent amount on a priced unit.
+    //   - Priced unit (replacement_cost > 0): charge_to_customer is computed
+    //     here and must NOT be supplied by the caller. An Administrator may
+    //     supply charge_override to replace the computed figure; Staff may not.
+    //   - Unpriced unit (replacement_cost = 0): nothing to compute from, so a
+    //     manual charge_to_customer is required from anyone.
+    const replacementCost = Number(unit.replacement_cost);
+    const priced = replacementCost > 0;
+    let chargeToCustomer;
+    if (priced) {
+      if (hasField(payload.charge_to_customer)) {
+        throw new AppError(
+          422,
+          'charge_to_customer must not be supplied for a priced unit — the charge is computed automatically from replacement cost; an administrator may supply charge_override to change it'
+        );
       }
-      if (unit.availability === 'Rented Out') {
-        throw new AppError(409, 'Unit is Rented Out — it was re-rented before this damage was recorded');
+      const computed = computeDamageCharge(replacementCost, severity);
+      if (hasField(payload.charge_override)) {
+        if (sessionUser.role !== 'Administrator') {
+          throw new AppError(400, 'charge_override may only be supplied by an administrator');
+        }
+        chargeToCustomer = nonNegativeMoney(payload.charge_override, 'charge_override');
+      } else {
+        chargeToCustomer = computed;
       }
+    } else {
+      if (hasField(payload.charge_override)) {
+        throw new AppError(
+          422,
+          'charge_override is not applicable to an unpriced unit (replacement_cost is 0.00) — supply charge_to_customer instead'
+        );
+      }
+      if (!hasField(payload.charge_to_customer)) {
+        throw new AppError(
+          422,
+          'charge_to_customer is required — this unit has no replacement_cost on file, so the charge cannot be computed automatically'
+        );
+      }
+      chargeToCustomer = nonNegativeMoney(payload.charge_to_customer, 'charge_to_customer');
     }
 
     if (spawnMaintenance) {

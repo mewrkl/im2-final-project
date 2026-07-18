@@ -6,11 +6,36 @@ import pool from '../src/db/pool.js';
 import sessionStore from '../src/shared/sessionStore.js';
 
 let agent;
+let staff;
 
 // Dedicated Available units, inserted directly (not via the seed) so this
 // file never touches the units rentals.test.js/maintenance.test.js checks
 // out — vitest runs test files in parallel against the same live DB.
 const UNIT_IDS = {};
+
+// replacement_cost per unit (ADR-0019). Most units share the plain
+// 2500.00 used before this slice; a few need a specific figure for their test:
+// `unpriced` (0 -> manual charge required), `roundcost` (a figure that does
+// NOT divide evenly by any tier, to prove 2dp rounding).
+const UNIT_COSTS = {
+  nonspawn: 2500,
+  spawn: 2500,
+  rentedout: 2500,
+  lost: 2500,
+  stillout: 2500,
+  good: 2500,
+  lostwrongseverity: 2500,
+  totallossdamaged: 2500,
+  totallossspawn: 2500,
+  settled: 2500,
+  moderate: 2500,
+  strayfield: 2500,
+  staffoverride: 2500,
+  adminoverride: 2500,
+  e2e: 2500,
+  roundcost: 10.01,
+  unpriced: 0,
+};
 
 const createdMaintenanceIds = [];
 const createdAssessmentIds = [];
@@ -35,23 +60,16 @@ beforeAll(async () => {
   const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
   expect(res.status).toBe(200);
 
-  const names = [
-    'nonspawn',
-    'spawn',
-    'rentedout',
-    'lost',
-    'stillout',
-    'good',
-    'lostwrongseverity',
-    'totallossdamaged',
-    'totallossspawn',
-    'settled',
-  ];
-  for (const name of names) {
+  // Staff session (role gate: only an Administrator may send charge_override).
+  staff = request.agent(app);
+  const staffRes = await staff.post('/api/auth/login').send({ username: 'jcruz', password: 'staff123' });
+  expect(staffRes.status).toBe(200);
+
+  for (const [name, cost] of Object.entries(UNIT_COSTS)) {
     const [result] = await pool.query(
       `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
-       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, 500.00, 2500.00, '2026-01-01')`,
-      [`DAMAGE-TEST-${name}-${Date.now()}`]
+       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, 500.00, ?, '2026-01-01')`,
+      [`DAMAGE-TEST-${name}-${Date.now()}`, cost]
     );
     UNIT_IDS[name] = result.insertId;
   }
@@ -150,7 +168,9 @@ describe('POST /api/damage', () => {
     createdAssessmentIds.push(res.body.assessment_id);
     expect(res.body.assessed_by).toBe(1); // admin's session staff_id
     expect(res.body.repair_cost).toBe('0.00');
-    expect(res.body.charge_to_customer).toBe('0.00');
+    // Computed, not defaulted: Minor is 10% of this unit's 2500.00
+    // replacement_cost (ADR-0019) — no charge_to_customer was sent.
+    expect(res.body.charge_to_customer).toBe('250.00');
     expect(res.body.maintenance_id).toBeNull();
     expect(await unitAvailability(UNIT_IDS.nonspawn)).toBe('Available');
   });
@@ -158,17 +178,20 @@ describe('POST /api/damage', () => {
   it('spawn on a fresh returned-Damaged line (unit Available) -> 201; assessment + Corrective log linked + unit Under Maintenance', async () => {
     const { rentalItemId } = await freshReturnedLine('spawn', 'Damaged');
 
+    // No charge_to_customer — this unit is priced, so sending it would 422
+    // (covered separately below); the charge computes to Severe's 60% of
+    // 2500.00 on its own.
     const res = await agent.post('/api/damage').send({
       rental_item_id: rentalItemId,
       severity: 'Severe',
       description: 'Cracked housing, needs part replacement',
       repair_cost: 1200,
-      charge_to_customer: 600,
       spawnMaintenance: true,
     });
 
     expect(res.status).toBe(201);
     createdAssessmentIds.push(res.body.assessment_id);
+    expect(res.body.charge_to_customer).toBe('1500.00');
     expect(res.body.maintenance_id).toBeTruthy();
     createdMaintenanceIds.push(res.body.maintenance_id);
     expect(res.body.maintenance_status).toBe('Scheduled');
@@ -253,14 +276,16 @@ describe('POST /api/damage', () => {
     ]);
     expect(rows[0].n).toBe(0);
 
+    // No charge_to_customer — Total Loss computes to this unit's full
+    // 2500.00 replacement_cost (the 100% tier) on its own.
     const nonSpawn = await agent.post('/api/damage').send({
       rental_item_id: rentalItemId,
       severity: 'Total Loss',
       description: 'Unit lost by customer',
-      charge_to_customer: 5000,
     });
     expect(nonSpawn.status).toBe(201);
     createdAssessmentIds.push(nonSpawn.body.assessment_id);
+    expect(nonSpawn.body.charge_to_customer).toBe('2500.00');
     expect(nonSpawn.body.maintenance_id).toBeNull();
     expect(await unitAvailability(UNIT_IDS.lost)).toBe('Retired');
   });
@@ -293,10 +318,10 @@ describe('POST /api/damage', () => {
       rental_item_id: rentalItemId,
       severity: 'Total Loss',
       description: 'Water damage through the mount; beyond economical repair',
-      charge_to_customer: 2500,
     });
     expect(res.status).toBe(201);
     createdAssessmentIds.push(res.body.assessment_id);
+    expect(res.body.charge_to_customer).toBe('2500.00');
     expect(await unitAvailability(UNIT_IDS.totallossdamaged)).toBe('Retired');
   });
 
@@ -327,28 +352,30 @@ describe('POST /api/damage', () => {
 
     // The widened unassessed-chargeable-line gate (deposits.service.js) now
     // blocks resolution of a Damaged line with no assessment on file, so this
-    // line has to be priced (at 0 charge, so Full Refund itself is not
-    // blocked by the separate "charges must be honoured" rule) before the
-    // deposit can be resolved at all.
+    // line has to be priced before the deposit can be resolved at all. This
+    // unit is priced (replacement_cost 2500.00), so the charge computes
+    // automatically (Minor -> 250.00, ADR-0019) — no charge_to_customer to
+    // send, and it is no longer 0, so the deposit resolves as a Partial
+    // Refund rather than a Full Refund (which would refuse to honour a
+    // nonzero charge).
     const firstAssessment = await agent.post('/api/damage').send({
       rental_item_id: rentalItemId,
       severity: 'Minor',
-      description: 'Priced at checkout-side inspection, no charge to the customer',
-      charge_to_customer: 0,
+      description: 'Priced at checkout-side inspection',
     });
     expect(firstAssessment.status).toBe(201);
     createdAssessmentIds.push(firstAssessment.body.assessment_id);
+    expect(firstAssessment.body.charge_to_customer).toBe('250.00');
 
     const resolve = await agent
       .post(`/api/deposits/${(await depositIdFor(rentalId))}/resolve`)
-      .send({ status: 'Full Refund', method: 'Cash' });
+      .send({ status: 'Partial Refund', refund_amount: 100, method: 'Cash' });
     expect(resolve.status).toBe(200);
 
     const res = await agent.post('/api/damage').send({
       rental_item_id: rentalItemId,
       severity: 'Minor',
       description: 'Scuff noticed after the money was already handed back',
-      charge_to_customer: 250,
     });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/already settled/i);
@@ -357,6 +384,157 @@ describe('POST /api/damage', () => {
       rentalItemId,
     ]);
     expect(rows[0].n).toBe(1);
+  });
+
+  describe('computed damage/loss charge (ADR-0019)', () => {
+    it('Moderate tier: exact 30% of a 2500.00 replacement cost -> 750.00', async () => {
+      const { rentalItemId } = await freshReturnedLine('moderate', 'Damaged');
+
+      const res = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Moderate',
+        description: 'Bent mount, still usable but weakened',
+      });
+      expect(res.status).toBe(201);
+      createdAssessmentIds.push(res.body.assessment_id);
+      expect(res.body.charge_to_customer).toBe('750.00');
+    });
+
+    it('rounds to 2dp on a cost that does not divide evenly: Severe 60% of 10.01 -> 6.01, not 6.006 or 6.00', async () => {
+      const { rentalItemId } = await freshReturnedLine('roundcost', 'Damaged');
+
+      const res = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Severe',
+        description: 'Rounding check on a replacement cost that does not divide evenly',
+      });
+      expect(res.status).toBe(201);
+      createdAssessmentIds.push(res.body.assessment_id);
+      expect(res.body.charge_to_customer).toBe('6.01');
+    });
+
+    it('charge_to_customer sent on a priced unit -> 422, nothing written (the charge is computed, not accepted)', async () => {
+      const { rentalItemId } = await freshReturnedLine('strayfield', 'Damaged');
+
+      const res = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Minor',
+        description: 'Attempt to override the computed charge as a plain field',
+        charge_to_customer: 1,
+      });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatch(/charge_to_customer must not be supplied/i);
+
+      const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+        rentalItemId,
+      ]);
+      expect(rows[0].n).toBe(0);
+    });
+
+    it('Staff sending charge_override on a priced unit -> 400, nothing written', async () => {
+      const { rentalItemId } = await freshReturnedLine('staffoverride', 'Damaged');
+
+      const res = await staff.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Minor',
+        description: 'Staff attempts an override',
+        charge_override: 1,
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/administrator/i);
+
+      const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+        rentalItemId,
+      ]);
+      expect(rows[0].n).toBe(0);
+    });
+
+    it('Administrator charge_override on a priced unit -> 201, stored in place of the computed figure', async () => {
+      const { rentalItemId } = await freshReturnedLine('adminoverride', 'Damaged');
+
+      // Computed Minor charge would be 250.00 (10% of 2500.00); the override
+      // replaces it with a deliberately different figure to prove it actually
+      // took effect rather than the computed value slipping through.
+      const res = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Minor',
+        description: 'Admin overrides the computed charge',
+        charge_override: 999.99,
+      });
+      expect(res.status).toBe(201);
+      createdAssessmentIds.push(res.body.assessment_id);
+      expect(res.body.charge_to_customer).toBe('999.99');
+    });
+
+    it('unpriced unit (replacement_cost 0.00): charge_to_customer is required -> 422 if absent, 201 if supplied', async () => {
+      const { rentalItemId } = await freshReturnedLine('unpriced', 'Damaged');
+
+      const missing = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Minor',
+        description: 'No replacement cost on file, no manual charge either',
+      });
+      expect(missing.status).toBe(422);
+      expect(missing.body.error).toMatch(/charge_to_customer is required/i);
+
+      const [rows] = await pool.query('SELECT COUNT(*) AS n FROM Damage_Assessments WHERE rental_item_id = ?', [
+        rentalItemId,
+      ]);
+      expect(rows[0].n).toBe(0);
+
+      const supplied = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Minor',
+        description: 'No replacement cost on file, priced manually instead',
+        charge_to_customer: 80,
+      });
+      expect(supplied.status).toBe(201);
+      createdAssessmentIds.push(supplied.body.assessment_id);
+      expect(supplied.body.charge_to_customer).toBe('80.00');
+    });
+
+    it('charge_override on an unpriced unit -> 422 (nothing to override)', async () => {
+      const checkout = await checkoutFresh(UNIT_IDS.unpriced);
+      const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
+        checkout.rental_id,
+      ]);
+      await returnLine(checkout.rental_id, lineRows[0].rental_item_id, 'Damaged');
+
+      const res = await agent.post('/api/damage').send({
+        rental_item_id: lineRows[0].rental_item_id,
+        severity: 'Minor',
+        description: 'Override attempted where there is nothing computed to override',
+        charge_override: 50,
+      });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatch(/not applicable to an unpriced unit/i);
+    });
+
+    it('deposit settlement nets a computed damage charge correctly end to end', async () => {
+      const { rentalId, rentalItemId } = await freshReturnedLine('e2e', 'Damaged');
+
+      const assess = await agent.post('/api/damage').send({
+        rental_item_id: rentalItemId,
+        severity: 'Moderate',
+        description: 'End-to-end computed-charge settlement check',
+      });
+      expect(assess.status).toBe(201);
+      createdAssessmentIds.push(assess.body.assessment_id);
+      expect(assess.body.charge_to_customer).toBe('750.00'); // 30% of 2500.00
+
+      const depositId = await depositIdFor(rentalId);
+      const suggestion = await agent.get(`/api/deposits/${depositId}/suggestion`);
+      expect(suggestion.status).toBe(200);
+      expect(suggestion.body.damage_charges).toBe('750.00');
+      // Deposit is 500.00, less than the 750.00 charge — fully absorbed, and
+      // 250.00 is left uncovered.
+      expect(suggestion.body.suggested_refund).toBe('0.00');
+      expect(suggestion.body.uncovered).toBe('250.00');
+
+      const resolve = await agent.post(`/api/deposits/${depositId}/resolve`).send({ status: 'Forfeited' });
+      expect(resolve.status).toBe(200);
+      expect(resolve.body.uncovered_amount).toBe('250.00');
+    });
   });
 
   describe('validation', () => {
