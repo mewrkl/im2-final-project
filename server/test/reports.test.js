@@ -113,6 +113,7 @@ const ENDPOINTS = [
   '/api/reports/deposit-summary',
   '/api/reports/maintenance-cost',
   '/api/reports/penalty-collection',
+  '/api/reports/revenue-by-day',
 ];
 
 describe('RBAC', () => {
@@ -188,7 +189,7 @@ describe('validation', () => {
     }
   });
 
-  it('missing start -> 400 on the other four endpoints too', async () => {
+  it('missing start -> 400 on the other five endpoints too', async () => {
     const others = ENDPOINTS.filter((p) => p !== '/api/reports/rental-history');
     const results = await Promise.all(others.map((path) => admin.get(`${path}?end=${SEED_END}`)));
     for (const res of results) {
@@ -217,6 +218,16 @@ describe('shape', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.detail)).toBe(true);
     expect(Array.isArray(res.body.rollup)).toBe(true);
+  });
+
+  it('revenue-by-day -> a plain array of {day, revenue} rows', async () => {
+    const res = await admin.get(`/api/reports/revenue-by-day?start=${SEED_START}&end=${SEED_END}`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    for (const row of res.body) {
+      expect(row.day).toBeTruthy();
+      expect(Number(row.revenue)).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -330,6 +341,35 @@ describe('inclusive end date boundary (rental A, rental_date = 2020-04-15)', () 
     const dayBefore = await admin.get(`/api/reports/rental-history?start=${FIXTURE_START}&end=2020-04-14`);
     expect(dayBefore.status).toBe(200);
     expect(dayBefore.body.some((r) => r.rental_id === rentalIds.A)).toBe(false);
+  });
+});
+
+describe('revenue-by-day (rental A, rental_date = 2020-04-15)', () => {
+  it('the fixture window includes rental A\'s day with a positive revenue figure', async () => {
+    const res = await admin.get(`/api/reports/revenue-by-day?start=${FIXTURE_START}&end=${FIXTURE_END}`);
+    expect(res.status).toBe(200);
+    const day = res.body.find((r) => r.day === '2020-04-15');
+    expect(day).toBeTruthy();
+    expect(Number(day.revenue)).toBeGreaterThan(0);
+  });
+
+  it('end = D includes it; end = D-1 excludes it (inclusive end date boundary)', async () => {
+    const onDay = await admin.get(`/api/reports/revenue-by-day?start=${FIXTURE_START}&end=2020-04-15`);
+    expect(onDay.status).toBe(200);
+    expect(onDay.body.some((r) => r.day === '2020-04-15')).toBe(true);
+
+    const dayBefore = await admin.get(`/api/reports/revenue-by-day?start=${FIXTURE_START}&end=2020-04-14`);
+    expect(dayBefore.status).toBe(200);
+    expect(dayBefore.body.some((r) => r.day === '2020-04-15')).toBe(false);
+  });
+
+  it('a range that excludes rental A entirely comes back with no matching day', async () => {
+    // Rental B is dated 2020-04-05 — a range starting the day after it and
+    // ending the day before rental A's date captures neither fixture.
+    const res = await admin.get(`/api/reports/revenue-by-day?start=2020-04-06&end=2020-04-14`);
+    expect(res.status).toBe(200);
+    expect(res.body.some((r) => r.day === '2020-04-15')).toBe(false);
+    expect(res.body.some((r) => r.day === '2020-04-05')).toBe(false);
   });
 });
 

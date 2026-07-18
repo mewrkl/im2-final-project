@@ -33,3 +33,7 @@ export function maintenanceCost({ start, end } = {}) {
 export function penaltyCollection({ start, end } = {}) {
   return apiFetch(`/reports/penalty-collection?${buildQuery({ start, end })}`);
 }
+
+export function revenueByDay({ start, end } = {}) {
+  return apiFetch(`/reports/revenue-by-day?${buildQuery({ start, end })}`);
+}

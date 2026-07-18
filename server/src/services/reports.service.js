@@ -67,4 +67,9 @@ export async function penaltyCollection(query) {
   return { detail, rollup };
 }
 
-export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection };
+export async function revenueByDay(query) {
+  const { start, end } = parseRange(query);
+  return reportsDb.revenueByDay(pool, { start, end });
+}
+
+export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection, revenueByDay };

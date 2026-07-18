@@ -25,4 +25,9 @@ export async function penaltyCollection(req, res) {
   res.status(200).json(result);
 }
 
-export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection };
+export async function revenueByDay(req, res) {
+  const rows = await reportsService.revenueByDay(req.query);
+  res.status(200).json(rows);
+}
+
+export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection, revenueByDay };

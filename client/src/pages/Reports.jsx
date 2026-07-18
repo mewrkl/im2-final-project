@@ -7,6 +7,7 @@ import {
   depositSummary,
   maintenanceCost,
   penaltyCollection,
+  revenueByDay,
 } from '../api/reports.js';
 import { listCustomers } from '../api/customers.js';
 import { listCategories } from '../api/categories.js';
@@ -35,6 +36,7 @@ const TABS = [
   { key: 'deposits', label: 'Deposit Summary' },
   { key: 'maintenance', label: 'Maintenance Cost' },
   { key: 'penalties', label: 'Penalty Collection' },
+  { key: 'revenue', label: 'Revenue' },
 ];
 
 const FETCHERS = {
@@ -43,6 +45,7 @@ const FETCHERS = {
   deposits: ({ start, end }) => depositSummary({ start, end }),
   maintenance: ({ start, end }) => maintenanceCost({ start, end }),
   penalties: ({ start, end }) => penaltyCollection({ start, end }),
+  revenue: ({ start, end }) => revenueByDay({ start, end }),
 };
 
 function localIsoDate(date) {
@@ -61,6 +64,30 @@ export function defaultDateRange() {
   const start = new Date();
   start.setDate(start.getDate() - 90);
   return { start: localIsoDate(start), end: localIsoDate(end) };
+}
+
+// Parses a 'YYYY-MM-DD' string into a LOCAL-calendar Date (never
+// `new Date(iso)` — that parses as UTC midnight and, for a viewer west of
+// UTC, would land on the wrong calendar day). Mirrors localIsoDate's inverse.
+function parseIsoLocal(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+// The server only returns days that actually had revenue — fills every other
+// day in the applied [start, end] range with zero so the chart shows the
+// real span the user picked instead of a sparse, misleadingly-short one.
+function fillDateRange(rows, start, end) {
+  const byDay = new Map(rows.map((row) => [row.day, Number(row.revenue)]));
+  const days = [];
+  const cursor = parseIsoLocal(start);
+  const endDate = parseIsoLocal(end);
+  while (cursor <= endDate) {
+    const iso = localIsoDate(cursor);
+    days.push({ day: iso, revenue: byDay.get(iso) ?? 0 });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return days;
 }
 
 function dash(value) {
@@ -100,7 +127,25 @@ function ChartTooltip({ active, payload, label, valueLabel }) {
 // and a compact table (screen-hidden, print-only) stands in for it on paper;
 // the two together mean the per-category rollup is guaranteed to appear on
 // both the screen and the printed page, just in different forms.
-function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
+// xTickFormatter/tickInterval/angle/xAxisHeight/xHeader/xCellFormatter all
+// default to this component's original category-axis behavior (every label,
+// angled -30°, headed "Category") so the two existing callers (Revenue per
+// category, Cost per category) are untouched. Revenue's daily view overrides
+// them the same way Dashboard.jsx's own revenue chart already thins ticks —
+// same formula, so the two charts read as one system.
+function CategoryBarChart({
+  title,
+  data,
+  xKey,
+  yKey,
+  valueLabel,
+  xTickFormatter,
+  tickInterval = 0,
+  angle = -30,
+  xAxisHeight = 48,
+  xHeader = 'Category',
+  xCellFormatter = (v) => v,
+}) {
   const chartData = data.map((row) => ({ ...row, [yKey]: Number(row[yKey]) }));
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card print:border-none print:p-0 print:shadow-none">
@@ -114,10 +159,11 @@ function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
               tickLine={false}
               axisLine={{ stroke: '#e2e8f0' }}
               tick={{ fontSize: 12, fill: '#64748b' }}
-              interval={0}
-              angle={-30}
-              textAnchor="end"
-              height={48}
+              tickFormatter={xTickFormatter}
+              interval={tickInterval}
+              angle={angle}
+              textAnchor={angle === 0 ? 'middle' : 'end'}
+              height={xAxisHeight}
             />
             <YAxis
               tickLine={false}
@@ -134,14 +180,14 @@ function CategoryBarChart({ title, data, xKey, yKey, valueLabel }) {
       <table className="hidden w-full border-collapse text-sm print:table">
         <thead>
           <tr className="border-b-2 border-gray-300 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-            <th className="py-1 pr-2">Category</th>
+            <th className="py-1 pr-2">{xHeader}</th>
             <th className="py-1 pl-2 text-right">{valueLabel}</th>
           </tr>
         </thead>
         <tbody>
           {data.map((row) => (
             <tr key={row[xKey]} className="border-b border-gray-100">
-              <td className="py-1 pr-2">{row[xKey]}</td>
+              <td className="py-1 pr-2">{xCellFormatter(row[xKey])}</td>
               <td className="py-1 pl-2 text-right">{formatMoney(row[yKey])}</td>
             </tr>
           ))}
@@ -391,6 +437,36 @@ function PenaltyCollectionView({ data }) {
   );
 }
 
+const REVENUE_COLUMNS = [
+  { key: 'day', header: 'Day', width: COL.date, render: (row) => formatDate(row.day) },
+  { key: 'revenue', header: 'Revenue', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.revenue} /> },
+];
+
+// The chart zero-fills the whole applied range (so a quiet week reads as a
+// flat line, not a missing one); the table below it lists days-with-data
+// only — the server's rows are already exactly that set, no filtering here.
+function RevenueView({ rows, start, end }) {
+  const days = useMemo(() => fillDateRange(rows, start, end), [rows, start, end]);
+  return (
+    <div className="flex flex-col gap-5">
+      <CategoryBarChart
+        title="Daily revenue"
+        data={days}
+        xKey="day"
+        yKey="revenue"
+        valueLabel="Revenue"
+        xHeader="Day"
+        xCellFormatter={(v) => formatDate(v)}
+        xTickFormatter={(v) => formatDate(v).replace(/, \d{4}$/, '')}
+        tickInterval={Math.max(0, Math.ceil(days.length / 6) - 1)}
+        angle={0}
+        xAxisHeight={32}
+      />
+      <PaginatedTable columns={REVENUE_COLUMNS} rows={rows} rowKey="day" emptyMessage="No revenue in this range." />
+    </div>
+  );
+}
+
 // Per-tab CSV export spec: which columns and which slice of the tab's
 // response shape (plain array vs. {perUnit,perCategory} vs. {detail,rollup})
 // counts as its "primary" dataset. Penalties exports the detail rows only —
@@ -401,6 +477,7 @@ const EXPORT_CONFIG = {
   deposits: { columns: DEPOSIT_COLUMNS, getRows: (data) => data },
   maintenance: { columns: MAINTENANCE_COLUMNS, getRows: (data) => data.perUnit },
   penalties: { columns: PENALTY_DETAIL_COLUMNS, getRows: (data) => data.detail },
+  revenue: { columns: REVENUE_COLUMNS, getRows: (data) => data },
 };
 
 export default function Reports() {
@@ -675,6 +752,7 @@ export default function Reports() {
             {tab === 'deposits' && <DepositSummaryView rows={data} />}
             {tab === 'maintenance' && <MaintenanceCostView data={data} />}
             {tab === 'penalties' && <PenaltyCollectionView data={data} />}
+            {tab === 'revenue' && <RevenueView rows={data} start={applied.start} end={applied.end} />}
           </div>
         )
       )}

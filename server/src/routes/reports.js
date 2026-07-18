@@ -14,5 +14,6 @@ router.get('/equipment-utilization', asyncHandler(reportsController.equipmentUti
 router.get('/deposit-summary', asyncHandler(reportsController.depositSummary));
 router.get('/maintenance-cost', asyncHandler(reportsController.maintenanceCost));
 router.get('/penalty-collection', asyncHandler(reportsController.penaltyCollection));
+router.get('/revenue-by-day', asyncHandler(reportsController.revenueByDay));
 
 export default router;

@@ -224,6 +224,30 @@ export async function penaltyRollup(executor, { start, end }) {
   return rows;
 }
 
+/**
+ * Report 6 (Revenue by day) — same date-boundary idiom as every twin above
+ * (`>= ?` / `< DATE_ADD(?, INTERVAL 1 DAY)`, inclusive end) and the same
+ * no-status-filter semantics as the utilization twins: a Cancelled rental
+ * never went out (deposits.service's RESOLVABLE_RENTAL_STATUSES comment), so
+ * it structurally has no Rental_Items rows — nothing to exclude, the join
+ * already excludes it by construction. Only days with at least one line item
+ * come back; the client fills the zero days on its own local calendar, same
+ * contract as dashboard.js's revenueLast30Days.
+ */
+export async function revenueByDay(executor, { start, end }) {
+  const [rows] = await executor.query(
+    `SELECT DATE(r.rental_date) AS day, SUM(ri.line_subtotal) AS revenue
+       FROM Rentals r
+       JOIN Rental_Items ri ON ri.rental_id = r.rental_id
+      WHERE r.rental_date >= ?
+        AND r.rental_date <  DATE_ADD(?, INTERVAL 1 DAY)
+      GROUP BY DATE(r.rental_date)
+      ORDER BY day`,
+    [start, end]
+  );
+  return rows;
+}
+
 export default {
   rentalHistory,
   utilizationPerUnit,
@@ -233,4 +257,5 @@ export default {
   maintenanceCostPerCategory,
   penaltyDetail,
   penaltyRollup,
+  revenueByDay,
 };

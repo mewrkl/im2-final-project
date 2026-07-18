@@ -28,6 +28,7 @@ vi.mock('../api/reports.js', () => ({
   depositSummary: vi.fn(),
   maintenanceCost: vi.fn(),
   penaltyCollection: vi.fn(),
+  revenueByDay: vi.fn(),
 }));
 
 vi.mock('../api/customers.js', () => ({ listCustomers: vi.fn() }));
@@ -131,6 +132,13 @@ const MANY_PENALTY_DATA = {
   })),
 };
 
+// Two days-with-data out of a wider applied range — the chart zero-fills the
+// rest of the range, the table lists only these two.
+const REVENUE_ROWS = [
+  { day: '2026-06-01', revenue: '1400.00' },
+  { day: '2026-06-03', revenue: '2600.00' },
+];
+
 function renderPage(initialEntries = ['/reports']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
@@ -165,6 +173,7 @@ describe('Reports page', () => {
     reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
     reportsApi.maintenanceCost.mockResolvedValue(MAINTENANCE_DATA);
     reportsApi.penaltyCollection.mockResolvedValue(PENALTY_DATA);
+    reportsApi.revenueByDay.mockResolvedValue(REVENUE_ROWS);
     customersApi.listCustomers.mockResolvedValue({
       rows: [{ customer_id: 5, first_name: 'Jane', last_name: 'Doe' }],
       total: 1,
@@ -285,6 +294,23 @@ describe('Reports page', () => {
     expect(screen.getByText('Charged to deposit')).toBeInTheDocument();
   });
 
+  it('renders the Revenue tab: chart zero-fills the applied range and the table lists only days with data', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-03']);
+
+    await waitFor(() =>
+      expect(reportsApi.revenueByDay).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-03' }),
+    );
+    void user;
+
+    // Table lists only the two days-with-data rows the fetcher returned —
+    // 2026-06-02 (zero revenue) never appears as a table row. MoneyCell
+    // renders the ₱ and the digits as separate spans, so match the digits.
+    expect(await screen.findByText('1,400.00')).toBeInTheDocument();
+    expect(screen.getByText('2,600.00')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Revenue' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('a rejected fetch shows the error banner while the filter bar stays present', async () => {
     reportsApi.rentalHistory.mockRejectedValue(new Error('boom'));
     renderPage();
@@ -400,6 +426,12 @@ function isOffPage(text) {
   return rowOf(text).className.split(/\s+/).includes('hidden');
 }
 
+// 25 days-with-data — enough to spill past the 10/page default.
+const MANY_REVENUE_ROWS = Array.from({ length: 25 }, (_, i) => ({
+  day: `2026-06-${String(i + 1).padStart(2, '0')}`,
+  revenue: '100.00',
+}));
+
 describe('Reports pagination', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -409,6 +441,7 @@ describe('Reports pagination', () => {
     reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
     reportsApi.maintenanceCost.mockResolvedValue(MANY_MAINTENANCE_DATA);
     reportsApi.penaltyCollection.mockResolvedValue(MANY_PENALTY_DATA);
+    reportsApi.revenueByDay.mockResolvedValue(MANY_REVENUE_ROWS);
     customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
     categoriesApi.listCategories.mockResolvedValue([]);
     inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
@@ -504,6 +537,16 @@ describe('Reports pagination', () => {
     await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
     await screen.findByText('#1');
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Revenue' }));
+    // "Jun 1, 2026" etc. appear twice — once in the chart's print-fallback
+    // table (CategoryBarChart, zero-filled full range, plain <td> text) and
+    // once in the real days-with-data PaginatedTable below it, whose cells
+    // are wrapped in Table's truncating <div title="…">. Scope to that one.
+    await waitFor(() => expect(screen.getAllByText('Jun 1, 2026').length).toBeGreaterThan(0));
+    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
+    const cell = screen.getAllByText('Jun 11, 2026').find((el) => el.closest('div.truncate'));
+    expect(cell.closest('tr').className.split(/\s+/)).toContain('hidden');
   });
 
   it('leaves the bounded rollups unpaginated: one rows-per-page control per screen', async () => {
