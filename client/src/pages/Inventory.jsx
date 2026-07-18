@@ -21,10 +21,10 @@ import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import Select from '../components/form/Select.jsx';
 
-// Every availability ENUM value gets its own full section — the shop's
-// physical stock is small and bounded (unlike Rentals/Deposits/Penalties'
-// unbounded terminal history), so none of the four needs a preview->drill
-// treatment; "All" simply shows all four in full.
+// Every availability ENUM value gets its own preview section, same
+// preview->drill model as Rentals' Returned/Reserved/Cancelled: a 5-row
+// preview plus a "View all ->" that flips the top filter pill to that
+// status for the full paginated table.
 const AVAILABILITY_VALUES = ['Available', 'Rented Out', 'Under Maintenance', 'Retired'];
 const FILTERS = [{ value: '', label: 'All' }, ...AVAILABILITY_VALUES.map((v) => ({ value: v, label: v }))];
 
@@ -98,10 +98,10 @@ export default function Inventory() {
         pageSize,
       });
   }
-  const availableSection = useSectionList(fetchSection('Available'), [categoryFilter, searchFilter], { pageSize: 100 });
-  const rentedOutSection = useSectionList(fetchSection('Rented Out'), [categoryFilter, searchFilter], { pageSize: 100 });
-  const maintenanceSection = useSectionList(fetchSection('Under Maintenance'), [categoryFilter, searchFilter], { pageSize: 100 });
-  const retiredSection = useSectionList(fetchSection('Retired'), [categoryFilter, searchFilter], { pageSize: 100 });
+  const availableSection = useSectionList(fetchSection('Available'), [categoryFilter, searchFilter], { pageSize: 5 });
+  const rentedOutSection = useSectionList(fetchSection('Rented Out'), [categoryFilter, searchFilter], { pageSize: 5 });
+  const maintenanceSection = useSectionList(fetchSection('Under Maintenance'), [categoryFilter, searchFilter], { pageSize: 5 });
+  const retiredSection = useSectionList(fetchSection('Retired'), [categoryFilter, searchFilter], { pageSize: 5 });
   const sections = [availableSection, rentedOutSection, maintenanceSection, retiredSection];
 
   // ---- single-status full paginated view -----------------------------------
@@ -266,9 +266,8 @@ export default function Inventory() {
           <p className="mt-0.5 text-sm text-gray-500">Every serialized unit and its current availability.</p>
         </div>
         <div className="flex gap-2">
-          <Link to={`/inventory/labels${labelSheetQuery ? `?${labelSheetQuery}` : ''}`}>
-            <Button variant="secondary">Print labels</Button>
-          </Link>
+          {/* QR label printing temporarily hidden from the UI (kept in
+              source — the /inventory/labels route is unchanged). */}
           <Button variant="primary" icon={<PlusIcon />} onClick={openCreateModal}>
             New Unit
           </Button>

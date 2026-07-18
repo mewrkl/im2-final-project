@@ -63,10 +63,21 @@ function renderPage() {
   );
 }
 
+// The real server filters by `isActive` (plus search); the page issues one
+// listCustomers() call per Active/Inactive section in the "All" view. This
+// fixture filters by isActive so each section renders only its own rows,
+// the way the real API would.
+function mockListCustomers() {
+  customersApi.listCustomers.mockImplementation((search, { isActive, page = 1, pageSize = 20 } = {}) => {
+    const rows = typeof isActive === 'boolean' ? ROWS.filter((r) => Boolean(r.is_active) === isActive) : ROWS;
+    return Promise.resolve({ rows, total: rows.length, page, pageSize });
+  });
+}
+
 describe('Customers page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    customersApi.listCustomers.mockResolvedValue({ rows: ROWS, total: ROWS.length, page: 1, pageSize: 20 });
+    mockListCustomers();
   });
 
   it('renders rows from the mocked API with a masked gov-ID cell and an Inactive badge', async () => {
@@ -86,6 +97,47 @@ describe('Customers page', () => {
     expect(within(inactiveRow).getByText('Inactive')).toBeInTheDocument();
     const activeRow = screen.getByText('Reyes, Ana').closest('tr');
     expect(within(activeRow).getByText('Active')).toBeInTheDocument();
+  });
+
+  it('All view shows Active and Inactive as separate preview sections', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Reyes, Ana')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Inactive' })).toBeInTheDocument();
+    expect(customersApi.listCustomers).toHaveBeenCalledWith('', expect.objectContaining({ isActive: true }));
+    expect(customersApi.listCustomers).toHaveBeenCalledWith('', expect.objectContaining({ isActive: false }));
+  });
+
+  it('clicking "View all" on Inactive switches to a single paginated Inactive table', async () => {
+    const user = userEvent.setup();
+    // Six inactive customers so the 5-row preview overflows and shows "View all".
+    const manyInactive = Array.from({ length: 6 }, (_, i) => ({
+      customer_id: 100 + i,
+      first_name: 'Test',
+      last_name: `Overflow${i}`,
+      phone: null,
+      email: null,
+      gov_id_type: null,
+      gov_id_last4: null,
+      is_active: 0,
+      created_at: '2026-01-01T00:00:00.000Z',
+    }));
+    customersApi.listCustomers.mockImplementation((search, { isActive, page = 1, pageSize = 20 } = {}) => {
+      const pool = [...ROWS, ...manyInactive];
+      const rows = typeof isActive === 'boolean' ? pool.filter((r) => Boolean(r.is_active) === isActive) : pool;
+      return Promise.resolve({ rows: rows.slice(0, pageSize), total: rows.length, page, pageSize });
+    });
+
+    renderPage();
+    await screen.findByText('Reyes, Ana');
+
+    customersApi.listCustomers.mockClear();
+    await user.click(screen.getByRole('button', { name: 'View all →' }));
+
+    expect(await screen.findByText('Overflow0, Test')).toBeInTheDocument();
+    expect(screen.queryByText('Reyes, Ana')).not.toBeInTheDocument();
+    expect(customersApi.listCustomers).toHaveBeenCalledWith('', expect.objectContaining({ isActive: false }));
   });
 
   it('a row click navigates to the customer detail page', async () => {

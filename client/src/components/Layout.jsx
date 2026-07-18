@@ -118,14 +118,8 @@ export default function Layout() {
             <StatusBadge value={user?.role} kind="role" />
           </div>
           <div className="space-y-1">
-            <Button
-              variant="ghost"
-              icon={<QrIcon />}
-              className="w-full justify-start px-3 py-2 text-xs"
-              onClick={() => setScannerOpen(true)}
-            >
-              Scan unit
-            </Button>
+            {/* QR scan-unit lookup temporarily hidden from the UI (kept in
+                source — ScannerModal.jsx and the by-serial API are unchanged). */}
             <Button
               variant="ghost"
               className="w-full justify-start px-3 py-2 text-xs"
@@ -164,7 +158,6 @@ export default function Layout() {
       </div>
 
       <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
-      <ScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onResolved={handleGlobalScan} title="Scan unit" />
     </div>
   );
 }

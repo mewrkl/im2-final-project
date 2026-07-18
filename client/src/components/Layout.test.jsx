@@ -50,7 +50,9 @@ describe('Layout role-gated nav', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
   });
 
-  it('the sidebar "Scan unit" action opens the scanner modal', async () => {
+  // Scan-unit action is temporarily hidden from the UI (Layout.jsx) — re-enable
+  // this test when the button/modal render is restored.
+  it.skip('the sidebar "Scan unit" action opens the scanner modal', async () => {
     const user = userEvent.setup();
     renderLayout('Staff');
 

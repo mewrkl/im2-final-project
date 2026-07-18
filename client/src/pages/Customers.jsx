@@ -3,7 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listCustomers, setCustomerActive } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
+import { useSectionList } from '../hooks/useSectionList.js';
 import Table from '../components/Table.jsx';
+import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
 import FilterPills from '../components/FilterPills.jsx';
 import Modal from '../components/Modal.jsx';
@@ -68,6 +70,20 @@ export default function Customers() {
   const [confirmError, setConfirmError] = useState('');
 
   const debounceRef = useRef(null);
+
+  // "All" grouped view — same preview->drill model as Inventory: a 5-row
+  // preview per section, each with its own "View all ->" that flips the
+  // Active/Inactive filter pill to the full paginated table below.
+  const activeSection = useSectionList(
+    () => listCustomers(searchFilter, { isActive: true, page: 1, pageSize: 5 }),
+    [searchFilter],
+    { pageSize: 5 }
+  );
+  const inactiveSection = useSectionList(
+    () => listCustomers(searchFilter, { isActive: false, page: 1, pageSize: 5 }),
+    [searchFilter],
+    { pageSize: 5 }
+  );
 
   const fetchCustomers = useCallback(
     ({ page, pageSize }) => listCustomers(searchFilter, { isActive: isActiveParam, page, pageSize }),
@@ -190,6 +206,8 @@ export default function Customers() {
     },
   ];
 
+  const showAll = activeFilter === '';
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -217,13 +235,40 @@ export default function Customers() {
         </div>
       </div>
 
-      {loadError && (
+      {!showAll && loadError && (
         <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
           {loadError}
         </div>
       )}
 
-      {loading ? (
+      {showAll ? (
+        <div className="flex flex-col gap-6">
+          <TableSection
+            title="Active"
+            count={activeSection.total}
+            onViewAll={activeSection.total > activeSection.rows.length ? () => setActiveFilter('active') : undefined}
+            loading={activeSection.loading}
+            error={activeSection.error}
+            columns={columns}
+            rows={activeSection.rows}
+            rowKey="customer_id"
+            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
+            emptyMessage="No active customers match this filter."
+          />
+          <TableSection
+            title="Inactive"
+            count={inactiveSection.total}
+            onViewAll={inactiveSection.total > inactiveSection.rows.length ? () => setActiveFilter('inactive') : undefined}
+            loading={inactiveSection.loading}
+            error={inactiveSection.error}
+            columns={columns}
+            rows={inactiveSection.rows}
+            rowKey="customer_id"
+            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
+            emptyMessage="No inactive customers match this filter."
+          />
+        </div>
+      ) : loading ? (
         <div className="flex justify-center py-16">
           <Spinner size="lg" />
         </div>
