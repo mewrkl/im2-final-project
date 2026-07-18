@@ -301,41 +301,41 @@ INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, c
 --  leaves 1,500.00 Outstanding against the customer. uncovered_amount and
 --  uncovered_status are NULL together on every deposit the charges did not
 --  outrun (chk_deposit_uncovered_pair).
-INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, method, resolved_at, uncovered_amount, uncovered_status, notes) VALUES
-  (1, 1, 15000.00, 'Held',           NULL,    'Cash',  NULL,                  NULL,    NULL,          NULL),
-  (2, 2, 23000.00, 'Held',           NULL,    'GCash', NULL,                  NULL,    NULL,          'Staff override: rounded up from computed 23,000.00 sum to cover combined high-value pair'),
-  (3, 3,  3000.00, 'Full Refund',   3000.00, 'Cash',  '2026-06-05 17:15:00', NULL,    NULL,          'Returned on time, no damage'),
-  (4, 4,  5000.00, 'Partial Refund',4550.00, 'Cash',  '2026-05-18 15:00:00', NULL,    NULL,          'Penalty of 450.00 deducted for 3 days late return'),
-  (5, 5,  2000.00, 'Partial Refund',1500.00, 'Cash',  '2026-06-13 17:00:00', NULL,    NULL,          'Deducted 500.00 for tripod leg-lock damage'),
-  (6, 6,  5000.00, 'Forfeited',     0.00,    'Cash',  '2026-05-25 18:30:00', 1500.00, 'Outstanding', 'Card not returned; 6,500.00 replacement charged, deposit forfeited against it'),
-  (7, 7,  1000.00, 'Full Refund',  1000.00, 'GCash', '2026-06-02 11:30:00', NULL,    NULL,          'Late penalty waived as goodwill; deposit refunded in full'),
-  (8, 8, 13000.00, 'Held',           NULL,    'Cash',  NULL,                  NULL,    NULL,          NULL);
+INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, method, reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
+  (1, 1, 15000.00, 'Held',           NULL,    'Cash',  NULL,                NULL,                  NULL,    NULL,          NULL, NULL, NULL),
+  (2, 2, 23000.00, 'Held',           NULL,    'GCash', 'GCASH-2026-000002', NULL,                  NULL,    NULL,          NULL, NULL, 'Staff override: rounded up from computed 23,000.00 sum to cover combined high-value pair'),
+  (3, 3,  3000.00, 'Full Refund',   3000.00, 'Cash',  NULL,                '2026-06-05 17:15:00', NULL,    NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (4, 4,  5000.00, 'Partial Refund',4550.00, 'Cash',  NULL,                '2026-05-18 15:00:00', NULL,    NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
+  (5, 5,  2000.00, 'Partial Refund',1500.00, 'Cash',  NULL,                '2026-06-13 17:00:00', NULL,    NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
+  (6, 6,  5000.00, 'Forfeited',     0.00,    'Cash',  NULL,                '2026-05-25 18:30:00', 1500.00, 'Outstanding', NULL, NULL, 'Card not returned; 6,500.00 replacement charged, deposit forfeited against it'),
+  (7, 7,  1000.00, 'Full Refund',  1000.00, 'GCash', 'GCASH-2026-000007', '2026-06-02 11:30:00', NULL,    NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
+  (8, 8, 13000.00, 'Held',           NULL,    'Cash',  NULL,                NULL,                  NULL,    NULL,          NULL, NULL, NULL);
 
 -- ---------------------------------------------------------------------
 -- Deposits -- 19 more (ids 9-27), 1:1 with rentals 9-27. Rentals 28-30
 -- (Cancelled/Reserved) have
 -- no deposit row, matching their having no Rental_Items either.
 -- ---------------------------------------------------------------------
-INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, method, resolved_at, uncovered_amount, uncovered_status, notes) VALUES
-  (9,  9,  12000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
-  (10, 10,  6000.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
-  (11, 11,  4500.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
-  (12, 12,  1800.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
-  (13, 13, 13000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
-  (14, 14,  7500.00, 'Held',           NULL,     'GCash', NULL,                  NULL,     NULL,          NULL),
-  (15, 15,  4000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
-  (16, 16, 13500.00, 'Full Refund', 13500.00,     'Cash',  '2026-04-05 17:15:00', NULL,     NULL,          'Returned on time, no damage'),
-  (17, 17, 10000.00, 'Full Refund', 10000.00,     'GCash', '2026-03-13 15:15:00', NULL,     NULL,          'Returned on time, no damage'),
-  (18, 18,  8000.00, 'Partial Refund',7550.00,    'Cash',  '2026-02-08 14:30:00', NULL,     NULL,          'Penalty of 450.00 deducted for 3 days late return'),
-  (19, 19,  1900.00, 'Partial Refund',1150.00,    'Cash',  '2026-01-19 10:30:00', NULL,     NULL,          'Penalty of 750.00 deducted for 5 days late return'),
-  (20, 20,  5500.00, 'Full Refund',  5500.00,     'GCash', '2025-12-09 11:15:00', NULL,     NULL,          'Late penalty waived as goodwill; deposit refunded in full'),
-  (21, 21,  1800.00, 'Partial Refund',1300.00,    'Cash',  '2026-06-05 16:30:00', NULL,     NULL,          'Deducted 500.00 for tripod leg-lock damage'),
-  (22, 22,  2500.00, 'Forfeited',     0.00,       'Cash',  '2025-11-05 18:30:00', 13500.00, 'Outstanding', 'Wireless mic not returned; 16,000.00 replacement charged, deposit forfeited against it'),
-  (23, 23, 11000.00, 'Held',           NULL,     'Cash',  NULL,                  NULL,     NULL,          NULL),
-  (24, 24,  7000.00, 'Full Refund',  7000.00,     'Cash',  '2026-01-24 17:15:00', NULL,     NULL,          'Returned on time, no damage'),
-  (25, 25,  3200.00, 'Full Refund',  3200.00,     'GCash', '2026-02-19 15:15:00', NULL,     NULL,          'Returned on time, no damage'),
-  (26, 26,  4700.00, 'Full Refund',  4700.00,     'Cash',  '2026-03-04 16:15:00', NULL,     NULL,          'Returned on time, no damage'),
-  (27, 27, 13000.00, 'Full Refund', 13000.00,     'GCash', '2026-04-24 16:15:00', NULL,     NULL,          'Returned on time, no damage');
+INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, method, reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
+  (9,  9,  12000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (10, 10,  6000.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000010', NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (11, 11,  4500.00, 'Held',           NULL,     'Cash',  NULL,                NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (12, 12,  1800.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000012', NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (13, 13, 13000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (14, 14,  7500.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000014', NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (15, 15,  4000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (16, 16, 13500.00, 'Full Refund', 13500.00,     'Cash',  NULL,                '2026-04-05 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (17, 17, 10000.00, 'Full Refund', 10000.00,     'GCash', 'GCASH-2026-000017', '2026-03-13 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (18, 18,  8000.00, 'Partial Refund',7550.00,    'Cash',  NULL,                '2026-02-08 14:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
+  (19, 19,  1900.00, 'Partial Refund',1150.00,    'Cash',  NULL,                '2026-01-19 10:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 750.00 deducted for 5 days late return'),
+  (20, 20,  5500.00, 'Full Refund',  5500.00,     'GCash', 'GCASH-2026-000020', '2025-12-09 11:15:00', NULL,     NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
+  (21, 21,  1800.00, 'Partial Refund',1300.00,    'Cash',  NULL,                '2026-06-05 16:30:00', NULL,     NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
+  (22, 22,  2500.00, 'Forfeited',     0.00,       'Cash',  NULL,                '2025-11-05 18:30:00', 13500.00, 'Outstanding', NULL, NULL, 'Wireless mic not returned; 16,000.00 replacement charged, deposit forfeited against it'),
+  (23, 23, 11000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (24, 24,  7000.00, 'Full Refund',  7000.00,     'Cash',  NULL,                '2026-01-24 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (25, 25,  3200.00, 'Full Refund',  3200.00,     'GCash', 'GCASH-2026-000025', '2026-02-19 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (26, 26,  4700.00, 'Full Refund',  4700.00,     'Cash',  NULL,                '2026-03-04 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (27, 27, 13000.00, 'Full Refund', 13000.00,     'GCash', 'GCASH-2026-000027', '2026-04-24 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage');
 
 -- ---------------------------------------------------------------------
 -- Damage_Assessments -- the Damaged line (rental 5, line 6) and the Lost
@@ -383,16 +383,16 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)
 --  penalty_amount is a GENERATED column -- never named/inserted directly
 -- ---------------------------------------------------------------------
-INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, assessed_at) VALUES
-  (1, 4, 3, 150.00, 'Resolved', 'Deposit Deduction', '2026-05-18 14:30:00'),
-  (2, 7, 4, 150.00, 'Waived',   NULL,                 '2026-06-02 11:15:00');
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
+  (1, 4, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-18 14:30:00'),
+  (2, 7, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2026-06-02 11:15:00');
 
 -- ---------------------------------------------------------------------
 -- Late_Penalties -- 3 more (ids 3-5): the two new late/Resolved returns
 -- (rentals 18, 19) and the new
 -- late/Waived return (rental 20).
 -- ---------------------------------------------------------------------
-INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, assessed_at) VALUES
-  (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', '2026-02-08 14:30:00'),
-  (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', '2026-01-19 10:30:00'),
-  (5, 20, 4, 150.00, 'Waived',   NULL,                '2025-12-09 11:15:00');
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
+  (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-02-08 14:30:00'),
+  (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-01-19 10:30:00'),
+  (5, 20, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2025-12-09 11:15:00');

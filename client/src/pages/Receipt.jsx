@@ -236,6 +236,7 @@ export default function Receipt() {
                   <Field label="Resolved at">
                     {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : '—'}
                   </Field>
+                  {rental.deposit.reference_no && <Field label="Reference no.">{rental.deposit.reference_no}</Field>}
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-gray-500">No deposit.</p>
@@ -275,6 +276,9 @@ export default function Receipt() {
                     <p className="mt-1 text-sm text-gray-600">
                       <StatusBadge value={rental.penalty.status} />
                       {rental.penalty.resolution_method ? ` · ${rental.penalty.resolution_method}` : ''}
+                      {rental.penalty.resolution_method === 'Separate Payment' && rental.penalty.payment_method
+                        ? ` (${rental.penalty.payment_method}${rental.penalty.reference_no ? ` · ${rental.penalty.reference_no}` : ''})`
+                        : ''}
                     </p>
                   </div>
                 )}
@@ -317,6 +321,12 @@ export default function Receipt() {
                       <StatusBadge value={rental.deposit.status} /> · {rental.deposit.method || 'no method recorded'} · resolved{' '}
                       {formatDate(rental.deposit.resolved_at)}
                     </p>
+                    {rental.deposit.uncovered_status === 'Paid' && (
+                      <p className="mt-1 text-sm text-gray-600">
+                        Balance paid via {rental.deposit.balance_method}
+                        {rental.deposit.balance_reference_no ? ` · ${rental.deposit.balance_reference_no}` : ''}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

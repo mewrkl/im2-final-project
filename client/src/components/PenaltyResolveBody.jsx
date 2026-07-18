@@ -8,6 +8,7 @@ import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
 import Field from './form/Field.jsx';
 import Select from './form/Select.jsx';
+import TextInput from './form/TextInput.jsx';
 import FormActions from './form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
@@ -44,6 +45,8 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
   // the resolution_method field only exists (and is only sent) for 'resolve'.
   const [action, setAction] = useState('resolve');
   const [resolutionMethod, setResolutionMethod] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('');
+  const [referenceNo, setReferenceNo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   // Waiving is irreversible (the penalty is written off, not just resolved)
@@ -59,6 +62,8 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
     setFormError('');
     setAction('resolve');
     setResolutionMethod('');
+    setPaymentMethod('');
+    setReferenceNo('');
     setPenalty(null);
     setConfirming(false);
 
@@ -83,11 +88,30 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
 
   async function doResolve() {
     setFormError('');
+    if (action === 'resolve' && resolutionMethod === 'Separate Payment') {
+      if (!paymentMethod) {
+        setFormError('Select a payment method.');
+        return;
+      }
+      if (paymentMethod === 'GCash' && !referenceNo.trim()) {
+        setFormError('Reference no. is required when the method is GCash.');
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       const body =
         action === 'resolve'
-          ? { status: 'Resolved', resolution_method: resolutionMethod }
+          ? {
+              status: 'Resolved',
+              resolution_method: resolutionMethod,
+              ...(resolutionMethod === 'Separate Payment'
+                ? {
+                    payment_method: paymentMethod,
+                    ...(referenceNo.trim() ? { reference_no: referenceNo.trim() } : {}),
+                  }
+                : {}),
+            }
           : { status: 'Waived' };
       const result = await resolvePenalty(penaltyId, body);
       showToast(action === 'resolve' ? 'Penalty resolved' : 'Penalty waived');
@@ -147,6 +171,12 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
             <Detail label="Resolution method">
               {penalty.resolution_method || <span className="text-gray-400">—</span>}
             </Detail>
+            {penalty.resolution_method === 'Separate Payment' && (
+              <Detail label="Payment">
+                {penalty.payment_method}
+                {penalty.reference_no ? ` · ${penalty.reference_no}` : ''}
+              </Detail>
+            )}
             <Detail label="Assessed at">{formatDate(penalty.assessed_at)}</Detail>
           </>
         )}
@@ -206,15 +236,37 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
           </div>
 
           {action === 'resolve' ? (
-            <Field label="Resolution method" required>
-              <Select
-                enumKey="penaltyResolutionMethod"
-                placeholder="Select a method"
-                value={resolutionMethod}
-                onChange={(e) => setResolutionMethod(e.target.value)}
-                required
-              />
-            </Field>
+            <>
+              <Field label="Resolution method" required>
+                <Select
+                  enumKey="penaltyResolutionMethod"
+                  placeholder="Select a method"
+                  value={resolutionMethod}
+                  onChange={(e) => setResolutionMethod(e.target.value)}
+                  required
+                />
+              </Field>
+              {resolutionMethod === 'Separate Payment' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Payment method" required>
+                    <Select
+                      enumKey="depositMethod"
+                      placeholder="Select a method"
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Reference no." required={paymentMethod === 'GCash'}>
+                    <TextInput
+                      maxLength={50}
+                      placeholder={paymentMethod === 'GCash' ? 'GCash reference number' : 'Optional'}
+                      value={referenceNo}
+                      onChange={(e) => setReferenceNo(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              )}
+            </>
           ) : (
             <p className="text-sm text-gray-500">The penalty will be waived — no resolution method is recorded.</p>
           )}

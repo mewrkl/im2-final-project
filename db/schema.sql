@@ -182,10 +182,13 @@ CREATE TABLE Deposits (
                                  NOT NULL DEFAULT 'Held',
   refund_amount    DECIMAL(10,2) NULL,
   method           ENUM('Cash','GCash') NULL,
+  reference_no     VARCHAR(50)   NULL,   -- payment reference for the checkout deposit; required server-side when method = 'GCash'
   resolved_at      DATETIME      NULL,
   uncovered_amount DECIMAL(10,2) NULL,   -- penalty + damage charges - deposit, when positive;
                                          -- snapshotted at resolution, never recomputed (ADR-0007)
   uncovered_status ENUM('Outstanding','Paid','Written Off') NULL,
+  balance_method      ENUM('Cash','GCash') NULL,   -- how the uncovered balance was paid; set only when uncovered_status moves to 'Paid'
+  balance_reference_no VARCHAR(50) NULL,           -- payment reference for that balance settlement; required server-side when balance_method = 'GCash'
   notes            VARCHAR(255)  NULL,
   created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_deposit_rental UNIQUE (rental_id),
@@ -265,6 +268,8 @@ CREATE TABLE Late_Penalties (
   status             ENUM('Pending','Resolved','Waived') NOT NULL DEFAULT 'Pending',
   -- How a Resolved penalty was settled; NULL while Pending/Waived.
   resolution_method  ENUM('Deposit Deduction','Separate Payment') NULL,
+  payment_method     ENUM('Cash','GCash') NULL,   -- set only when resolution_method = 'Separate Payment'
+  reference_no       VARCHAR(50)   NULL,          -- payment reference for that payment; required server-side when payment_method = 'GCash'
   assessed_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_penalty_rental FOREIGN KEY (rental_id)
       REFERENCES Rentals (rental_id)

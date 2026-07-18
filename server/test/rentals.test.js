@@ -374,6 +374,7 @@ describe('POST /api/rentals (checkout)', () => {
       items: [{ inventory_id: 6 }],
       expected_return_date: isoDate(0),
       deposit_method: 'GCash',
+      reference_no: 'GCASH-TEST-0006',
     });
 
     expect(res.status).toBe(201);
@@ -583,6 +584,87 @@ describe('POST /api/rentals (checkout)', () => {
     it('unknown customer_id -> 422', async () => {
       const res = await agent.post('/api/rentals').send({ ...basePayload(), customer_id: 999999 });
       expect(res.status).toBe(422);
+    });
+  });
+
+  describe('deposit reference_no', () => {
+    it('GCash + no reference_no -> 400', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 24 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'GCash',
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('GCash + reference_no -> 201, persisted, visible in a subsequent GET', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 24 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'GCash',
+        reference_no: 'GCASH-CHK-0024',
+      });
+      expect(res.status).toBe(201);
+      checkoutRentalIds.push(res.body.rental_id);
+      consumedUnitIds.push(24);
+
+      const getRes = await agent.get(`/api/rentals/${res.body.rental_id}`);
+      expect(getRes.body.deposit.reference_no).toBe('GCASH-CHK-0024');
+    });
+
+    it('Cash + no reference_no -> 201 (optional field)', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 25 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'Cash',
+      });
+      expect(res.status).toBe(201);
+      checkoutRentalIds.push(res.body.rental_id);
+      consumedUnitIds.push(25);
+
+      const [depositRows] = await pool.query('SELECT reference_no FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
+      expect(depositRows[0].reference_no).toBeNull();
+    });
+
+    it('Cash + reference_no -> 201 (allowed too, not forbidden)', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 26 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'Cash',
+        reference_no: 'CASH-RCPT-0026',
+      });
+      expect(res.status).toBe(201);
+      checkoutRentalIds.push(res.body.rental_id);
+      consumedUnitIds.push(26);
+
+      const [depositRows] = await pool.query('SELECT reference_no FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
+      expect(depositRows[0].reference_no).toBe('CASH-RCPT-0026');
+    });
+
+    it('reference_no over 50 chars -> 400 (GCash)', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 27 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'GCash',
+        reference_no: 'X'.repeat(51),
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('reference_no over 50 chars -> 400 (Cash)', async () => {
+      const res = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: 27 }],
+        expected_return_date: isoDate(2),
+        deposit_method: 'Cash',
+        reference_no: 'X'.repeat(51),
+      });
+      expect(res.status).toBe(400);
     });
   });
 });

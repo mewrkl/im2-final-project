@@ -101,7 +101,7 @@ export async function getById(id) {
  * markOverdue is deliberately never called here (ADR-0009 — pool-only).
  */
 export async function checkout(sessionUser, payload) {
-  const { customer_id, items, expected_return_date, deposit_method, deposit_override, notes } = payload;
+  const { customer_id, items, expected_return_date, deposit_method, deposit_override, reference_no, notes } = payload;
 
   const [[dateCheck]] = await pool.query(
     `SELECT (? >= CURDATE() AND ? <= DATE_ADD(CURDATE(), INTERVAL 1 YEAR)) AS ok`,
@@ -162,6 +162,7 @@ export async function checkout(sessionUser, payload) {
       const depositId = await depositsDb.create(conn, {
         rentalId,
         method: deposit_method,
+        referenceNo: reference_no ?? null,
         // Presence-tested, never truthiness — an override of exactly 0 must
         // win over the computed sum (consult finding #6).
         depositOverride: deposit_override ?? null,

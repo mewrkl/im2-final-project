@@ -379,6 +379,7 @@ export default function RentalDetail() {
                         {rental.deposit.refund_amount !== null ? formatMoney(rental.deposit.refund_amount) : <span className="text-gray-400">—</span>}
                       </Detail>
                       <Detail label="Method">{rental.deposit.method || <span className="text-gray-400">—</span>}</Detail>
+                      {rental.deposit.reference_no && <Detail label="Reference no.">{rental.deposit.reference_no}</Detail>}
                       <Detail label="Resolved at">
                         {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : <span className="text-gray-400">—</span>}
                       </Detail>
@@ -388,6 +389,12 @@ export default function RentalDetail() {
                             {formatMoney(rental.deposit.uncovered_amount)}
                             <StatusBadge value={rental.deposit.uncovered_status} />
                           </span>
+                        </Detail>
+                      )}
+                      {rental.deposit.uncovered_status === 'Paid' && (
+                        <Detail label="Balance payment">
+                          {rental.deposit.balance_method}
+                          {rental.deposit.balance_reference_no ? ` · ${rental.deposit.balance_reference_no}` : ''}
                         </Detail>
                       )}
                       {rental.deposit.notes && <Detail label="Notes">{rental.deposit.notes}</Detail>}
@@ -421,6 +428,12 @@ export default function RentalDetail() {
                       <Detail label="Resolution method">
                         {rental.penalty.resolution_method || <span className="text-gray-400">—</span>}
                       </Detail>
+                      {rental.penalty.resolution_method === 'Separate Payment' && (
+                        <Detail label="Payment">
+                          {rental.penalty.payment_method}
+                          {rental.penalty.reference_no ? ` · ${rental.penalty.reference_no}` : ''}
+                        </Detail>
+                      )}
                     </dl>
                     {rental.penalty.status === 'Pending' && (
                       <Button variant="secondary" className="self-start" onClick={() => setPenaltyModalOpen(true)}>

@@ -8,6 +8,7 @@ import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
 import Field from './form/Field.jsx';
 import Select from './form/Select.jsx';
+import TextInput from './form/TextInput.jsx';
 import MoneyInput from './form/MoneyInput.jsx';
 import TextArea from './form/TextArea.jsx';
 import FormActions from './form/FormActions.jsx';
@@ -98,6 +99,8 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
   const [settleSubmitting, setSettleSubmitting] = useState(false);
   const [settleError, setSettleError] = useState('');
   const [writeOffConfirming, setWriteOffConfirming] = useState(false);
+  const [balanceMethod, setBalanceMethod] = useState('');
+  const [balanceReferenceNo, setBalanceReferenceNo] = useState('');
 
   useEffect(() => {
     if (!open || !depositId) return;
@@ -113,6 +116,8 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
     setConfirming(false);
     setSettleError('');
     setWriteOffConfirming(false);
+    setBalanceMethod('');
+    setBalanceReferenceNo('');
 
     let cancelled = false;
     Promise.all([getDeposit(depositId), getDepositSuggestion(depositId)])
@@ -203,9 +208,26 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
 
   async function doSettle(uncoveredStatus) {
     setSettleError('');
+    if (uncoveredStatus === 'Paid') {
+      if (!balanceMethod) {
+        setSettleError('Select a payment method before marking this balance paid.');
+        return;
+      }
+      if (balanceMethod === 'GCash' && !balanceReferenceNo.trim()) {
+        setSettleError('Reference no. is required when the method is GCash.');
+        return;
+      }
+    }
     setSettleSubmitting(true);
     try {
-      const result = await settleBalance(depositId, { uncovered_status: uncoveredStatus });
+      const body = { uncovered_status: uncoveredStatus };
+      if (uncoveredStatus === 'Paid') {
+        body.balance_method = balanceMethod;
+        if (balanceReferenceNo.trim()) {
+          body.balance_reference_no = balanceReferenceNo.trim();
+        }
+      }
+      const result = await settleBalance(depositId, body);
       showToast(uncoveredStatus === 'Paid' ? 'Balance marked paid' : 'Balance written off');
       onResolved?.(result);
     } catch (err) {
@@ -255,6 +277,12 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
             {deposit.uncovered_amount !== null && (
               <Detail label="Balance owed">
                 {formatMoney(deposit.uncovered_amount)} <StatusBadge value={deposit.uncovered_status} />
+              </Detail>
+            )}
+            {deposit.uncovered_status === 'Paid' && (
+              <Detail label="Balance payment">
+                {deposit.balance_method}
+                {deposit.balance_reference_no ? ` · ${deposit.balance_reference_no}` : ''}
               </Detail>
             )}
           </>
@@ -447,6 +475,25 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
               {settleError}
             </div>
           )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Payment method" required>
+              <Select
+                enumKey="depositMethod"
+                placeholder="Select a method"
+                value={balanceMethod}
+                onChange={(e) => setBalanceMethod(e.target.value)}
+              />
+            </Field>
+            <Field label="Reference no." required={balanceMethod === 'GCash'}>
+              <TextInput
+                maxLength={50}
+                placeholder={balanceMethod === 'GCash' ? 'GCash reference number' : 'Optional'}
+                value={balanceReferenceNo}
+                onChange={(e) => setBalanceReferenceNo(e.target.value)}
+              />
+            </Field>
+          </div>
 
           <div className="flex justify-end gap-3">
             <Button variant="secondary" onClick={onCancel} disabled={settleSubmitting}>

@@ -154,9 +154,12 @@ are two sides of one settlement event, written together in the same resolution.
 | status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state once the rental is closed out (Returned/Cancelled) |
 | refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) (`chk_deposit_refund`) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it. Floored at 0 — a refund can never go negative, so a shortfall is recorded separately rather than as a negative refund |
 | method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected/refunded |
+| reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for the checkout deposit (e.g. a GCash transaction number). Required server-side when `method = 'GCash'`, optional when `'Cash'` — not a DB constraint (business rule, service layer) |
 | resolved_at | DATETIME | YES | NULL | — | Timestamp of resolution |
 | uncovered_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or > 0 (`chk_deposit_uncovered`); paired with `uncovered_status` (`chk_deposit_uncovered_pair`) | The balance the customer still owes when penalty + damage charges exceed the deposit: `charges − (amount − refund_amount)`, floored at 0. Snapshotted at resolution and never recomputed (ADR-0007) — it records what was owed at settlement, keyed off the refund staff actually chose rather than the suggestion. NULL is the only representation of "nothing owed"; `> 0` exists so a meaningless 0.00 balance cannot be stored |
 | uncovered_status | ENUM('Outstanding','Paid','Written Off') | YES | NULL | Paired with `uncovered_amount` (`chk_deposit_uncovered_pair`) | Where that balance stands. Set to 'Outstanding' at resolution, then moved once via `POST /api/deposits/:id/settle-balance`. NULL if and only if `uncovered_amount` is NULL — the paired CHECK refuses a half-populated row in either direction, including half-*clearing* one |
+| balance_method | ENUM('Cash','GCash') | YES | NULL | — | How the uncovered balance was paid; set only when `uncovered_status` moves to `'Paid'` via settle-balance (business rule, service layer — not a DB constraint) |
+| balance_reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for that balance settlement. Required server-side when `balance_method = 'GCash'`, optional when `'Cash'` |
 | notes | VARCHAR(255) | YES | NULL | — | Resolution notes, e.g. override rationale |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
 
@@ -208,6 +211,8 @@ Attaches to a rental that was returned late (1:1 with the rental).
 | penalty_amount | DECIMAL(10,2) | — | — | **GENERATED ALWAYS AS (`days_overdue * daily_penalty_rate`) STORED** | Derived column, not redundant data — keeps the dependency declared instead of duplicated. **Never name this column in an INSERT/UPDATE; MySQL computes it.** |
 | status | ENUM('Pending','Resolved','Waived') | NO | 'Pending' | — | Penalty lifecycle |
 | resolution_method | ENUM('Deposit Deduction','Separate Payment') | YES | NULL | — | Set only when `status = 'Resolved'`; NULL while Pending or Waived |
+| payment_method | ENUM('Cash','GCash') | YES | NULL | — | Set only when `resolution_method = 'Separate Payment'` (business rule, service layer — not a DB constraint); NULL for Deposit Deduction, Waived, or Pending |
+| reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for that separate payment. Required server-side when `payment_method = 'GCash'`, optional when `'Cash'` |
 | assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
 
 **No penalty row for a currently-out `Overdue` rental** — a penalty is only

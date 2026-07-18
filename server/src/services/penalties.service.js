@@ -2,7 +2,7 @@ import pool from '../db/pool.js';
 import * as penaltiesDb from '../db/penalties.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
-import { enumOf } from '../shared/validate.js';
+import { enumOf, referenceNo } from '../shared/validate.js';
 import { parsePagination } from '../shared/pagination.js';
 
 // Late_Penalties `status` ENUM minus 'Pending' — 'Pending' is the queue's
@@ -65,7 +65,27 @@ export async function resolve(id, body = {}) {
     throw new AppError(422, 'resolution_method must not be supplied when waiving a penalty');
   }
 
-  const affectedRows = await penaltiesDb.resolve(pool, id, { status, resolutionMethod });
+  let paymentMethod = null;
+  let referenceNoValue = null;
+  if (resolutionMethod === 'Separate Payment') {
+    if (body.payment_method === undefined || body.payment_method === null || body.payment_method === '') {
+      throw new AppError(422, 'payment_method is required to resolve a penalty via Separate Payment');
+    }
+    paymentMethod = enumOf(body.payment_method, ENUMS.depositMethod, 'payment_method');
+    referenceNoValue = referenceNo(body.reference_no, paymentMethod, 'reference_no');
+  } else if (
+    (body.payment_method !== undefined && body.payment_method !== null && body.payment_method !== '') ||
+    (body.reference_no !== undefined && body.reference_no !== null && body.reference_no !== '')
+  ) {
+    throw new AppError(422, 'payment_method/reference_no must not be supplied unless resolving via Separate Payment');
+  }
+
+  const affectedRows = await penaltiesDb.resolve(pool, id, {
+    status,
+    resolutionMethod,
+    paymentMethod,
+    referenceNo: referenceNoValue,
+  });
   if (affectedRows === 0) {
     throw new AppError(409, 'Penalty was already resolved');
   }

@@ -36,7 +36,7 @@ export async function list(executor, { status } = {}, { limit, offset } = {}) {
 
   let sql = `SELECT lp.penalty_id, lp.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             lp.days_overdue, lp.daily_penalty_rate, lp.penalty_amount, lp.status,
-            lp.resolution_method, lp.assessed_at
+            lp.resolution_method, lp.payment_method, lp.reference_no, lp.assessed_at
        FROM Late_Penalties lp
        JOIN Rentals r ON r.rental_id = lp.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
@@ -73,7 +73,7 @@ export async function getById(executor, id) {
   const [rows] = await executor.query(
     `SELECT lp.penalty_id, lp.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             lp.days_overdue, lp.daily_penalty_rate, lp.penalty_amount, lp.status,
-            lp.resolution_method, lp.assessed_at,
+            lp.resolution_method, lp.payment_method, lp.reference_no, lp.assessed_at,
             r.rental_date, r.expected_return_date, r.actual_return_date
        FROM Late_Penalties lp
        JOIN Rentals r ON r.rental_id = lp.rental_id
@@ -124,12 +124,12 @@ export async function findPendingByRental(executor, rentalId) {
  * the only concurrency control needed. Never names `penalty_amount`.
  * Returns `affectedRows` (0 means already resolved/waived, or missing).
  */
-export async function resolve(executor, id, { status, resolutionMethod }) {
+export async function resolve(executor, id, { status, resolutionMethod, paymentMethod, referenceNo }) {
   const [result] = await executor.query(
     `UPDATE Late_Penalties
-        SET status = ?, resolution_method = ?
+        SET status = ?, resolution_method = ?, payment_method = ?, reference_no = ?
       WHERE penalty_id = ? AND status = 'Pending'`,
-    [status, resolutionMethod, id]
+    [status, resolutionMethod, paymentMethod ?? null, referenceNo ?? null, id]
   );
   return result.affectedRows;
 }

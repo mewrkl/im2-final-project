@@ -131,14 +131,15 @@ describe('POST /api/penalties/:id/resolve', () => {
 
       const resolveRes = await agent
         .post(`/api/penalties/${penaltyId}/resolve`)
-        .send({ status: 'Resolved', resolution_method: 'Separate Payment' });
+        .send({ status: 'Resolved', resolution_method: 'Separate Payment', payment_method: 'Cash' });
       expect(resolveRes.status).toBe(200);
       expect(resolveRes.body.status).toBe('Resolved');
       expect(resolveRes.body.resolution_method).toBe('Separate Payment');
+      expect(resolveRes.body.payment_method).toBe('Cash');
 
       const again = await agent
         .post(`/api/penalties/${penaltyId}/resolve`)
-        .send({ status: 'Resolved', resolution_method: 'Separate Payment' });
+        .send({ status: 'Resolved', resolution_method: 'Separate Payment', payment_method: 'Cash' });
       expect(again.status).toBe(409);
     } finally {
       await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [penaltyId]);
@@ -196,6 +197,124 @@ describe('POST /api/penalties/:id/resolve', () => {
         await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
       }
     });
+
+    it('Separate Payment without payment_method -> 422', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Separate Payment' });
+        expect(res.status).toBe(422);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Separate Payment + GCash without reference_no -> 400', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Separate Payment', payment_method: 'GCash' });
+        expect(res.status).toBe(400);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Separate Payment + GCash + reference_no -> 200, persisted and visible on a subsequent GET', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent.post(`/api/penalties/${id}/resolve`).send({
+          status: 'Resolved',
+          resolution_method: 'Separate Payment',
+          payment_method: 'GCash',
+          reference_no: 'GCASH-PEN-TEST',
+        });
+        expect(res.status).toBe(200);
+        expect(res.body.payment_method).toBe('GCash');
+        expect(res.body.reference_no).toBe('GCASH-PEN-TEST');
+
+        const getRes = await agent.get(`/api/penalties/${id}`);
+        expect(getRes.body.payment_method).toBe('GCash');
+        expect(getRes.body.reference_no).toBe('GCASH-PEN-TEST');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Separate Payment + Cash -> 200 without a reference (optional field)', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Separate Payment', payment_method: 'Cash' });
+        expect(res.status).toBe(200);
+        expect(res.body.payment_method).toBe('Cash');
+        expect(res.body.reference_no).toBeNull();
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('reference_no over 50 chars -> 400', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent.post(`/api/penalties/${id}/resolve`).send({
+          status: 'Resolved',
+          resolution_method: 'Separate Payment',
+          payment_method: 'GCash',
+          reference_no: 'X'.repeat(51),
+        });
+        expect(res.status).toBe(400);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Deposit Deduction with a stray payment_method/reference_no -> 422', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent.post(`/api/penalties/${id}/resolve`).send({
+          status: 'Resolved',
+          resolution_method: 'Deposit Deduction',
+          payment_method: 'Cash',
+        });
+        expect(res.status).toBe(422);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Waived with a stray payment_method -> 422', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Waived', payment_method: 'Cash' });
+        expect(res.status).toBe(422);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('Deposit Deduction resolves with payment_method/reference_no left NULL in the DB', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Deposit Deduction' });
+        expect(res.status).toBe(200);
+        expect(res.body.payment_method).toBeNull();
+        expect(res.body.reference_no).toBeNull();
+
+        const [rows] = await pool.query('SELECT payment_method, reference_no FROM Late_Penalties WHERE penalty_id = ?', [id]);
+        expect(rows[0].payment_method).toBeNull();
+        expect(rows[0].reference_no).toBeNull();
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
   });
 
   it('seeded penalty 1 (already Resolved) -> 409, untouched', async () => {
@@ -203,7 +322,7 @@ describe('POST /api/penalties/:id/resolve', () => {
 
     const res = await agent
       .post('/api/penalties/1/resolve')
-      .send({ status: 'Resolved', resolution_method: 'Separate Payment' });
+      .send({ status: 'Resolved', resolution_method: 'Separate Payment', payment_method: 'Cash' });
     expect(res.status).toBe(409);
 
     const after = await agent.get('/api/penalties/1');

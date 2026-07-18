@@ -126,6 +126,7 @@ export default function NewRental() {
   const [expectedReturnDate, setExpectedReturnDate] = useState('');
   const [depositMethod, setDepositMethod] = useState('');
   const [depositOverride, setDepositOverride] = useState('');
+  const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
 
   // Submission
@@ -295,7 +296,10 @@ export default function NewRental() {
   const canAdvanceFrom = {
     1: selectedCustomer !== null,
     2: selectedUnits.length > 0,
-    3: expectedReturnDate !== '' && depositMethod !== '',
+    3:
+      expectedReturnDate !== '' &&
+      depositMethod !== '' &&
+      (depositMethod !== 'GCash' || referenceNo.trim() !== ''),
   };
 
   function goNext() {
@@ -320,6 +324,7 @@ export default function NewRental() {
         expected_return_date: expectedReturnDate,
         deposit_method: depositMethod,
         ...(overrideActive ? { deposit_override: Number(depositOverride) } : {}),
+        ...(referenceNo.trim() ? { reference_no: referenceNo.trim() } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       };
       const result = await createRental(payload);
@@ -638,6 +643,14 @@ export default function NewRental() {
                   placeholder="Select method"
                   value={depositMethod}
                   onChange={(e) => setDepositMethod(e.target.value)}
+                />
+              </Field>
+              <Field label="Reference no." required={depositMethod === 'GCash'}>
+                <TextInput
+                  placeholder={depositMethod === 'GCash' ? 'GCash reference number' : 'Optional'}
+                  value={referenceNo}
+                  onChange={(e) => setReferenceNo(e.target.value)}
+                  maxLength={50}
                 />
               </Field>
             </div>

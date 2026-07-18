@@ -1,7 +1,7 @@
 import * as rentalsService from '../services/rentals.service.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
-import { date, enumOf, money, positiveInt, string } from '../shared/validate.js';
+import { date, enumOf, money, positiveInt, referenceNo, string } from '../shared/validate.js';
 
 const MAX_TEXT_LENGTH = 255;
 
@@ -75,6 +75,8 @@ export async function create(req, res) {
       ? money(body.deposit_override, 'deposit_override')
       : null;
 
+  const depositReferenceNo = referenceNo(body.reference_no, depositMethod, 'reference_no');
+
   const notes = optionalString(body.notes, 'notes');
 
   const result = await rentalsService.checkout(req.session.user, {
@@ -83,6 +85,7 @@ export async function create(req, res) {
     expected_return_date: expectedReturnDate,
     deposit_method: depositMethod,
     deposit_override: depositOverride,
+    reference_no: depositReferenceNo,
     notes,
   });
 

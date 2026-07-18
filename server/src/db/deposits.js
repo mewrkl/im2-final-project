@@ -48,8 +48,8 @@ export async function list(executor, { status, uncovered } = {}, { limit, offset
   const orderBy = status === 'Held' ? 'd.created_at ASC' : 'd.resolved_at DESC';
 
   let sql = `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method,
-            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.created_at
+            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method, d.reference_no,
+            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no, d.created_at
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
@@ -85,8 +85,9 @@ export async function count(executor, { status, uncovered } = {}) {
 export async function getById(executor, id) {
   const [rows] = await executor.query(
     `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method,
-            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.created_at, d.notes,
+            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method, d.reference_no,
+            d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no,
+            d.created_at, d.notes,
             r.rental_date, r.expected_return_date, r.actual_return_date
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
@@ -245,12 +246,12 @@ export async function resolve(executor, id, { status, refundAmount, method, note
  * stays as written (ADR-0007).
  * Returns `affectedRows` (0 means already settled, no shortfall, or missing).
  */
-export async function settleBalance(executor, id, { uncoveredStatus }) {
+export async function settleBalance(executor, id, { uncoveredStatus, balanceMethod, balanceReferenceNo }) {
   const [result] = await executor.query(
     `UPDATE Deposits
-        SET uncovered_status = ?
+        SET uncovered_status = ?, balance_method = ?, balance_reference_no = ?
       WHERE deposit_id = ? AND uncovered_status = 'Outstanding'`,
-    [uncoveredStatus, id]
+    [uncoveredStatus, balanceMethod ?? null, balanceReferenceNo ?? null, id]
   );
   return result.affectedRows;
 }
@@ -266,22 +267,22 @@ export async function settleBalance(executor, id, { uncoveredStatus }) {
  *    lockByIds, so the sum is exactly the values just checked.
  * Returns insertId.
  */
-export async function create(executor, { rentalId, method, depositOverride, inventoryIds }) {
+export async function create(executor, { rentalId, method, referenceNo, depositOverride, inventoryIds }) {
   if (depositOverride !== null && depositOverride !== undefined) {
     const [result] = await executor.query(
-      `INSERT INTO Deposits (rental_id, amount, method) VALUES (?, ?, ?)`,
-      [rentalId, depositOverride, method]
+      `INSERT INTO Deposits (rental_id, amount, method, reference_no) VALUES (?, ?, ?, ?)`,
+      [rentalId, depositOverride, method, referenceNo ?? null]
     );
     return result.insertId;
   }
 
   const placeholders = inventoryIds.map(() => '?').join(', ');
   const [result] = await executor.query(
-    `INSERT INTO Deposits (rental_id, amount, method)
-     SELECT ?, COALESCE(SUM(deposit_amount), 0), ?
+    `INSERT INTO Deposits (rental_id, amount, method, reference_no)
+     SELECT ?, COALESCE(SUM(deposit_amount), 0), ?, ?
        FROM Inventory
       WHERE inventory_id IN (${placeholders})`,
-    [rentalId, method, ...inventoryIds]
+    [rentalId, method, referenceNo ?? null, ...inventoryIds]
   );
   return result.insertId;
 }

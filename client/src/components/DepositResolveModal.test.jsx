@@ -188,17 +188,72 @@ describe('DepositResolveModal — settling an outstanding balance', () => {
     expect(within(dialog).getByText('₱3,200.00')).toBeInTheDocument();
   });
 
-  it('"Mark paid" calls settleBalance directly, no confirm pane', async () => {
+  it('"Mark paid" requires a method before calling settleBalance', async () => {
     const user = userEvent.setup();
-    const onResolved = vi.fn();
-    depositsApi.settleBalance.mockResolvedValue({ ...RESOLVED_WITH_BALANCE, uncovered_status: 'Paid' });
-    renderModal({ depositId: 8, onResolved });
+    renderModal({ depositId: 8 });
 
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('Outstanding balance');
     await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
 
-    await waitFor(() => expect(depositsApi.settleBalance).toHaveBeenCalledWith(8, { uncovered_status: 'Paid' }));
+    expect(depositsApi.settleBalance).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/Select a payment method/)).toBeInTheDocument();
+  });
+
+  it('"Mark paid" + Cash calls settleBalance with the method, no reference required', async () => {
+    const user = userEvent.setup();
+    const onResolved = vi.fn();
+    depositsApi.settleBalance.mockResolvedValue({ ...RESOLVED_WITH_BALANCE, uncovered_status: 'Paid', balance_method: 'Cash' });
+    renderModal({ depositId: 8, onResolved });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.selectOptions(within(dialog).getByLabelText(/Payment method/), 'Cash');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+
+    await waitFor(() =>
+      expect(depositsApi.settleBalance).toHaveBeenCalledWith(8, { uncovered_status: 'Paid', balance_method: 'Cash' }),
+    );
+    expect(onResolved).toHaveBeenCalled();
+  });
+
+  it('"Mark paid" + GCash without a reference is blocked client-side', async () => {
+    const user = userEvent.setup();
+    renderModal({ depositId: 8 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.selectOptions(within(dialog).getByLabelText(/Payment method/), 'GCash');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+
+    expect(depositsApi.settleBalance).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/Reference no\. is required/)).toBeInTheDocument();
+  });
+
+  it('"Mark paid" + GCash + reference calls settleBalance with both fields', async () => {
+    const user = userEvent.setup();
+    const onResolved = vi.fn();
+    depositsApi.settleBalance.mockResolvedValue({
+      ...RESOLVED_WITH_BALANCE,
+      uncovered_status: 'Paid',
+      balance_method: 'GCash',
+      balance_reference_no: 'GCASH-999',
+    });
+    renderModal({ depositId: 8, onResolved });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Outstanding balance');
+    await user.selectOptions(within(dialog).getByLabelText(/Payment method/), 'GCash');
+    await user.type(within(dialog).getByLabelText(/Reference no\./), 'GCASH-999');
+    await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+
+    await waitFor(() =>
+      expect(depositsApi.settleBalance).toHaveBeenCalledWith(8, {
+        uncovered_status: 'Paid',
+        balance_method: 'GCash',
+        balance_reference_no: 'GCASH-999',
+      }),
+    );
     expect(onResolved).toHaveBeenCalled();
   });
 
@@ -236,6 +291,7 @@ describe('DepositResolveModal — settling an outstanding balance', () => {
 
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('Outstanding balance');
+    await user.selectOptions(within(dialog).getByLabelText(/Payment method/), 'Cash');
     await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
 
     expect(await within(dialog).findByText('This balance is already Paid')).toBeInTheDocument();

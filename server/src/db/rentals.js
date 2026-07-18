@@ -245,8 +245,8 @@ export async function listItems(executor, rentalId) {
 /** The 1:1 deposit row for a rental, or undefined if none exists. */
 export async function getDeposit(executor, rentalId) {
   const [rows] = await executor.query(
-    `SELECT deposit_id, rental_id, amount, status, refund_amount, method, resolved_at,
-            uncovered_amount, uncovered_status, notes
+    `SELECT deposit_id, rental_id, amount, status, refund_amount, method, reference_no, resolved_at,
+            uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes
        FROM Deposits
       WHERE rental_id = ?`,
     [rentalId]
@@ -262,7 +262,7 @@ export async function getDeposit(executor, rentalId) {
 export async function getPenalty(executor, rentalId) {
   const [rows] = await executor.query(
     `SELECT penalty_id, rental_id, days_overdue, daily_penalty_rate, penalty_amount,
-            status, resolution_method, assessed_at
+            status, resolution_method, payment_method, reference_no, assessed_at
        FROM Late_Penalties
       WHERE rental_id = ?`,
     [rentalId]

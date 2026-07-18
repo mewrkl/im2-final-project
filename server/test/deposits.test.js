@@ -609,17 +609,22 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
 
     it('deposit 6 (1500.00 Outstanding): Paid -> 200; re-settle -> 409; amount never moves', async () => {
-      const res = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Paid' });
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'Cash' });
       expect(res.status).toBe(200);
       expect(res.body.uncovered_status).toBe('Paid');
       // What was owed at settlement is a financial record — settling it says
       // where it stands, never rewrites the figure (ADR-0007).
       expect(res.body.uncovered_amount).toBe('1500.00');
+      expect(res.body.balance_method).toBe('Cash');
 
       const again = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Written Off' });
       expect(again.status).toBe(409);
 
-      await pool.query(`UPDATE Deposits SET uncovered_status = 'Outstanding' WHERE deposit_id = 6`);
+      await pool.query(
+        `UPDATE Deposits SET uncovered_status = 'Outstanding', balance_method = NULL, balance_reference_no = NULL WHERE deposit_id = 6`
+      );
     });
 
     it("'Outstanding' is not a settle target -> 400", async () => {
@@ -628,13 +633,74 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
 
     it('a deposit with no shortfall -> 422', async () => {
-      const res = await agent.post('/api/deposits/3/settle-balance').send({ uncovered_status: 'Paid' });
+      const res = await agent.post('/api/deposits/3/settle-balance').send({ uncovered_status: 'Paid', balance_method: 'Cash' });
       expect(res.status).toBe(422);
     });
 
     it('unknown deposit -> 404', async () => {
-      const res = await agent.post('/api/deposits/999999/settle-balance').send({ uncovered_status: 'Paid' });
+      const res = await agent
+        .post('/api/deposits/999999/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'Cash' });
       expect(res.status).toBe(404);
+    });
+
+    it('Paid without balance_method -> 422', async () => {
+      const res = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Paid' });
+      expect(res.status).toBe(422);
+    });
+
+    it('Paid + GCash without balance_reference_no -> 400', async () => {
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'GCash' });
+      expect(res.status).toBe(400);
+    });
+
+    it('Paid + GCash + balance_reference_no -> 200, persisted and visible on a subsequent GET', async () => {
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'GCash', balance_reference_no: 'GCASH-BAL-0006' });
+      expect(res.status).toBe(200);
+      expect(res.body.balance_method).toBe('GCash');
+      expect(res.body.balance_reference_no).toBe('GCASH-BAL-0006');
+
+      const getRes = await agent.get('/api/deposits/6');
+      expect(getRes.body.balance_method).toBe('GCash');
+      expect(getRes.body.balance_reference_no).toBe('GCASH-BAL-0006');
+
+      await pool.query(
+        `UPDATE Deposits SET uncovered_status = 'Outstanding', balance_method = NULL, balance_reference_no = NULL WHERE deposit_id = 6`
+      );
+    });
+
+    it('Paid + Cash -> 200 without a reference (optional field)', async () => {
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'Cash' });
+      expect(res.status).toBe(200);
+      expect(res.body.balance_method).toBe('Cash');
+      expect(res.body.balance_reference_no).toBeNull();
+
+      await pool.query(
+        `UPDATE Deposits SET uncovered_status = 'Outstanding', balance_method = NULL, balance_reference_no = NULL WHERE deposit_id = 6`
+      );
+    });
+
+    it('balance_reference_no over 50 chars -> 400', async () => {
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Paid', balance_method: 'GCash', balance_reference_no: 'X'.repeat(51) });
+      expect(res.status).toBe(400);
+    });
+
+    it('Written Off with a stray balance_method/balance_reference_no -> 422', async () => {
+      const res = await agent
+        .post('/api/deposits/6/settle-balance')
+        .send({ uncovered_status: 'Written Off', balance_method: 'Cash' });
+      expect(res.status).toBe(422);
+
+      const [rows] = await pool.query('SELECT uncovered_status FROM Deposits WHERE deposit_id = 6');
+      expect(rows[0].uncovered_status).toBe('Outstanding');
     });
   });
 

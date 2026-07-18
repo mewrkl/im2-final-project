@@ -160,6 +160,30 @@ export function password(value, field) {
   return value;
 }
 
+/**
+ * Reference number tied to a Cash/GCash payment method: required (trimmed,
+ * <= maxLength) when method is 'GCash'; optional (trimmed, or null) when
+ * 'Cash'. Shared by every money-in capture point (checkout deposit, balance
+ * settlement, penalty separate payment) so the rule can't drift between them.
+ */
+export function referenceNo(value, method, field, maxLength = 50) {
+  const hasValue = typeof value === 'string' ? value.trim() !== '' : value !== undefined && value !== null;
+  if (!hasValue) {
+    if (method === 'GCash') {
+      throw new AppError(400, `${field} is required when method is GCash`);
+    }
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new AppError(400, `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > maxLength) {
+    throw new AppError(400, `${field} must be at most ${maxLength} characters`);
+  }
+  return trimmed;
+}
+
 /** Accepts a boolean, or the strings/numbers 'true'/'false', 1/0, '1'/'0'. */
 export function boolean(value, field) {
   if (typeof value === 'boolean') {

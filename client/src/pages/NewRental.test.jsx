@@ -169,9 +169,12 @@ async function selectUnits(user, serials) {
   }
 }
 
-function fillDateAndMethod(method = 'GCash') {
+function fillDateAndMethod(method = 'GCash', referenceNo = 'GCASH-REF-001') {
   fireEvent.change(screen.getByLabelText(/^Expected return date/), { target: { value: '2026-08-01' } });
   fireEvent.change(screen.getByLabelText(/^Deposit method/), { target: { value: method } });
+  if (method === 'GCash') {
+    fireEvent.change(screen.getByLabelText(/^Reference no\./), { target: { value: referenceNo } });
+  }
 }
 
 describe('NewRental wizard', () => {
@@ -255,6 +258,7 @@ describe('NewRental wizard', () => {
       expected_return_date: '2026-08-01',
       deposit_method: 'GCash',
       deposit_override: 9999,
+      reference_no: 'GCASH-REF-001',
     });
 
     expect(await screen.findByText('Rental Detail 42')).toBeInTheDocument();

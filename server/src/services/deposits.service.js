@@ -5,7 +5,7 @@ import * as penaltiesDb from '../db/penalties.js';
 import * as rentalsDb from '../db/rentals.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
-import { enumOf, money } from '../shared/validate.js';
+import { enumOf, money, referenceNo } from '../shared/validate.js';
 import { parsePagination } from '../shared/pagination.js';
 
 // Deposits `status` ENUM minus 'Held' — 'Held' is the queue's *starting*
@@ -290,7 +290,22 @@ export async function settleBalance(id, body = {}) {
     throw new AppError(422, 'This deposit has no uncovered balance to settle');
   }
 
-  const affectedRows = await depositsDb.settleBalance(pool, id, { uncoveredStatus });
+  let balanceMethod = null;
+  let balanceReferenceNo = null;
+  if (uncoveredStatus === 'Paid') {
+    if (body.balance_method === undefined || body.balance_method === null || body.balance_method === '') {
+      throw new AppError(422, 'balance_method is required to settle a balance as Paid');
+    }
+    balanceMethod = enumOf(body.balance_method, ENUMS.depositMethod, 'balance_method');
+    balanceReferenceNo = referenceNo(body.balance_reference_no, balanceMethod, 'balance_reference_no');
+  } else if (
+    (body.balance_method !== undefined && body.balance_method !== null && body.balance_method !== '') ||
+    (body.balance_reference_no !== undefined && body.balance_reference_no !== null && body.balance_reference_no !== '')
+  ) {
+    throw new AppError(422, 'balance_method/balance_reference_no must not be supplied when writing off a balance');
+  }
+
+  const affectedRows = await depositsDb.settleBalance(pool, id, { uncoveredStatus, balanceMethod, balanceReferenceNo });
   if (affectedRows === 0) {
     throw new AppError(409, `This balance is already ${existing.uncovered_status}`);
   }
