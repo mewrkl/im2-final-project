@@ -22,7 +22,7 @@ import TextInput from '../components/form/TextInput.jsx';
 import Select from '../components/form/Select.jsx';
 import ListSummary from '../components/ListSummary.jsx';
 import Card from '../components/Card.jsx';
-import StatusDonut from '../components/charts/StatusDonut.jsx';
+import CompositionStrip from '../components/charts/CompositionStrip.jsx';
 
 const AVAILABILITY_VALUES = ['Available', 'Rented Out', 'Under Maintenance', 'Retired'];
 const FILTERS = [{ value: '', label: 'All' }, ...AVAILABILITY_VALUES.map((v) => ({ value: v, label: v }))];
@@ -62,52 +62,57 @@ function buildColumns(openStatusModal) {
   ];
 }
 
-// The "All" state: stat cards + one count-weighted donut, never a table
-// (Penalties' instructor pattern — the table only renders once a facet is
-// chosen). Mounted only while no availability/category/search is active,
-// so the summary fetch and the list fetch never run for a view that isn't
-// showing.
+// The "All" state: one bento grid — a card per availability over one slim
+// full-width composition strip — never a table (Penalties' instructor
+// pattern — the table only renders once a facet is chosen). Mounted only
+// while no availability/category/search is active, so the summary fetch
+// and the list fetch never run for a view that isn't showing.
+//
+// The old fleet donut re-plotted the exact counts sitting in the cards
+// above it; the strip keeps only what the cards can't show — proportion
+// at a glance — in ~40px instead of a 220px well. (The dashboard keeps
+// its own fleet donut — uncommitted owner WIP, untouched.)
+const SUMMARY_SKELETON = [
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'strip', colSpan: 4 },
+];
+
 function InventorySummary({ refreshKey }) {
   const { data, loading, error } = useSummary(getInventorySummary, [refreshKey]);
 
-  const cards = (data?.by_availability ?? []).map((row) => ({
-    key: row.availability,
-    label: row.availability,
-    count: row.count,
-    // No secondary line for inventory cards (undefined) — unlike Deposits
-    // or Penalties, a unit count alone is the whole story here.
-    secondary: undefined,
-    tone: row.count === 0 ? 'muted' : 'default',
-    to: `/inventory?availability=${encodeURIComponent(row.availability)}`,
-  }));
+  const availabilityRows = data?.by_availability ?? [];
+  const stripData = availabilityRows.map((row) => ({ name: row.availability, value: row.count }));
 
-  const donutData = (data?.by_availability ?? []).map((row) => ({ name: row.availability, value: row.count }));
+  const tiles = data
+    ? [
+        ...availabilityRows.map((row) => ({
+          key: row.availability,
+          card: {
+            label: row.availability,
+            count: row.count,
+            // No secondary line for inventory cards (undefined) — unlike
+            // Deposits or Penalties, a unit count alone is the whole story.
+            secondary: undefined,
+            tone: row.count === 0 ? 'muted' : 'default',
+            to: `/inventory?availability=${encodeURIComponent(row.availability)}`,
+          },
+        })),
+        {
+          key: 'composition',
+          colSpan: 4,
+          content: (
+            <Card title="Fleet composition">
+              <CompositionStrip data={stripData} colors={STATUS_CHART_COLORS} emptyMessage="No inventory yet." />
+            </Card>
+          ),
+        },
+      ]
+    : [];
 
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      cards={cards}
-      columns={4}
-      skeletonCount={4}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* Deliberately mirrors the dashboard's fleet donut — same data
-              (Inventory.availability counts), placed here at the domain
-              page instead. Dashboard.jsx keeps its own inline copy (owner
-              WIP, uncommitted) — unify once that lands. */}
-          <Card title="Fleet status">
-            <StatusDonut
-              data={donutData}
-              colors={STATUS_CHART_COLORS}
-              centerSubLabel="units"
-              emptyMessage="No inventory yet."
-            />
-          </Card>
-        </div>
-      }
-    />
-  );
+  return <ListSummary loading={loading} error={error} columns={4} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
 }
 
 // The filtered/full view: one paginated table for whatever facet(s) are
