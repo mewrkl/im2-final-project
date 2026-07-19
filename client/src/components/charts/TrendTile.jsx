@@ -12,15 +12,15 @@ export default function TrendTile({ label, total, subLabel = '', children }) {
     <div className="flex h-full flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-card">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
+        <p className="mt-1 text-3xl font-semibold tabular-nums text-gray-900">
           {total}
           {subLabel && <span className="ml-1.5 text-xs font-normal tracking-normal text-gray-500">{subLabel}</span>}
         </p>
       </div>
-      {/* mt-auto pins the chart to the tile's bottom edge, so any slack
-          from grid-row stretching opens up between number and chart
-          instead of leaving a ragged gap under the axis. */}
-      <div className="mt-auto min-w-0">{children}</div>
+      {/* flex-1 + mt-auto: in a fill layout the slot absorbs the cell's
+          spare height (charts pass height="100%"); in a natural-height
+          tile it collapses to the content. */}
+      <div className="mt-auto min-w-0 flex-1">{children}</div>
     </div>
   );
 }

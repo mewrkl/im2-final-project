@@ -13,9 +13,22 @@ const COL_SPAN = {
   2: 'lg:col-span-2',
   3: 'lg:col-span-3',
   4: 'lg:col-span-4',
+  6: 'lg:col-span-6',
 };
 const ROW_SPAN = {
   2: 'lg:row-span-2',
+};
+
+// Viewport-fill presets (lg only — below lg everything stacks at natural
+// height). min-height, never a fixed height: short viewports let the grid
+// grow and `main` scroll rather than crushing tiles. The calc reserves
+// the page chrome above the grid (main padding + header + filter row).
+// 'fill-chart-last': one row of cards, then the chart row absorbs the
+// rest. 'fill-hero-first': two stretched rows (a 2×2 hero chart beside
+// cards), then a natural bottom card row.
+const LAYOUTS = {
+  'fill-chart-last': 'lg:min-h-[calc(100vh-15rem)] lg:grid-rows-[auto_minmax(0,1fr)]',
+  'fill-hero-first': 'lg:min-h-[calc(100vh-15rem)] lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto]',
 };
 
 // Chart/custom tiles are full-width below lg (a squeezed half-column chart
@@ -54,8 +67,9 @@ export default function ListSummary({
   skeletonCount = 4,
   tiles = null,
   skeleton = [],
+  layout = null,
 }) {
-  const gridClass = `grid grid-cols-2 gap-4 sm:grid-cols-3 ${GRID_COLS[columns] ?? GRID_COLS[5]}`;
+  const gridClass = `grid grid-cols-2 gap-4 sm:grid-cols-3 ${GRID_COLS[columns] ?? GRID_COLS[5]} ${LAYOUTS[layout] ?? ''}`;
 
   if (error) {
     return (
@@ -74,7 +88,13 @@ export default function ListSummary({
               <Card key={i} className={contentTileClass(shape)}>
                 <div
                   className={`${
-                    shape.kind === 'strip' ? 'h-[56px]' : shape.rowSpan === 2 ? 'h-[220px]' : 'h-[160px]'
+                    shape.kind === 'strip'
+                      ? 'h-[56px]'
+                      : layout
+                        ? 'h-full min-h-[220px]'
+                        : shape.rowSpan === 2
+                          ? 'h-[220px]'
+                          : 'h-[160px]'
                   } animate-pulse rounded bg-gray-100`}
                   aria-hidden="true"
                 />

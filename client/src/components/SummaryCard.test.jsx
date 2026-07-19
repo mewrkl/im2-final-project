@@ -50,7 +50,36 @@ describe('SummaryCard', () => {
 
   it('reserves the secondary line even when absent, so cards keep one height', () => {
     const { container } = renderCard({ label: 'Completed', count: 18, to: '/rentals?settlement=completed' });
-    // Three <p> lines always render: label, count, and the reserved line.
-    expect(container.querySelectorAll('p')).toHaveLength(3);
+    // Label, count, and the reserved bottom line always render (spans
+    // inside the link, label first / reserved line last).
+    const lines = container.querySelector('a > span').children;
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent('Completed');
+    expect(lines[2]).toHaveTextContent('');
+  });
+
+  // The statusTones accent: an 8px dot before the label; only `urgent`
+  // tints the number itself (restraint rule lives in the tone map).
+  it('an accent renders the tone dot without touching a non-urgent count', () => {
+    renderCard({ label: 'Active', count: 8, accent: 'good', to: '/rentals?status=Active' });
+    const label = screen.getByText('Active');
+    expect(label.querySelector('[aria-hidden="true"]')).toHaveClass('bg-[#0ca30c]');
+    expect(screen.getByText('8')).toHaveClass('text-gray-900');
+  });
+
+  it('an urgent accent tints the count red', () => {
+    renderCard({ label: 'Overdue', count: 3, accent: 'urgent', to: '/rentals?status=Overdue' });
+    expect(screen.getByText('3')).toHaveClass('text-red-600');
+  });
+
+  it('muted overrides the accent: gray dot, gray count', () => {
+    renderCard({ label: 'Forfeited', count: 0, tone: 'muted', accent: 'urgent', to: '/deposits?status=Forfeited' });
+    expect(screen.getByText('Forfeited').querySelector('[aria-hidden="true"]')).toHaveClass('bg-gray-300');
+    expect(screen.getByText('0')).toHaveClass('text-gray-400');
+  });
+
+  it('size="hero" renders the larger count', () => {
+    renderCard({ label: 'Total customers', count: 20, size: 'hero' });
+    expect(screen.getByText('20')).toHaveClass('text-4xl');
   });
 });

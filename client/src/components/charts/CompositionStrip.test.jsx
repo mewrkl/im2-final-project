@@ -18,12 +18,11 @@ describe('CompositionStrip', () => {
     expect(segments[0]).toHaveAttribute('title', 'Available: 6');
   });
 
-  it('keeps every value in the legend, zero-count entries muted', () => {
+  it('excludes zero-count entries from the legend too — the stat cards keep the vocabulary', () => {
     render(<CompositionStrip data={DATA} colors={COLORS} />);
     const items = screen.getAllByRole('listitem');
-    expect(items).toHaveLength(3);
-    expect(items[2]).toHaveTextContent('Retired');
-    expect(items[2].querySelector('.tabular-nums')).toHaveClass('text-gray-400');
+    expect(items).toHaveLength(2);
+    expect(screen.queryByText('Retired')).not.toBeInTheDocument();
   });
 
   it('an all-zero dataset renders the empty line, not an empty strip', () => {

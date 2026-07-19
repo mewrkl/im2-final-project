@@ -10,22 +10,21 @@ const DATA = [
 ];
 
 describe('HorizontalMoneyBars', () => {
-  it('renders one row per entry, in order, with the formatted value', () => {
+  it('renders nonzero rows in order with formatted values — zero rows are excluded (chart, not card)', () => {
     render(<HorizontalMoneyBars data={DATA} colors={COLORS} formatValue={(v) => `₱${v}`} />);
     const rows = screen.getAllByRole('listitem');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Pending');
     expect(rows[0]).toHaveTextContent('₱300');
-    expect(rows[2]).toHaveTextContent('Waived');
-    expect(rows[2]).toHaveTextContent('₱0');
+    expect(screen.queryByText('Waived')).not.toBeInTheDocument();
   });
 
-  it('scales bar widths against the largest value, keeping zero-value rows visible', () => {
+  it('scales bar widths against the largest value', () => {
     const { container } = render(<HorizontalMoneyBars data={DATA} colors={COLORS} />);
     const fills = container.querySelectorAll('ul span > span');
+    expect(fills).toHaveLength(2);
     expect(fills[0].style.width).toBe('25%'); // 300 / 1200
     expect(fills[1].style.width).toBe('100%');
-    expect(fills[2].style.width).toBe('0%');
   });
 
   it('an all-zero dataset renders the empty line, not empty tracks', () => {

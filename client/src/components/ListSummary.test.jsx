@@ -98,4 +98,17 @@ describe('ListSummary bento mode', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
+
+  it('a fill layout preset stretches the grid to the viewport, on load AND on skeleton', () => {
+    const { container, rerender } = renderSummary({ tiles: TILES, columns: 4, layout: 'fill-chart-last' });
+    expect(container.firstChild.className).toContain('lg:min-h-[calc(100vh-15rem)]');
+    expect(container.firstChild.className).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
+
+    rerender(
+      <MemoryRouter>
+        <ListSummary loading tiles={[]} columns={4} layout="fill-chart-last" skeleton={[{ kind: 'chart', colSpan: 4 }]} />
+      </MemoryRouter>,
+    );
+    expect(container.firstChild.className).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
+  });
 });
