@@ -1,8 +1,8 @@
 # PRD — Photography Equipment Rental Management System (IM2 / CIS1204)
 
 **Source:** IM1 proposal `CIS1204 FINALS.pdf` (44 pp.), reconciled with the project stack spec.
-**Status:** Draft for review. Schema is live (12 tables — 10 graded domain + 2 supplemental:
-`Settings`, `sessions`); schema deltas #1–#10 are **applied**; architecture is documented in
+**Status:** Draft for review. Schema is live (13 tables — 11 graded domain + 2 supplemental:
+`Settings`, `sessions`); schema deltas #1–#14 are **applied**; architecture is documented in
 `docs/architecture/structure.md` + `docs/adr/`; backend/frontend not yet built.
 
 > **How to read this doc.** Everything not tagged is taken directly from the proposal.
@@ -74,12 +74,19 @@ Ordered as in the proposal's Main + Specific Objectives.
 6. **Damage assessment.** Document damage on return (severity, description, repair cost,
    deposit deduction), and allow a damage record to spawn a maintenance log.
 7. **Maintenance tracking.** Log preventive/corrective/cleaning/calibration events with
-   type, cost, dates, status; automatically flip unit availability to *Under Maintenance*
-   on log creation and revert on completion.
+   type, an estimated cost and a separately-recorded actual cost, dates, and a
+   seven-stage status pipeline (`Scheduled -> Diagnosing -> Awaiting Parts -> In
+   Progress -> Testing -> Completed`, plus an off-pipeline terminal `Cancelled`).
+   Opening a log **gates** unit availability — refused (409) against a *Rented Out*
+   or *Retired* unit — and auto-sets an eligible unit to *Under Maintenance*; reaching
+   either terminal stage **refcounts** the revert to *Available* so a unit is only
+   freed once every log against it is closed. Every stage change (and the log's
+   creation) is recorded as an audit event: from-stage, to-stage, note, actor, time.
+   **[ADR-0024, ADR-0025, ADR-0026]**
 8. **Late-penalty management.** Compute `days_overdue × configurable daily rate`; track
    penalty resolution.
 9. **RBAC & security.** Role-based access; enforce business rules server-side.
-10. **3NF + referential integrity.** All 10 domain tables in 3NF (the supplemental `Settings`
+10. **3NF + referential integrity.** All 11 domain tables in 3NF (the supplemental `Settings`
     and `sessions` tables sit outside the graded domain set), no partial/transitive
     dependencies, FK constraints across every child table, unique non-null serials.
 11. **Structured reporting.** Produce the 5 named operational reports (§6.9) within one
@@ -157,7 +164,9 @@ requirement (FR table) or objective.
   replacement column was needed — see D11.)
 - **Availability status** — `Available / Rented Out / Under Maintenance / Retired`. System
   **auto-sets** to *Rented Out* on checkout and reverts to *Available* on confirmed return.
-  Staff can manually flag *Under Maintenance* or *Retired*.
+  Staff can manually flag **Retired** only — a unit enters *Under Maintenance* solely by
+  having a maintenance log booked against it (§5.8); manual staff flagging to *Under
+  Maintenance* was removed.
 - **Condition logging** — record physical condition at checkout and return; condition
   changes update the unit's stored condition.
 
@@ -230,10 +239,34 @@ requirement (FR table) or objective.
 
 ### 5.8 Maintenance Logs (`Maintenance_Logs`) — on an inventory unit
 - **Log creation** — record maintenance for any unit: type (Preventive / Corrective /
-  Cleaning / Calibration), description, dates, cost, status. May be spawned by a damage
-  assessment (nullable link).
-- **Status tracking** — from *Scheduled* through *Completed*; creating a log **auto-sets** the
-  unit to *Under Maintenance*; completion reverts it to *Available*.
+  Cleaning / Calibration), description, dates, an optional `estimated_cost`, status. May
+  be spawned by a damage assessment (nullable link), which now lets the assessor **choose
+  the type** (defaults to Corrective) rather than always filing it as a repair; the
+  assessment's `repair_cost` becomes the spawned log's `estimated_cost`.
+- **[Decided] Gated creation.** A log may only be opened against a unit that is currently
+  *Available* or already *Under Maintenance*. A *Rented Out* or *Retired* unit is refused
+  (409) — a unit must be returned, or reinstated from Retired, before it can be logged.
+- **Seven-stage pipeline, forward-only, skip-ahead legal.**
+  `Scheduled -> Diagnosing -> Awaiting Parts -> In Progress -> Testing -> Completed`, plus a
+  terminal `Cancelled` that sits **off** the pipeline (reachable from any open stage,
+  requires a reason note). Skipping stages is legal — a Cleaning job has no diagnose or
+  parts phase, so `Scheduled -> Completed` in one move is allowed. Moving backwards, or out
+  of either terminal stage, is never legal.
+- **Auto-set / refcounted revert.** Opening an eligible log **auto-sets** the unit to *Under
+  Maintenance*. **Both** terminal stages (*Completed* and *Cancelled*) release the unit, but
+  the revert is **refcounted**: it only fires when no other open log remains against that
+  unit. Two open logs on one unit means completing the first leaves it *Under Maintenance*;
+  closing the last one frees it.
+- **Cost — two fields, not one.** `estimated_cost` (nullable; NULL means "not yet quoted",
+  distinct from a genuine `0.00`) is set at creation or left blank. `actual_cost` is
+  nullable until the job reaches *Completed*, at which point it is **required** — a
+  completed job with no recorded cost cannot exist. Cost is always a manual staff entry;
+  there is no rate card or formula to derive it from.
+- **Audit trail (`Maintenance_Events`)** — an append-only child table recording every stage
+  change plus a creation event: `from_stage` (NULL on creation), `to_stage`, `note`,
+  `recorded_by` (the acting staff member), `recorded_at`. This is what makes a job's
+  history legible — not just where it is now, but how it got there and who moved it.
+  **[ADR-0024, ADR-0025, ADR-0026]**
 
 ### 5.9 Late Penalties (`Late_Penalties`) — attaches to an overdue rental
 - **Calculation** — on late return, compute `days_overdue × configurable daily penalty
@@ -264,7 +297,7 @@ requirement (FR table) or objective.
   configurable values). Chosen because the proposal explicitly ties configuration to the
   Administrator role ("penalty per day would be configurable").
 - **Schema delta APPLIED:** the minimal `Settings` table (single-row/key-value) is live in
-  `db/schema.sql`. **Note:** this is a **supplemental** table beyond the 10 graded domain
+  `db/schema.sql`. **Note:** this is a **supplemental** table beyond the 11 graded domain
   tables (as is the `sessions` store table, ADR-0003) — kept intentionally minimal and
   outside the 3NF-graded domain set.
 
@@ -275,8 +308,10 @@ The 5 named reports (kept as SQL query files in `/db/queries/`):
 2. **Equipment Utilization Report** — rental frequency per unit and per category.
 3. **Deposit Summary Report** — financial summary of held / refunded / forfeited deposits
    in a period.
-4. **Maintenance Cost Report** — cumulative maintenance cost per unit repaired and per
-   category in a period.
+4. **Maintenance Cost Report** — cumulative **actual cost**, summed over **Completed**
+   logs only, per unit repaired and per category in a period. An open job's
+   `estimated_cost` is a forecast, not money spent, so it is excluded — this is a spend
+   report.
 5. **Penalty Collection Report** — penalties assessed / deducted / paid / waived in a period.
 
 Plus **User Account Management** (admin) and the two operational views (overdue rentals §5.4,
@@ -289,7 +324,7 @@ held deposits §5.6).
 Written as verifiable checks. **DB criteria are the graded core.**
 
 ### Database (must-pass)
-- [ ] All 10 domain tables exist and are in **3NF** — no partial or transitive dependencies.
+- [ ] All 11 domain tables exist and are in **3NF** — no partial or transitive dependencies.
 - [ ] **Every** child table has explicit FK constraints; `ON DELETE`/`ON UPDATE` chosen
       deliberately (composition → `CASCADE`; financial records → `RESTRICT`; optional links →
       `SET NULL`).
@@ -314,8 +349,11 @@ Written as verifiable checks. **DB criteria are the graded core.**
 - [ ] **[D5]** `Overdue` is a while-out state (system-flipped when still out past
       `expected_return_date`); on return the status always becomes **Returned**, and lateness
       is recorded via `Late_Penalties`, not by staying in `Overdue`.
-- [ ] Creating a maintenance log flips the unit to *Under Maintenance*; completing it reverts
-      to *Available*.
+- [ ] Opening a maintenance log against a *Rented Out* or *Retired* unit is **blocked**
+      (409); against an *Available* or already *Under Maintenance* unit it **auto-sets**
+      the unit to *Under Maintenance*.
+- [ ] Reaching a terminal stage (*Completed* or *Cancelled*) reverts the unit to
+      *Available* **only when no other open log remains against it** (refcounted revert).
 - [ ] Late penalty = `days_overdue × daily_penalty_rate`, with the rate read from the
       Settings table (admin-editable).
 - [ ] A rental + its items + its deposit are written in a **single transaction** (all-or-nothing).
@@ -356,7 +394,7 @@ Written as verifiable checks. **DB criteria are the graded core.**
 |---|---|---|---|
 | D1 | Gov-ID storage | **Masked (last 4) + keyed HMAC-SHA-256 hash** (revised 2026-07-07) | Raw number in-flight only, never persisted/logged; hash (server-internal) enables duplicate detection + full-number search. RA 10173 data-minimization; documented deviation from proposal's "encrypt full number." |
 | D2 | Late-penalty model | **`status` + `resolution_method`** | Normalizes proposal's flat list; preserves 3NF. Schema delta **applied**. |
-| D3 | Penalty-rate config | **Settings table (admin-editable)** | Proposal ties config to the admin role. Adds an 11th, supplemental table beyond the 10 graded domain tables. Schema delta **applied**. |
+| D3 | Penalty-rate config | **Settings table (admin-editable)** | Proposal ties config to the admin role. Adds an 11th table overall, supplemental to the (then-)10 graded domain tables. Schema delta **applied**. *(The domain count has since grown to 11 — see ADR-0025.)* |
 | D4 | Receipt/agreement printing | **Reversed — built on browser print; no printer integration** (revised 2026-07-15) | Originally deferred as absent from the functional requirements. Reversed: staff need a document to hand the customer at checkout and at return. Built as a printable rental receipt (shop header, line items, and once settled the deposit/penalty/damage reconciliation), printable QR labels for inventory units, and printable versions of the five reports (shop header, report name, the filter range it was run under, generated-on date; charts are screen-only, replaced on paper by the same rollup figures as tables). All three go through the browser's own print dialog on a shared print stylesheet — the fallback this decision had already named as available — so no printer driver or printing library was added. The no-hardware-integration half of the deferral stands (see Non-Goals). |
 | D5 | `Rentals.status = 'Overdue'` meaning | **While-out state** | Overdue = still out past `expected_return_date` (system-flipped). On return, status always becomes `Returned`; lateness is recorded via `Late_Penalties`. |
 | D6 | Partial returns | **Not in v1** | A rental's items are returned together, in one transaction; per-line `returned_at` shares a timestamp, per-line condition still recorded individually. |
@@ -365,7 +403,7 @@ Written as verifiable checks. **DB criteria are the graded core.**
 | D9 | Per-line checkout condition | **Add `Rental_Items.checkout_condition`** | Schema delta **applied** — each line snapshots the condition it left in, for dispute evidence. |
 | D10 | Customer account status | **Add `Customers.is_active` (default 1)** | Schema delta **applied**, plus business rule: block checkout for inactive customers. |
 | D11 | Anchoring the Lost/Total-Loss charge | **Add `Inventory.replacement_cost`** *(amends D7)* | D7 was right that a deposit is not a replacement value, but wrong that the column was therefore unnecessary: a staff-typed loss charge had nothing to anchor to, so "where did ₱50,000 come from?" had no answer on record. `replacement_cost` pre-fills `charge_to_customer` and is staff-overridable; the assessment's `charge_to_customer` remains the snapshot (ADR-0007), so no second snapshot column is needed. Never auto-charged. Schema delta **applied**. |
-| D12 | Balance owed beyond the deposit | **Add `Deposits.uncovered_amount` + `uncovered_status`** | A loss can cost more than the deposit held. The shortfall was computed and shown but never stored, so the money owed vanished on resolution. Recorded on the Deposits row — already the settlement record and 1:1 with the rental — rather than in a new receivable table, keeping 10 domain tables and the ERD unchanged. Give-up: no partial payments, one shortfall per rental. Schema delta **applied**. See the ADR on customer liability beyond the deposit. |
+| D12 | Balance owed beyond the deposit | **Add `Deposits.uncovered_amount` + `uncovered_status`** | A loss can cost more than the deposit held. The shortfall was computed and shown but never stored, so the money owed vanished on resolution. Recorded on the Deposits row — already the settlement record and 1:1 with the rental — rather than in a new receivable table, keeping the domain table count unchanged at the time (10; a later, unrelated decision — ADR-0025 — added Maintenance_Events as an 11th). Give-up: no partial payments, one shortfall per rental. Schema delta **applied**. See the ADR on customer liability beyond the deposit. |
 | D13 | Settling a deposit on a rental still out | **Rental must be closed out first (Returned/Cancelled)** | Reverses the earlier allowance of Forfeiting an `Overdue` rental's deposit. That path was a dead end: units stayed `Rented Out` forever and no assessment could be filed on an unreturned line, so the shop kept the money with no record of what was lost. A customer who never returns is now closed out through the return flow with the missing units marked `Lost`. |
 
 ### Assumptions (proceeding unless corrected)
@@ -416,3 +454,15 @@ Written as verifiable checks. **DB criteria are the graded core.**
     `refund_method` and `refund_reference_no` (resolution-only). Delta #5 correctly enumerated
     the column but did not anticipate that `resolve()` reused it to mean the refund method,
     overwriting the collection fact it was paired with `reference_no` against — see ADR-0020.
+12. **APPLIED.** `Maintenance_Logs.status` expanded from `('Scheduled','In Progress',
+    'Completed')` to `('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing',
+    'Completed','Cancelled')` — additive, no data migration. Declaration order is
+    load-bearing (terminals declared last — see ADR-0024).
+13. **APPLIED.** `Maintenance_Logs.cost` (single `NOT NULL DEFAULT 0.00`) replaced by two
+    nullable columns, `estimated_cost` and `actual_cost`, plus `chk_maint_actual_on_complete
+    CHECK (status <> 'Completed' OR actual_cost IS NOT NULL)`. *(ADR-0026)*
+14. **APPLIED.** Added the `Maintenance_Events` table (`event_id`, `maintenance_id`,
+    `from_stage`, `to_stage`, `note`, `recorded_by`, `recorded_at`) — an append-only child
+    of `Maintenance_Logs`, `ON DELETE CASCADE` (a documented exception to the RESTRICT/SET
+    NULL policy, since an audit row has no meaning apart from its parent). **This makes the
+    graded domain set 11 tables, not 10.** *(ADR-0025)*

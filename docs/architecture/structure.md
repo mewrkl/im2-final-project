@@ -44,7 +44,11 @@ server/
       customers.js  categories.js  inventory.js
       rentals.js          # Rentals + Rental_Items SQL; exports markOverdue()
                           # and listDueToday() (the dashboard reuses both)
-      deposits.js   damage.js  maintenance.js  penalties.js
+      deposits.js   damage.js  maintenance.js  maintenanceEvents.js
+                          # maintenanceEvents.js: insert + read only for
+                          # Maintenance_Events — append-only by construction,
+                          # not by trigger (ADR-0025)
+      penalties.js
       staffUsers.js       # shared by auth + staff services; getAuthById()
                           # is the password-change endpoint's own lookup
                           # (by id, not username)
@@ -171,11 +175,11 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 | **staff** | A: `GET /api/staff` · `POST /api/staff` · `GET /api/staff/:id` · `PUT /api/staff/:id` · `PATCH /api/staff/:id/active` |
 | **customers** | S: `GET /api/customers?search=` · `POST /api/customers` · `GET /api/customers/:id` · `PUT /api/customers/:id` · `PATCH /api/customers/:id/active` (D10) · `GET /api/customers/:id/rentals` |
 | **categories** | S: `GET /api/categories` · `POST /api/categories` · `PUT /api/categories/:id` — A: `DELETE /api/categories/:id` (FK RESTRICT blocks if referenced) |
-| **inventory** | S: `GET /api/inventory?availability=&category=&search=` · `POST /api/inventory` · `GET /api/inventory/:id` · `PUT /api/inventory/:id` · `PATCH /api/inventory/:id/availability` (manual Under Maintenance / Retired only) · `GET /api/inventory/:id/history` |
+| **inventory** | S: `GET /api/inventory?availability=&category=&search=` · `POST /api/inventory` · `GET /api/inventory/:id` · `PUT /api/inventory/:id` · `PATCH /api/inventory/:id/availability` (manual **Retired only** — a unit enters Under Maintenance solely by having a maintenance log booked against it, never by this route) · `GET /api/inventory/:id/history` |
 | **rentals** | S: `GET /api/rentals?status=&customer=` ★ · `GET /api/rentals/overdue` ★ · `GET /api/rentals/:id` ★ · `POST /api/rentals` (checkout, txn) · `POST /api/rentals/:id/return` (txn, §3.1) |
 | **deposits** | S: `GET /api/deposits?status=&uncovered=` (default Held view; `uncovered` filters `uncovered_status` and **suppresses** the Held default — a Held deposit's balance is always NULL, so inheriting it would make the page structurally empty) · `GET /api/deposits/:id` · `GET /api/deposits/:id/suggestion` (A7: `amount − penalty − damage charges`, + `unassessed_lines`) · `POST /api/deposits/:id/resolve` (rental must be closed out — Returned/Cancelled, D13; Full Refund refused while charges stand; blocked while a `Damaged` **or** `Lost` line has no assessment — ADR-0016; blocked while the rental's penalty is still `Pending` — resolve or waive it first, ADR-0018) · `POST /api/deposits/:id/settle-balance` (`{uncovered_status:'Paid'` or `'Written Off'}` — D12, ADR-0012). *Deposits are created inside the checkout txn — no standalone POST.* |
 | **damage** | S: `POST /api/damage` (body may set `spawnMaintenance: true`) · `GET /api/damage/:id` · `GET /api/damage?rental_item=` |
-| **maintenance** | S: `GET /api/maintenance?status=&inventory=` · `POST /api/maintenance` (flips unit → Under Maintenance) · `GET /api/maintenance/:id` · `PATCH /api/maintenance/:id/status` (→ Completed reverts unit → Available) |
+| **maintenance** | S: `GET /api/maintenance?status=&inventory=` · `GET /api/maintenance/summary` · `POST /api/maintenance` (session user required for audit attribution; gated — 409 against a Rented Out or Retired unit; flips an eligible unit → Under Maintenance; writes a creation event) · `GET /api/maintenance/:id` (returns the log **plus an `events` array**, its full stage history) · `PATCH /api/maintenance/:id/status` (session user required; body `{status, actual_cost?, note?}` — `actual_cost` required when `status: 'Completed'`, `note` required when `status: 'Cancelled'`; either terminal stage **refcounts** the revert → Available against any other open log) |
 | **penalties** | S: `GET /api/penalties?status=` · `GET /api/penalties/:id` · `POST /api/penalties/:id/resolve` (`{status:'Resolved', resolution_method}` or `{status:'Waived'}`). *Created Pending inside the late-return txn — no standalone POST.* |
 | **settings** | S: `GET /api/settings` — A: `PUT /api/settings` |
 | **reports** | A: `GET /api/reports/rental-history?start=&end=&category=&customer=&unit=` ★ · `/equipment-utilization?start=&end=` → `{perUnit, perCategory}` · `/deposit-summary?start=&end=` · `/maintenance-cost?start=&end=` → `{perUnit, perCategory}` · `/penalty-collection?start=&end=` → `{detail, rollup}` (ADR-0010) |
@@ -209,8 +213,12 @@ renamed. ★ = runs `markOverdue(pool)` first (ADR-0009).
 
 **Damage → maintenance** (`POST /api/damage` with `spawnMaintenance: true`,
 one transaction): insert the assessment; insert a `Maintenance_Logs` row
-(`maintenance_type 'Corrective'`, `assessment_id` linked); flip the unit to
-`'Under Maintenance'`.
+(`maintenance_type` is the caller's choice, **defaulting to `'Corrective'`**
+when omitted — not hardcoded; `assessment_id` linked; `estimated_cost` set
+from the assessment's `repair_cost`); flip the unit to `'Under Maintenance'`;
+write the log's creation event to `Maintenance_Events` (`from_stage` NULL,
+`recorded_by` the session user) in the same transaction. Refused (409) when
+`severity = 'Total Loss'` — a written-off unit is not repaired.
 
 **Deposit resolution** (`POST /api/deposits/:id/resolve`, one transaction,
 ADR-0012) is the one resolve-style endpoint that is **not** a lone guarded
@@ -368,8 +376,8 @@ export their on-screen columns to CSV client-side (no server change).
 | inventory | Inventory | PRD §5.3 |
 | rentals | Rentals, Rental_Items, Deposits, Inventory.availability, Late_Penalties (on late return) | PRD §5.4–5.6, §5.9 |
 | deposits | Deposits (resolution + shortfall settlement only) | PRD §5.6 |
-| damage | Damage_Assessments, Maintenance_Logs (spawn), Inventory.availability | PRD §5.7 |
-| maintenance | Maintenance_Logs, Inventory.availability | PRD §5.8 |
+| damage | Damage_Assessments, Maintenance_Logs (spawn), Maintenance_Events (spawn's creation event), Inventory.availability | PRD §5.7 |
+| maintenance | Maintenance_Logs, Maintenance_Events, Inventory.availability | PRD §5.8 |
 | penalties | Late_Penalties (resolution only) | PRD §5.9 |
 | settings | Settings | PRD §5.11 |
 | reports | — (read-only) | PRD §5.12, ADR-0010 |

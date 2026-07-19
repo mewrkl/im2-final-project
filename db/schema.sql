@@ -359,7 +359,7 @@ CREATE TABLE Late_Penalties (
 
 -- ---------------------------------------------------------------------
 -- 12. Settings  --  supplemental single-row config (admin-editable).
---     NOT part of the graded 10-table 3NF domain set. Holds the
+--     NOT part of the graded 11-table 3NF domain set. Holds the
 --     configurable daily penalty rate plus shop identity (name/address/
 --     phone) shown on printable receipts. Seed exactly one row via
 --     seed.sql; the app reads/updates that single row (singleton by
@@ -378,7 +378,7 @@ CREATE TABLE Settings (
 
 -- ---------------------------------------------------------------------
 -- 13. sessions  --  supplemental express-session store (ADR-0003).
---     NOT part of the graded 10-table 3NF domain set. Owned here (not
+--     NOT part of the graded 11-table 3NF domain set. Owned here (not
 --     auto-created by the app) so ALL schema comes from committed .sql
 --     files; express-mysql-session is configured createDatabaseTable:false.
 --     Name/columns match that library's defaults exactly, so no

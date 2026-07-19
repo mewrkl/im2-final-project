@@ -1,6 +1,6 @@
 # Data Dictionary — Photography Equipment Rental Management System
 
-Source of truth: `db/schema.sql`. 12 tables total — 10 graded 3NF domain tables plus
+Source of truth: `db/schema.sql`. 13 tables total — 11 graded 3NF domain tables plus
 2 supplemental tables (`Settings` config, `sessions` session store), both explicitly
 outside the graded domain set (PRD §5.11 / Appendix D3; ADR-0003). Order below
 matches `schema.sql` creation order.
@@ -200,16 +200,60 @@ Maintenance events on an inventory unit; may be spawned by a damage assessment.
 | inventory_id | INT | NO | — | FK → Inventory, `ON DELETE RESTRICT` | Unit under maintenance |
 | assessment_id | INT | YES | NULL | FK → Damage_Assessments, `ON DELETE SET NULL` | Optional link — not all maintenance is damage-driven; if the assessment is ever removed the log survives with the link cleared |
 | maintenance_type | ENUM('Preventive','Corrective','Cleaning','Calibration') | NO | — | — | Type of work |
-| status | ENUM('Scheduled','In Progress','Completed') | NO | 'Scheduled' | — | Creating a log flips the unit to *Under Maintenance*; completing it reverts to *Available* |
+| status | ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled') | NO | 'Scheduled' | — | Creating a log flips the unit to *Under Maintenance*; completing it reverts to *Available*. **Declaration order is load-bearing**: MySQL sorts an ENUM by declared position, not alphabetically, and the five open stages (`Scheduled`→`Diagnosing`→`Awaiting Parts`→`In Progress`→`Testing`) are declared in running order with the two terminal stages (`Completed`, `Cancelled`) last, so a plain `ORDER BY status` (no enum literals, `db/maintenance.js` `listLogs`) floats open work above finished work and sorts open rows by how far along they are. `Cancelled` is off-pipeline, not a sixth step |
 | description | VARCHAR(500) | YES | NULL | — | Work description |
-| cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Cost of the maintenance |
+| estimated_cost | DECIMAL(10,2) | YES | NULL | CHECK NULL or >= 0 (`chk_maint_estimated`) | Quote entered once the unit has been looked at. NULL means "not yet quoted" — a real state, deliberately distinct from a genuine 0.00 no-charge job |
+| actual_cost | DECIMAL(10,2) | YES | NULL | CHECK NULL or >= 0 (`chk_maint_actual`); `chk_maint_actual_on_complete` requires it NOT NULL when `status = 'Completed'` | The bill, set once the work finishes. NULL until then. Replaces a single `cost` column (schema delta) — one column forced staff to guess a price at scheduling time and then silently overwrote the guess on completion, losing it |
 | performed_by | VARCHAR(150) | YES | NULL | — | Free-text technician/vendor name (not an FK — may be an outside shop) |
 | started_at / completed_at | DATETIME | YES | NULL | — | Work timeline |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp (used to bucket the Maintenance Cost report by period) |
 
+**Why a finished job must have a bill:** `chk_maint_actual_on_complete` (`CHECK (status <> 'Completed' OR actual_cost IS NOT NULL)`)
+makes the rule true of the data itself, regardless of which code path wrote it — the service
+also rejects a completion without an `actual_cost` first, so the user gets a clean 422 rather
+than a driver error, but the CHECK is what still catches the seed data or any manual SQL.
+
 ---
 
-## 10. Late_Penalties
+## 10. Maintenance_Events
+Append-only stage history for a maintenance log — one row per stage change, plus one row
+for the log's creation (`from_stage` NULL). `Maintenance_Logs` only carries where a job is
+*now*; without this table, "why has this been Awaiting Parts for a week, and who moved it
+there" is unanswerable.
+
+A separate table rather than more columns on `Maintenance_Logs`: an event has its own
+identity, actor, and timestamp, so folding the history into the parent as repeating
+`stage_1`/`stage_2` columns is exactly the 1NF violation 3NF rules out. It also means
+lengthening the pipeline needs no schema change here.
+
+| Column | Type | Null | Default | Constraints / FK | Meaning |
+|---|---|---|---|---|---|
+| event_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
+| maintenance_id | INT | NO | — | FK → Maintenance_Logs, `ON DELETE CASCADE` (`fk_mevent_log`) | The log this event belongs to |
+| from_stage | ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled') | YES | NULL | — | The stage before this event. NULL only on the log's creation event — there was no prior stage |
+| to_stage | ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled') | NO | — | — | The stage this event moved the log to |
+| note | VARCHAR(500) | YES | NULL | — | Free text; required by the service when `to_stage = 'Cancelled'` (business rule, not a DB constraint) |
+| recorded_by | INT | NO | — | FK → Staff_Users, `ON DELETE RESTRICT` (`fk_mevent_staff`) | Staff member who made the change, taken from the session — never the request body |
+| recorded_at | DATETIME | NO | CURRENT_TIMESTAMP | — | When the event was recorded |
+
+**`chk_event_stage_change`** — `CHECK (from_stage IS NULL OR from_stage <> to_stage)`: a
+no-op move (same stage to itself) is not an event.
+
+**Append-only by construction, not by trigger**: the data layer (`db/maintenanceEvents.js`)
+exposes only an insert and a read — no update, no delete — and this schema deliberately
+avoids triggers (see the note on `Customers.is_active` below), so append-only-ness is a
+property of what code is allowed to call, not of a DB-enforced rule.
+
+**Why `fk_mevent_log` is `ON DELETE CASCADE`**, against this schema's usual RESTRICT-first
+policy (ADR-0008, amended by ADR-0025): an event is a child audit row with no meaning apart
+from its log, not a financial record worth protecting a parent for — and RESTRICT here would
+also make deleting a log impossible, which every maintenance test fixture does in teardown.
+The log's *other* FK, `fk_mevent_staff` → `Staff_Users`, stays RESTRICT: who did the work is
+the point of an audit row, so a staff member with history cannot be deleted out from under it.
+
+---
+
+## 11. Late_Penalties
 Attaches to a rental that was returned late (1:1 with the rental).
 
 | Column | Type | Null | Default | Constraints / FK | Meaning |
@@ -231,7 +275,7 @@ there is nothing to resolve yet.
 
 ---
 
-## 11. Settings *(supplemental — not part of the graded 10-table domain set)*
+## 12. Settings *(supplemental — not part of the graded 11-table domain set)*
 Single-row admin-editable configuration.
 
 | Column | Type | Null | Default | Constraints / FK | Meaning |
@@ -250,7 +294,7 @@ sits outside the graded 3NF domain set).
 
 ---
 
-## 12. sessions *(supplemental — not part of the graded 10-table domain set)*
+## 13. sessions *(supplemental — not part of the graded 11-table domain set)*
 Storage for `express-session` via `express-mysql-session` (ADR-0003). Defined in
 `schema.sql` — the library is configured `createDatabaseTable: false` so that
 **all** DDL comes from the committed .sql files, never from application code.
@@ -268,13 +312,20 @@ so no `tableName`/`columnNames` override is needed.
 ## Cross-cutting notes for graders
 
 - **FK `ON DELETE` policy**, applied consistently:
-  - **CASCADE** — pure composition only: `Rental_Items` → `Rentals` (a line
-    has no meaning without its header).
+  - **CASCADE** — two narrow cases, never a financial record:
+    - Pure composition: `Rental_Items` → `Rentals` (a line has no meaning
+      without its header).
+    - A non-financial child audit row whose parent's deletion makes it
+      meaningless: `Maintenance_Events` → `Maintenance_Logs` (ADR-0025,
+      amending ADR-0008). The event's *other* FK, `recorded_by` →
+      `Staff_Users`, stays RESTRICT — who did the work is still an
+      accountability record worth protecting.
   - **RESTRICT** — every relationship touching a financial or accountability
     record: `Rentals` → `Customers`/`Staff_Users`; `Rental_Items` →
     `Inventory`; `Deposits`/`Late_Penalties` → `Rentals`;
     `Damage_Assessments` → `Rental_Items`/`Staff_Users`; `Maintenance_Logs` →
-    `Inventory`; `Inventory` → `Equipment_Categories`. Nothing financial can
+    `Inventory`; `Maintenance_Events` → `Staff_Users`; `Inventory` →
+    `Equipment_Categories`. Nothing financial or accountability-bearing can
     silently vanish via a parent delete.
   - **SET NULL** — the one genuinely optional link: `Maintenance_Logs.assessment_id`
     → `Damage_Assessments` (most maintenance is not damage-driven).
@@ -297,3 +348,6 @@ so no `tableName`/`columnNames` override is needed.
 - **Secondary indexes** (`idx_*` at the end of `schema.sql`) on status, date,
   name, and phone columns are performance aids for the report queries and the
   customer-lookup workflow (PRD §5.1) — they carry no integrity semantics.
+  This includes `idx_maint_events_log` (composite, `Maintenance_Events` on
+  `(maintenance_id, recorded_at)`): every read of that table is "one log's
+  history, oldest first."

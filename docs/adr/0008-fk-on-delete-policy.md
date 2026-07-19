@@ -25,15 +25,30 @@ Three tiers, by relationship semantics:
   Inventory→Equipment_Categories. Nothing with money or accountability on it
   can vanish via a parent delete; the correct operation on this ledger-like
   data is *deactivate*, not delete.
-- **`ON DELETE CASCADE` (composition only)** — exactly one:
-  Rentals→Rental_Items. A line has no meaning without its header; note the
-  chain stops there because Deposits, Late_Penalties, and Damage_Assessments
-  all RESTRICT back to the rental/lines, so a rental with any financial
-  children cannot be deleted at all.
+- **`ON DELETE CASCADE` (composition only)** — two:
+  Rentals→Rental_Items and Maintenance_Events→Maintenance_Logs. A line has no
+  meaning without its header; note the chain stops there because Deposits,
+  Late_Penalties, and Damage_Assessments all RESTRICT back to the
+  rental/lines, so a rental with any financial children cannot be deleted at
+  all.
+
+  *Amended 2026-07-19 (ADR-0025)* to admit a second, narrowly-scoped case:
+  **non-financial child audit rows whose parent's deletion makes them
+  meaningless.** `Maintenance_Events` records how a maintenance log moved
+  between stages; an event orphaned from its log is not a ledger entry worth
+  protecting, it is noise. RESTRICT here would not guard the parent so much as
+  make it permanently undeletable — and it would break the teardown of every
+  maintenance test fixture, all of which delete their logs. Note the child's
+  OTHER FK, `recorded_by`→Staff_Users, stays RESTRICT: who performed the work
+  is exactly the accountability the first tier protects.
 - **`ON DELETE SET NULL` (optional link only)** — exactly one:
   `Maintenance_Logs.assessment_id`→Damage_Assessments. Most maintenance is not
   damage-driven; if an assessment were ever removed, the log survives with the
   link cleared.
+
+The tier follows what the child MEANS, not a house default: financial records
+restrict, optional provenance nulls, and audit rows whose parent is gone
+cascade.
 - **`ON UPDATE CASCADE` everywhere** — harmless with AUTO_INCREMENT surrogate
   keys (they never change) and uniform.
 

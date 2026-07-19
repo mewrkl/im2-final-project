@@ -326,9 +326,20 @@ short — that camera is still out of circulation. In a real week this act
 happens days later, when the repair actually comes back.
 
 1. Click **Maintenance** in the sidebar and open the new log (Nikon Z6 III,
-   type **Corrective**, status **Scheduled**).
-2. Click **Mark completed**.
-3. Click **Inventory** in the sidebar → the Nikon Z6 III is back to
+   type **Corrective**, stage **Scheduled · 1 of 6**).
+2. Pause on the **Progress** tracker at the top of the modal. It reads like
+   a parcel tracker: the stage the job is on, how far through the pipeline
+   that is, and beneath it a stamped history — who booked the job, when,
+   and why. Point out that the estimate reads **₱1,200.00** and the actual
+   cost is still blank: nobody has paid for this repair yet.
+3. Click **Move to Diagnosing**, then again through **Awaiting Parts** and
+   **In Progress**, adding a short note at a step or two. Each move stamps
+   a new line on the tracker with your name and the time — the history is
+   append-only, so the record of a job cannot be quietly rewritten.
+4. Click **Mark completed**. The **Actual cost** box is pre-filled with the
+   ₱1,200.00 estimate — leave it, or nudge it to make the point that the
+   quote and the bill are two different facts and the system keeps both.
+5. Click **Inventory** in the sidebar → the Nikon Z6 III is back to
    **Available**.
 
 **What the audience just saw:** the unit's availability moved through the
@@ -337,6 +348,13 @@ the damage was recorded, back to Available when the job was closed. Note
 what did *not* have to happen: the deposit did not wait for the repair.
 The customer's money was settled at the counter; the equipment's own
 schedule runs separately.
+
+**If asked "why six stages?"** — because a status column answers "is this
+open", not "where is this". A unit sitting in the workshop for a week reads
+identically on day one and day six under three statuses. **If asked about
+cancelling** — a job called off is not a job completed; `Cancelled` is
+terminal, requires a reason, and releases the unit without ever claiming a
+repair happened or a peso was spent.
 
 ### 11. Reports
 
@@ -359,8 +377,16 @@ activity shows up in them immediately.*
    **₱1,700.00** across **2** logs — the ₱1,200.00 repair Act 10 just
    completed, on top of a ₱500.00 preventive service already in the seed.
    Note the distinction from Act 8: this report totals what the repairs
-   cost the shop, not the ₱800.00 charged to the customer that showed up
-   on the receipt.
+   cost the shop, not what the customer was charged on the receipt.
+
+   Two things worth saying out loud here. First, this report counts
+   **actual** cost on **completed** jobs only — the open "Awaiting Parts"
+   log on the Sony lens carries a ₱2,400.00 estimate and contributes
+   nothing, because a quote is a forecast, not money out the door. Second,
+   the ₱1,200.00 only landed here because Act 10 confirmed it at
+   completion; had the job been closed without a figure, the system would
+   have refused (a finished repair must say what it cost, enforced in both
+   the service and a CHECK constraint).
 6. Click the **Penalty Collection** tab and point out the ₱300.00
    penalty, Resolved / Deposit Deduction.
 7. Click **Download CSV** — it saves the current tab's rows to a file, no

@@ -19,7 +19,7 @@ comes from the committed `.sql` files, never from application code.
 - Use **`express-mysql-session`** with **`createDatabaseTable: false`**.
 - The **`sessions` table is defined in `db/schema.sql`** as the second
   supplemental table (alongside `Settings`), explicitly outside the graded
-  10-table 3NF domain set. It has no FKs and holds no domain data.
+  11-table 3NF domain set. It has no FKs and holds no domain data.
 - **[Assumption]** The table and column names copy the library's defaults
   exactly (`sessions`, `session_id` / `expires` / `data`, `utf8mb4_bin`
   collation) so no `tableName`/`columnNames` override is needed in code. This
