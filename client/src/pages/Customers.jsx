@@ -16,7 +16,7 @@ import Button from '../components/Button.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
+import TrendTile from '../components/charts/TrendTile.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 // Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
@@ -141,73 +141,85 @@ function buildColumns({ openEditModal, requestToggle }) {
   ];
 }
 
-// The "All customers" state: stat cards + a 6-month new-customer bar chart,
-// never a table (instructor pattern — the table only renders once a filter
-// or search is active). Mounted only while showSummary is true, so the
-// summary fetch and the list fetch never run for a view that isn't showing.
+// The "All customers" state: one bento grid, never a table (instructor
+// pattern — the table only renders once a filter or search is active).
+// Mounted only while showSummary is true, so the summary fetch and the
+// list fetch never run for a view that isn't showing.
+//
+// Tile order carves the 4-column bento: Active, Inactive, then the trend
+// tile spanning 2×2, so Total and New-this-month auto-flow into row two
+// under the first pair — a full rectangle, no dangling half-empty chart row.
+const SUMMARY_SKELETON = [
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'chart', colSpan: 2, rowSpan: 2 },
+  { kind: 'card' },
+  { kind: 'card' },
+];
+
 function CustomersSummary({ refreshKey }) {
   const { data, loading, error } = useSummary(getCustomersSummary, [refreshKey]);
 
-  const cards = data
+  const chartData = fillLastSixMonths(data?.new_per_month);
+  const hasNewCustomers = chartData.some((row) => row.count > 0);
+  const sixMonthTotal = chartData.reduce((sum, row) => sum + row.count, 0);
+
+  const tiles = data
     ? [
         {
           key: 'active',
-          label: 'Active',
-          count: data.active,
-          tone: data.active === 0 ? 'muted' : 'default',
-          to: '/customers?active=active',
+          card: {
+            label: 'Active',
+            count: data.active,
+            tone: data.active === 0 ? 'muted' : 'default',
+            to: '/customers?active=active',
+          },
         },
         {
           key: 'inactive',
-          label: 'Inactive',
-          count: data.inactive,
-          tone: data.inactive === 0 ? 'muted' : 'default',
-          to: '/customers?active=inactive',
+          card: {
+            label: 'Inactive',
+            count: data.inactive,
+            tone: data.inactive === 0 ? 'muted' : 'default',
+            to: '/customers?active=inactive',
+          },
+        },
+        {
+          key: 'trend',
+          colSpan: 2,
+          rowSpan: 2,
+          content: (
+            <TrendTile label="New customers — last 6 months" total={sixMonthTotal} subLabel="joined">
+              {hasNewCustomers ? (
+                <ResponsiveContainer width="100%" height={160}>
+                  <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                    <XAxis
+                      dataKey="month"
+                      tickLine={false}
+                      axisLine={{ stroke: '#e2e8f0' }}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      tickFormatter={shortMonthLabel}
+                    />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <Tooltip content={<NewCustomersTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <p className="py-8 text-center text-sm text-gray-500">No new customers in the last 6 months.</p>
+              )}
+            </TrendTile>
+          ),
         },
         // Info tiles: not filterable views, so no `to` — SummaryCard renders
         // a plain div instead of a Link for these.
-        { key: 'total', label: 'Total customers', count: data.total },
-        { key: 'new_this_month', label: 'New this month', count: data.new_this_month },
+        { key: 'total', card: { label: 'Total customers', count: data.total } },
+        { key: 'new_this_month', card: { label: 'New this month', count: data.new_this_month } },
       ]
     : [];
 
-  const chartData = fillLastSixMonths(data?.new_per_month);
-  const hasNewCustomers = chartData.some((row) => row.count > 0);
-
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      cards={cards}
-      columns={4}
-      skeletonCount={4}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title="New customers — last 6 months">
-            {hasNewCustomers ? (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                  <XAxis
-                    dataKey="month"
-                    tickLine={false}
-                    axisLine={{ stroke: '#e2e8f0' }}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    tickFormatter={shortMonthLabel}
-                  />
-                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <Tooltip content={<NewCustomersTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                  <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <p className="py-8 text-center text-sm text-gray-500">No new customers in the last 6 months.</p>
-            )}
-          </Card>
-        </div>
-      }
-    />
-  );
+  return <ListSummary loading={loading} error={error} columns={4} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
 }
 
 // The filtered/searched view: one full paginated table. `key`'d by the

@@ -14,7 +14,7 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
+import TrendTile from '../components/charts/TrendTile.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
@@ -109,11 +109,25 @@ function StartedTooltip({ active, payload, label }) {
   );
 }
 
-// The "All" state: one card per lifecycle status plus the settlement
-// partition of closed rentals, and a 30-day intake trend — never a table.
-// Card counts come from the same server-side queries the filtered tables
-// use (count() reuse / shared GROUP BY), so a card and the table it opens
-// can't disagree.
+// The "All" state: one bento grid — one card per lifecycle status plus the
+// settlement partition of closed rentals, and the 30-day intake trend —
+// never a table. Card counts come from the same server-side queries the
+// filtered tables use (count() reuse / shared GROUP BY), so a card and the
+// table it opens can't disagree.
+//
+// Tile order carves the 6-column bento: three cards, then the trend tile
+// spanning 3×2 fills the right half, so Balance owed (double-width — the
+// alert card with a money line) and Completed auto-flow into row two under
+// the first three — a full rectangle, no dangling half-empty chart row.
+const SUMMARY_SKELETON = [
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'chart', colSpan: 3, rowSpan: 2 },
+  { kind: 'card', colSpan: 2 },
+  { kind: 'card' },
+];
+
 function RentalsSummary() {
   const { data, loading, error } = useSummary(getRentalsSummary);
 
@@ -121,94 +135,101 @@ function RentalsSummary() {
   const bySettlement = new Map((data?.settlement ?? []).map((row) => [row.key, row]));
   const statusCount = (status) => byStatus.get(status)?.count ?? 0;
 
-  const cards = data
+  const startedDays = useMemo(() => fillLast30Days(data?.started_30d ?? []), [data]);
+  const hasStarts = (data?.started_30d ?? []).length > 0;
+  const thirtyDayTotal = startedDays.reduce((sum, row) => sum + row.count, 0);
+
+  const tiles = data
     ? [
         {
           key: 'Active',
-          label: 'Active',
-          count: statusCount('Active'),
-          secondary: `${formatMoney(byStatus.get('Active')?.total_amount)} out`,
-          tone: statusCount('Active') === 0 ? 'muted' : 'default',
-          to: '/rentals?status=Active',
+          card: {
+            label: 'Active',
+            count: statusCount('Active'),
+            secondary: `${formatMoney(byStatus.get('Active')?.total_amount)} out`,
+            tone: statusCount('Active') === 0 ? 'muted' : 'default',
+            to: '/rentals?status=Active',
+          },
         },
         {
           key: 'Overdue',
-          label: 'Overdue',
-          count: statusCount('Overdue'),
-          secondary: data.max_days_overdue != null ? `worst is ${data.max_days_overdue}d late` : undefined,
-          tone: statusCount('Overdue') > 0 ? 'alert' : 'muted',
-          to: '/rentals?status=Overdue',
+          card: {
+            label: 'Overdue',
+            count: statusCount('Overdue'),
+            secondary: data.max_days_overdue != null ? `worst is ${data.max_days_overdue}d late` : undefined,
+            tone: statusCount('Overdue') > 0 ? 'alert' : 'muted',
+            to: '/rentals?status=Overdue',
+          },
         },
         {
           key: 'unsettled',
-          label: 'Unsettled',
-          count: bySettlement.get('unsettled')?.count ?? 0,
-          secondary: `${formatMoney(bySettlement.get('unsettled')?.held_total)} held to settle`,
-          tone: (bySettlement.get('unsettled')?.count ?? 0) === 0 ? 'muted' : 'default',
-          to: '/rentals?settlement=unsettled',
+          card: {
+            label: 'Unsettled',
+            count: bySettlement.get('unsettled')?.count ?? 0,
+            secondary: `${formatMoney(bySettlement.get('unsettled')?.held_total)} held to settle`,
+            tone: (bySettlement.get('unsettled')?.count ?? 0) === 0 ? 'muted' : 'default',
+            to: '/rentals?settlement=unsettled',
+          },
+        },
+        {
+          key: 'trend',
+          colSpan: 3,
+          rowSpan: 2,
+          content: (
+            <TrendTile label="New rentals — last 30 days" total={thirtyDayTotal} subLabel="started">
+              {!hasStarts ? (
+                <p className="py-8 text-center text-sm text-gray-500">No rentals started in the last 30 days.</p>
+              ) : (
+                <ResponsiveContainer width="100%" height={160}>
+                  <BarChart data={startedDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                    <XAxis
+                      dataKey="day"
+                      tickLine={false}
+                      axisLine={{ stroke: '#e2e8f0' }}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
+                      interval={Math.max(0, Math.ceil(startedDays.length / 6) - 1)}
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={32}
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                    />
+                    <Tooltip content={<StartedTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </TrendTile>
+          ),
         },
         {
           key: 'balance_owed',
-          label: 'Balance owed',
-          count: bySettlement.get('balance_owed')?.count ?? 0,
-          secondary: `${formatMoney(bySettlement.get('balance_owed')?.outstanding_total)} still owed`,
-          tone: (bySettlement.get('balance_owed')?.count ?? 0) > 0 ? 'alert' : 'muted',
-          to: '/rentals?settlement=balance_owed',
+          colSpan: 2,
+          card: {
+            label: 'Balance owed',
+            count: bySettlement.get('balance_owed')?.count ?? 0,
+            secondary: `${formatMoney(bySettlement.get('balance_owed')?.outstanding_total)} still owed`,
+            tone: (bySettlement.get('balance_owed')?.count ?? 0) > 0 ? 'alert' : 'muted',
+            to: '/rentals?settlement=balance_owed',
+          },
         },
         {
           key: 'completed',
-          label: 'Completed',
-          count: bySettlement.get('completed')?.count ?? 0,
-          tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
-          to: '/rentals?settlement=completed',
+          card: {
+            label: 'Completed',
+            count: bySettlement.get('completed')?.count ?? 0,
+            tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
+            to: '/rentals?settlement=completed',
+          },
         },
       ]
     : [];
 
-  const startedDays = useMemo(() => fillLast30Days(data?.started_30d ?? []), [data]);
-  const hasStarts = (data?.started_30d ?? []).length > 0;
-
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      cards={cards}
-      columns={5}
-      skeletonCount={5}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title="New rentals — last 30 days">
-            {!hasStarts ? (
-              <p className="py-8 text-center text-sm text-gray-500">No rentals started in the last 30 days.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={startedDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                  <XAxis
-                    dataKey="day"
-                    tickLine={false}
-                    axisLine={{ stroke: '#e2e8f0' }}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
-                    interval={Math.max(0, Math.ceil(startedDays.length / 6) - 1)}
-                  />
-                  <YAxis
-                    tickLine={false}
-                    axisLine={false}
-                    width={32}
-                    allowDecimals={false}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                  />
-                  <Tooltip content={<StartedTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                  <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </Card>
-        </div>
-      }
-    />
-  );
+  return <ListSummary loading={loading} error={error} columns={6} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
 }
 
 // The filtered view: one full paginated table for the selected status,
