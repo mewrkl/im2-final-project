@@ -5,6 +5,7 @@ import { getRentalsSummary, listRentals, listOverdueRentals } from '../api/renta
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
 import { formatDate, formatMoney } from '../lib/format.js';
+import { toneOf } from '../lib/statusTones.js';
 import { SETTLEMENT_LABELS, rentalDisplayStatus } from '../lib/settlement.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
@@ -109,23 +110,24 @@ function StartedTooltip({ active, payload, label }) {
   );
 }
 
-// The "All" state: one bento grid — one card per lifecycle status plus the
-// settlement partition of closed rentals, and the 30-day intake trend —
-// never a table. Card counts come from the same server-side queries the
-// filtered tables use (count() reuse / shared GROUP BY), so a card and the
-// table it opens can't disagree.
+// The "All" state: one viewport-filling bento — one card per lifecycle
+// status plus the settlement partition of closed rentals over the 30-day
+// intake trend — never a table. Card counts come from the same
+// server-side queries the filtered tables use (count() reuse / shared
+// GROUP BY), so a card and the table it opens can't disagree.
 //
-// Tile order carves the 6-column bento: three cards, then the trend tile
-// spanning 3×2 fills the right half, so Balance owed (double-width — the
-// alert card with a money line) and Completed auto-flow into row two under
-// the first three — a full rectangle, no dangling half-empty chart row.
+// 6-column bento, 'fill-chart-last': one row of cards (Balance owed
+// double-width — the hero metric, money still owed), then the trend tile
+// absorbs the rest of the viewport. Card accents come from statusTones
+// (only urgent tints a count), so Overdue/Balance-owed pop and nothing
+// else competes.
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
   { kind: 'card' },
-  { kind: 'chart', colSpan: 3, rowSpan: 2 },
   { kind: 'card', colSpan: 2 },
   { kind: 'card' },
+  { kind: 'chart', colSpan: 6 },
 ];
 
 function RentalsSummary() {
@@ -148,6 +150,7 @@ function RentalsSummary() {
             count: statusCount('Active'),
             secondary: `${formatMoney(byStatus.get('Active')?.total_amount)} out`,
             tone: statusCount('Active') === 0 ? 'muted' : 'default',
+            accent: toneOf('Active'),
             to: '/rentals?status=Active',
           },
         },
@@ -157,7 +160,8 @@ function RentalsSummary() {
             label: 'Overdue',
             count: statusCount('Overdue'),
             secondary: data.max_days_overdue != null ? `worst is ${data.max_days_overdue}d late` : undefined,
-            tone: statusCount('Overdue') > 0 ? 'alert' : 'muted',
+            tone: statusCount('Overdue') === 0 ? 'muted' : 'default',
+            accent: toneOf('Overdue'),
             to: '/rentals?status=Overdue',
           },
         },
@@ -168,19 +172,44 @@ function RentalsSummary() {
             count: bySettlement.get('unsettled')?.count ?? 0,
             secondary: `${formatMoney(bySettlement.get('unsettled')?.held_total)} held to settle`,
             tone: (bySettlement.get('unsettled')?.count ?? 0) === 0 ? 'muted' : 'default',
+            accent: toneOf('Unsettled'),
             to: '/rentals?settlement=unsettled',
           },
         },
         {
+          // The hero metric: money still owed after settlement — the one
+          // number on this page that means losses if it isn't chased.
+          key: 'balance_owed',
+          colSpan: 2,
+          card: {
+            label: 'Balance owed',
+            count: bySettlement.get('balance_owed')?.count ?? 0,
+            secondary: `${formatMoney(bySettlement.get('balance_owed')?.outstanding_total)} still owed`,
+            tone: (bySettlement.get('balance_owed')?.count ?? 0) === 0 ? 'muted' : 'default',
+            accent: toneOf('Balance owed'),
+            size: 'hero',
+            to: '/rentals?settlement=balance_owed',
+          },
+        },
+        {
+          key: 'completed',
+          card: {
+            label: 'Completed',
+            count: bySettlement.get('completed')?.count ?? 0,
+            tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
+            accent: toneOf('Completed'),
+            to: '/rentals?settlement=completed',
+          },
+        },
+        {
           key: 'trend',
-          colSpan: 3,
-          rowSpan: 2,
+          colSpan: 6,
           content: (
             <TrendTile label="New rentals — last 30 days" total={thirtyDayTotal} subLabel="started">
               {!hasStarts ? (
                 <p className="py-8 text-center text-sm text-gray-500">No rentals started in the last 30 days.</p>
               ) : (
-                <ResponsiveContainer width="100%" height={160}>
+                <ResponsiveContainer width="100%" height="100%" minHeight={180}>
                   <BarChart data={startedDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
                     <CartesianGrid vertical={false} stroke="#e2e8f0" />
                     <XAxis
@@ -199,37 +228,26 @@ function RentalsSummary() {
                       tick={{ fontSize: 11, fill: '#64748b' }}
                     />
                     <Tooltip content={<StartedTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={16} />
+                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
                   </BarChart>
                 </ResponsiveContainer>
               )}
             </TrendTile>
           ),
         },
-        {
-          key: 'balance_owed',
-          colSpan: 2,
-          card: {
-            label: 'Balance owed',
-            count: bySettlement.get('balance_owed')?.count ?? 0,
-            secondary: `${formatMoney(bySettlement.get('balance_owed')?.outstanding_total)} still owed`,
-            tone: (bySettlement.get('balance_owed')?.count ?? 0) > 0 ? 'alert' : 'muted',
-            to: '/rentals?settlement=balance_owed',
-          },
-        },
-        {
-          key: 'completed',
-          card: {
-            label: 'Completed',
-            count: bySettlement.get('completed')?.count ?? 0,
-            tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
-            to: '/rentals?settlement=completed',
-          },
-        },
       ]
     : [];
 
-  return <ListSummary loading={loading} error={error} columns={6} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      columns={6}
+      layout="fill-chart-last"
+      tiles={tiles}
+      skeleton={SUMMARY_SKELETON}
+    />
+  );
 }
 
 // The filtered view: one full paginated table for the selected status,
