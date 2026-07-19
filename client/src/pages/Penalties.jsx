@@ -168,9 +168,10 @@ function PenaltiesTable({ filter }) {
           {loadError}
         </div>
       )}
-      <TableSection title={filter} loading={loading}>
-        <div className="flex flex-col gap-3">
+      <TableSection title={filter} loading={loading} fill>
+        <div className="flex flex-1 flex-col gap-3">
           <Table
+            className="lg:flex-1"
             columns={columns}
             rows={penalties}
             rowKey="penalty_id"
@@ -212,7 +213,7 @@ export default function Penalties() {
   const showSummary = filter === '';
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 lg:min-h-full">
       <div>
         <h1 className="text-lg font-semibold text-gray-900">Penalties</h1>
         <p className="mt-0.5 text-sm text-gray-500">Late-return charges awaiting settlement or waiver.</p>

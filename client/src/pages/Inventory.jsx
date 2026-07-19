@@ -186,9 +186,10 @@ function InventoryTable({ availability, category, search, refreshKey, onRowClick
           {loadError}
         </div>
       )}
-      <TableSection title={title} loading={loading}>
-        <div className="flex flex-col gap-3">
+      <TableSection title={title} loading={loading} fill>
+        <div className="flex flex-1 flex-col gap-3">
           <Table
+            className="lg:flex-1"
             columns={columns}
             rows={units}
             rowKey="inventory_id"
@@ -403,7 +404,7 @@ export default function Inventory() {
   const labelSheetQuery = labelSheetParams.toString();
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 lg:min-h-full">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold text-gray-900">Inventory</h1>

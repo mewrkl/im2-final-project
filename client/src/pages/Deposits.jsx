@@ -276,9 +276,10 @@ function DepositsTable({ filter, uncoveredFilter }) {
           {loadError}
         </div>
       )}
-      <TableSection title={title} loading={loading}>
-        <div className="flex flex-col gap-3">
+      <TableSection title={title} loading={loading} fill>
+        <div className="flex flex-1 flex-col gap-3">
           <Table
+            className="lg:flex-1"
             columns={columns}
             rows={deposits}
             rowKey="deposit_id"
@@ -330,7 +331,7 @@ export default function Deposits() {
   const showSummary = !filter && !uncoveredFilter;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 lg:min-h-full">
       <div>
         <h1 className="text-lg font-semibold text-gray-900">Deposits</h1>
         <p className="mt-0.5 text-sm text-gray-500">Held liabilities awaiting refund, forfeiture, or partial resolution.</p>

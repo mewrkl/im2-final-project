@@ -292,9 +292,10 @@ function RentalsTable({ status, settlement, search }) {
           {singleList.error}
         </div>
       )}
-      <TableSection title={title} loading={singleList.loading}>
-        <div className="flex flex-col gap-3">
+      <TableSection title={title} loading={singleList.loading} fill>
+        <div className="flex flex-1 flex-col gap-3">
           <Table
+            className="lg:flex-1"
             columns={BASE_COLUMNS}
             rows={singleList.rows}
             rowKey="rental_id"
@@ -369,7 +370,7 @@ export default function Rentals() {
   const showSummary = !status && !settlement && !search;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 lg:min-h-full">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold text-gray-900">Rentals</h1>
