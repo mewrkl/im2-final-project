@@ -7,9 +7,9 @@ import sessionStore from '../src/shared/sessionStore.js';
 
 // Literal copy of the 12 enum arrays (NOT imported from shared/enums.js) —
 // intentional duplication so this test pins the byte-exact wire values.
-// manualAvailabilityTargets and rentalSettlement are derived business
-// subsets, not DB ENUMs, but they ride the same payload — see
-// shared/enums.js.
+// manualAvailabilityTargets, rentalSettlement, maintenanceStage and
+// maintenanceCreateStatuses are derived business subsets, not DB ENUMs, but
+// they ride the same payload — see shared/enums.js.
 const EXPECTED_ENUMS = {
   availability: ['Available', 'Rented Out', 'Under Maintenance', 'Retired'],
   staffRole: ['Staff', 'Administrator'],
@@ -25,6 +25,8 @@ const EXPECTED_ENUMS = {
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
   manualAvailabilityTargets: ['Under Maintenance', 'Retired'],
   rentalSettlement: ['unsettled', 'balance_owed', 'completed'],
+  maintenanceStage: ['Scheduled', 'In Progress', 'Completed'],
+  maintenanceCreateStatuses: ['Scheduled', 'In Progress'],
 };
 
 describe('GET /api/enums', () => {

@@ -27,6 +27,20 @@ const raw = {
 // business rule and the client's status-change dialog share one source.
 raw.manualAvailabilityTargets = ['Under Maintenance', 'Retired'];
 
+// maintenanceStage is the maintenance pipeline in running order, derived by
+// dropping the off-pipeline abort stage from maintenanceStatus above. The
+// stage tracker walks THIS list to place a log ("step 3 of 6"), so the order
+// is the display order; 'Cancelled' is excluded because a cancelled job left
+// the pipeline rather than reaching a position on it.
+raw.maintenanceStage = raw.maintenanceStatus.filter((value) => value !== 'Cancelled');
+
+// maintenanceCreateStatuses is the subset a log may be OPENED at: work is
+// either booked for later or already underway. Every later stage implies
+// progress that has to be recorded as a transition (so it lands in
+// Maintenance_Events), and the two terminal stages would mean closing a log
+// in the same breath as opening it.
+raw.maintenanceCreateStatuses = ['Scheduled', 'In Progress'];
+
 // rentalSettlement is likewise derived, not a DB ENUM: the three-way
 // partition of CLOSED rentals (Returned/Cancelled) by what their deposit
 // still owes — deposit Held (unsettled), resolved with an Outstanding
