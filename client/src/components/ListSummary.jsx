@@ -1,8 +1,8 @@
 import Card from './Card.jsx';
 import SummaryCard from './SummaryCard.jsx';
 
-// Maps of sanctioned grid/span widths — Tailwind can't build class names
-// at runtime, so per-page layout picks from these fixed sets.
+// Maps of sanctioned grid/span/layout classes — Tailwind can't build
+// class names at runtime, so per-page layout picks from these fixed sets.
 const GRID_COLS = {
   3: 'lg:grid-cols-3',
   4: 'lg:grid-cols-4',
@@ -39,20 +39,16 @@ function contentTileClass({ colSpan, rowSpan }) {
 
 /**
  * The summary/overview state every list page shows instead of a table when
- * no filter is active.
- *
- * Bento mode (`tiles`): ONE grid, tiles in reading order, each either
+ * no filter is active: ONE bento grid, tiles in reading order, each either
  *   { key, card: {…SummaryCard props}, colSpan? }  — a stat card, or
  *   { key, content: <node>, colSpan?, rowSpan? }   — a chart/custom tile
  *     (content should fill its cell — TrendTile and Card take h-full).
- * Spans complete the rectangle so no cell sits empty — the reason this
- * mode exists. `skeleton` is the static shape of the same layout
- * ([{ kind: 'card'|'chart', colSpan?, rowSpan? }]) rendered while
- * loading, so the skeleton occupies exactly the cells the data will.
+ * Spans complete the rectangle so no cell sits empty.
  *
- * Legacy mode (`cards` + `charts`): the original stat-card grid with a
- * chart area below. Kept working verbatim — Maintenance.jsx (uncommitted
- * WIP) still renders through it; collapse the two modes once that lands.
+ * `skeleton` is the static shape of the same layout
+ * ([{ kind: 'card'|'chart'|'strip', colSpan?, rowSpan? }]) rendered while
+ * loading, so the skeleton occupies exactly the cells the data will.
+ * `layout` opts into a viewport-fill preset (see LAYOUTS).
  *
  * `error`: the app's standard red banner — nothing else renders,
  * matching the "never a blank/empty-looking page" rule.
@@ -60,12 +56,8 @@ function contentTileClass({ colSpan, rowSpan }) {
 export default function ListSummary({
   loading = false,
   error = '',
-  cards = [],
-  charts = null,
-  chartSlots = 1,
   columns = 5,
-  skeletonCount = 4,
-  tiles = null,
+  tiles = [],
   skeleton = [],
   layout = null,
 }) {
@@ -79,80 +71,46 @@ export default function ListSummary({
     );
   }
 
-  if (tiles) {
-    if (loading) {
-      return (
-        <div className={gridClass}>
-          {skeleton.map((shape, i) =>
-            shape.kind === 'chart' || shape.kind === 'strip' ? (
-              <Card key={i} className={contentTileClass(shape)}>
-                <div
-                  className={`${
-                    shape.kind === 'strip'
-                      ? 'h-[56px]'
-                      : layout
-                        ? 'h-full min-h-[220px]'
-                        : shape.rowSpan === 2
-                          ? 'h-[220px]'
-                          : 'h-[160px]'
-                  } animate-pulse rounded bg-gray-100`}
-                  aria-hidden="true"
-                />
-              </Card>
-            ) : (
-              <SummaryCard key={i} loading className={COL_SPAN[shape.colSpan] ?? ''} />
-            )
-          )}
-        </div>
-      );
-    }
-
+  if (loading) {
     return (
       <div className={gridClass}>
-        {tiles.map(({ key, card, content, colSpan, rowSpan }) =>
-          card ? (
-            <SummaryCard key={key} {...card} className={COL_SPAN[colSpan] ?? ''} />
+        {skeleton.map((shape, i) =>
+          shape.kind === 'chart' || shape.kind === 'strip' ? (
+            <Card key={i} className={contentTileClass(shape)}>
+              <div
+                className={`${
+                  shape.kind === 'strip'
+                    ? 'h-[56px]'
+                    : layout
+                      ? 'h-full min-h-[220px]'
+                      : shape.rowSpan === 2
+                        ? 'h-[220px]'
+                        : 'h-[160px]'
+                } animate-pulse rounded bg-gray-100`}
+                aria-hidden="true"
+              />
+            </Card>
           ) : (
-            // min-w-0 so a wide chart shrinks with its cell instead of
-            // forcing the whole grid (and page) to scroll sideways.
-            <div key={key} className={`min-w-0 ${contentTileClass({ colSpan, rowSpan })}`}>
-              {content}
-            </div>
+            <SummaryCard key={i} loading className={COL_SPAN[shape.colSpan] ?? ''} />
           )
         )}
       </div>
     );
   }
 
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-4">
-        <div className={gridClass}>
-          {Array.from({ length: skeletonCount }, (_, i) => (
-            <SummaryCard key={i} loading />
-          ))}
-        </div>
-        {chartSlots > 0 && (
-          <div className={`grid grid-cols-1 gap-4 ${chartSlots > 1 ? 'lg:grid-cols-2' : ''}`}>
-            {Array.from({ length: chartSlots }, (_, i) => (
-              <Card key={i}>
-                <div className="h-[220px] animate-pulse rounded bg-gray-100" aria-hidden="true" />
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-col gap-4">
-      <div className={gridClass}>
-        {cards.map(({ key, ...card }) => (
-          <SummaryCard key={key} {...card} />
-        ))}
-      </div>
-      {charts}
+    <div className={gridClass}>
+      {tiles.map(({ key, card, content, colSpan, rowSpan }) =>
+        card ? (
+          <SummaryCard key={key} {...card} className={COL_SPAN[colSpan] ?? ''} />
+        ) : (
+          // min-w-0 so a wide chart shrinks with its cell instead of
+          // forcing the whole grid (and page) to scroll sideways.
+          <div key={key} className={`min-w-0 ${contentTileClass({ colSpan, rowSpan })}`}>
+            {content}
+          </div>
+        )
+      )}
     </div>
   );
 }
