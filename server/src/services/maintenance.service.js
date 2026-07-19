@@ -66,6 +66,23 @@ export async function list({ status, inventoryId, page, pageSize } = {}) {
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
+/**
+ * Card data for the summary/overview view: one entry per maintenance
+ * status, zero-filled from ENUMS.maintenanceStatus in enum order (ADR-0004)
+ * so a status with no rows still ships a card (count 0, cost_total '0.00').
+ * Money stays the DECIMAL string SQL produced — never coerced in JS.
+ */
+export async function summary() {
+  const rows = await maintenanceDb.summaryByStatus(pool);
+  const byStatus = new Map(rows.map((row) => [row.status, row]));
+  return {
+    by_status: ENUMS.maintenanceStatus.map((status) => {
+      const row = byStatus.get(status);
+      return { status, count: row?.count ?? 0, cost_total: row?.cost_total ?? '0.00' };
+    }),
+  };
+}
+
 export async function getById(id) {
   const row = await maintenanceDb.getLogById(pool, id);
   if (!row) {
@@ -185,4 +202,4 @@ export async function updateStatus(id, body = {}) {
   }
 }
 
-export default { list, getById, create, updateStatus };
+export default { list, summary, getById, create, updateStatus };

@@ -14,6 +14,11 @@ export async function list(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await maintenanceService.summary();
+  res.status(200).json(result);
+}
+
 export async function create(req, res) {
   const body = req.body ?? {};
   const row = await maintenanceService.create(body);
@@ -34,4 +39,4 @@ export async function updateStatus(req, res) {
   res.status(200).json(row);
 }
 
-export default { list, create, getById, updateStatus };
+export default { list, summary, create, getById, updateStatus };

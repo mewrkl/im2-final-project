@@ -1,6 +1,6 @@
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Maintenance from './Maintenance.jsx';
 import * as maintenanceApi from '../api/maintenance.js';
@@ -10,6 +10,7 @@ import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/maintenance.js', () => ({
   listMaintenance: vi.fn(),
+  getMaintenanceSummary: vi.fn(),
   getMaintenance: vi.fn(),
   createMaintenance: vi.fn(),
   updateMaintenanceStatus: vi.fn(),
@@ -22,6 +23,16 @@ vi.mock('../api/inventory.js', () => ({
 const ENUMS = {
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
   maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],
+};
+
+// Scheduled is deliberately zero: the summary must still render its card
+// (muted), and clicking it must still open the (empty) filtered table.
+const SUMMARY = {
+  by_status: [
+    { status: 'Scheduled', count: 0, cost_total: '0.00' },
+    { status: 'In Progress', count: 1, cost_total: '0.00' },
+    { status: 'Completed', count: 2, cost_total: '1300.00' },
+  ],
 };
 
 const IN_PROGRESS_ROW = {
@@ -85,9 +96,7 @@ const LOG_1_DAMAGE_DETAIL = {
 };
 
 // The real server filters by `status` (+ optional `inventory`); the page
-// issues one listMaintenance() call per grouped section in the All view
-// (Scheduled/In Progress full, Completed preview). This fixture filters by
-// status/inventory so each section renders only its own rows.
+// issues one listMaintenance() call for whichever table is currently shown.
 function mockListMaintenance(rows = [IN_PROGRESS_ROW, COMPLETED_ROW]) {
   maintenanceApi.listMaintenance.mockImplementation(({ status, inventory, page = 1, pageSize = 20 } = {}) => {
     let filtered = rows;
@@ -97,12 +106,33 @@ function mockListMaintenance(rows = [IN_PROGRESS_ROW, COMPLETED_ROW]) {
   });
 }
 
-function renderPage(initialEntries = ['/maintenance']) {
+// Mirrors Penalties.test.jsx's probe idiom: the URL is the page's filter
+// state now, so tests assert it directly; the back button stands in for the
+// browser's Back control (MemoryRouter keeps a real history stack).
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      back-probe
+    </button>
+  );
+}
+
+function renderPage(initialEntry = '/maintenance') {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <ToastProvider>
         <EnumsContext.Provider value={ENUMS}>
-          <Maintenance />
+          <Routes>
+            <Route path="/maintenance" element={<Maintenance />} />
+          </Routes>
+          <LocationProbe />
+          <BackButton />
         </EnumsContext.Provider>
       </ToastProvider>
     </MemoryRouter>,
@@ -113,46 +143,102 @@ describe('Maintenance page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListMaintenance();
+    maintenanceApi.getMaintenanceSummary.mockResolvedValue(SUMMARY);
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_2_DETAIL);
     inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
   });
 
-  it('All view shows In Progress in full and Completed as a preview', async () => {
-    renderPage();
-    expect(await screen.findByText('GDSL60-009')).toBeInTheDocument();
-    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+  it('the All state is a summary — status cards with counts, no table, and no list fetch', async () => {
+    const { container } = renderPage();
 
-    expect(screen.getByRole('heading', { name: 'Scheduled' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'In Progress' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument();
-    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
+    const inProgressCard = await screen.findByRole('link', { name: /In Progress/ });
+    expect(inProgressCard).toHaveAttribute('href', '/maintenance?status=In%20Progress');
+    expect(within(inProgressCard).getByText('1')).toBeInTheDocument();
+
+    const completedCard = screen.getByRole('link', { name: /Completed/ });
+    expect(completedCard).toHaveAttribute('href', '/maintenance?status=Completed');
+    expect(within(completedCard).getByText('₱1,300.00 spent')).toBeInTheDocument();
+
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(maintenanceApi.listMaintenance).not.toHaveBeenCalled();
+    expect(maintenanceApi.getMaintenanceSummary).toHaveBeenCalled();
   });
 
-  it('clicking "View all" on Completed switches to a single paginated Completed table', async () => {
+  it('a zero-count status still shows its card — muted but clickable', async () => {
+    renderPage();
+    const scheduledCard = await screen.findByRole('link', { name: /Scheduled/ });
+    expect(scheduledCard).toHaveAttribute('href', '/maintenance?status=Scheduled');
+    expect(within(scheduledCard).getByText('0')).toHaveClass('text-gray-400');
+  });
+
+  it('clicking a stat card switches to the filtered table — only then is the list fetched', async () => {
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText('NK-Z6M3-003');
+    const { container } = renderPage();
 
-    maintenanceApi.listMaintenance.mockClear();
-    await user.click(screen.getByRole('button', { name: 'View all →' }));
+    await user.click(await screen.findByRole('link', { name: /In Progress/ }));
 
-    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
-    expect(screen.queryByText('GDSL60-009')).not.toBeInTheDocument();
-    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
+    expect(await screen.findByText('GDSL60-009')).toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/maintenance?status=In%20Progress');
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'In Progress' }));
   });
 
-  it('an ?inventory= URL param filters every section and shows a clearable chip', async () => {
-    mockListMaintenance([{ ...IN_PROGRESS_ROW, inventory_id: 9 }]);
-    renderPage(['/maintenance?inventory=9']);
+  it('browser Back from a filtered table returns to the summary', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    await user.click(await screen.findByRole('link', { name: /In Progress/ }));
     await screen.findByText('GDSL60-009');
 
+    await user.click(screen.getByRole('button', { name: 'back-probe' }));
+
+    expect(await screen.findByRole('link', { name: /Completed/ })).toBeInTheDocument();
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent(/\/maintenance$/);
+  });
+
+  it('the All pill from a filtered table returns to the summary too', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage('/maintenance?status=Completed');
+    await screen.findByText('NK-Z6M3-003');
+
+    await user.click(screen.getByRole('button', { name: 'All' }));
+
+    expect(await screen.findByRole('link', { name: /In Progress/ })).toBeInTheDocument();
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+  });
+
+  it('a ?status= deep link renders the filtered table directly and never fetches the summary', async () => {
+    const { container } = renderPage('/maintenance?status=Completed');
+
+    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(maintenanceApi.getMaintenanceSummary).not.toHaveBeenCalled();
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
+  });
+
+  it('an ?inventory= deep link with no status shows the full "All results" table, not the summary', async () => {
+    mockListMaintenance([{ ...IN_PROGRESS_ROW, inventory_id: 9 }]);
+    const { container } = renderPage('/maintenance?inventory=9');
+    await screen.findByText('GDSL60-009');
+
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Scheduled/ })).not.toBeInTheDocument();
+    expect(maintenanceApi.getMaintenanceSummary).not.toHaveBeenCalled();
     expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ inventory: '9' }));
     expect(screen.getByText('Filtered to unit #9')).toBeInTheDocument();
   });
 
+  it('a summary fetch failure shows the banner, never a blank page', async () => {
+    maintenanceApi.getMaintenanceSummary.mockRejectedValue(new Error('boom'));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
+  });
+
   it('opening a row shows the detail modal with Start and Complete available for an In Progress log', async () => {
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/maintenance?status=In+Progress');
     await user.click(await screen.findByText('GDSL60-009'));
 
     const dialog = await screen.findByRole('dialog');
@@ -165,7 +251,7 @@ describe('Maintenance page', () => {
   it('a Completed log offers neither Start nor Complete', async () => {
     maintenanceApi.getMaintenance.mockResolvedValue({ ...COMPLETED_ROW, assessment_id: null, assessment_severity: null, assessment_description: null });
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/maintenance?status=Completed');
     await user.click(await screen.findByText('NK-Z6M3-003'));
 
     const dialog = await screen.findByRole('dialog');
@@ -176,7 +262,7 @@ describe('Maintenance page', () => {
     mockListMaintenance([{ ...COMPLETED_ROW, maintenance_id: 1, serial_number: 'MF055-011' }]);
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/maintenance?status=Completed');
     await user.click(await screen.findByText('MF055-011'));
 
     const dialog = await screen.findByRole('dialog');
@@ -194,7 +280,7 @@ describe('Maintenance page', () => {
     });
     maintenanceApi.createMaintenance.mockResolvedValue({ maintenance_id: 99 });
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/maintenance?status=In+Progress');
     await screen.findByText('GDSL60-009');
 
     await user.click(screen.getByRole('button', { name: 'New Log' }));
@@ -211,5 +297,28 @@ describe('Maintenance page', () => {
         status: 'Scheduled',
       }),
     );
+  });
+
+  it('a successful create refreshes the currently visible table', async () => {
+    inventoryApi.listInventory.mockResolvedValue({
+      rows: [{ inventory_id: 4, serial_number: 'RF2470-004', model: 'RF 24-70mm f/2.8L IS USM', brand: 'Canon', availability: 'Available' }],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    maintenanceApi.createMaintenance.mockResolvedValue({ maintenance_id: 99 });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=In+Progress');
+    await screen.findByText('GDSL60-009');
+
+    maintenanceApi.listMaintenance.mockClear();
+
+    await user.click(screen.getByRole('button', { name: 'New Log' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.selectOptions(await within(dialog).findByLabelText(/Unit/), '4');
+    await user.selectOptions(within(dialog).getByLabelText(/Type/), 'Preventive');
+    await user.click(within(dialog).getByRole('button', { name: 'Create log' }));
+
+    await waitFor(() => expect(maintenanceApi.listMaintenance).toHaveBeenCalled());
   });
 });

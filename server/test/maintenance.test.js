@@ -47,10 +47,11 @@ async function unitAvailability(inventoryId) {
 }
 
 describe('maintenance endpoints require auth', () => {
-  it('401 without a session on all four endpoint shapes', async () => {
+  it('401 without a session on all five endpoint shapes', async () => {
     const noSession = request(app);
     const results = await Promise.all([
       noSession.get('/api/maintenance'),
+      noSession.get('/api/maintenance/summary'),
       noSession.get('/api/maintenance/1'),
       noSession.post('/api/maintenance').send({ inventory_id: 1, maintenance_type: 'Preventive' }),
       noSession.patch('/api/maintenance/1/status').send({ status: 'Completed' }),
@@ -58,6 +59,37 @@ describe('maintenance endpoints require auth', () => {
     for (const res of results) {
       expect(res.status).toBe(401);
     }
+  });
+});
+
+describe('GET /api/maintenance/summary', () => {
+  it('ships every enum status in enum order, counts as numbers, money as DECIMAL strings', async () => {
+    const res = await agent.get('/api/maintenance/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.by_status.map((row) => row.status)).toEqual(['Scheduled', 'In Progress', 'Completed']);
+    for (const row of res.body.by_status) {
+      expect(typeof row.count).toBe('number');
+      expect(typeof row.cost_total).toBe('string');
+    }
+  });
+
+  it('each card count equals the filtered list total it links to (one source of truth)', async () => {
+    // Completed is the lowest-churn status across the parallel suites —
+    // damage.test.js spawns extra logs as 'Scheduled' (cleaned up only in
+    // its own afterAll), and this file's own Scheduled/In Progress/
+    // Completed churn is all self-cleaning per-test, so by the time this
+    // describe block runs (after every other test in this file) only
+    // 'Completed' is free of any other file's in-flight writes.
+    const summary = await agent.get('/api/maintenance/summary');
+    const completedCard = summary.body.by_status.find((row) => row.status === 'Completed');
+
+    const list = await agent.get('/api/maintenance?status=Completed&pageSize=100');
+    expect(list.status).toBe(200);
+    expect(completedCard.count).toBe(list.body.total);
+
+    // And the sum matches the rows the table actually shows.
+    const rowSum = list.body.rows.reduce((sum, row) => sum + Number(row.cost), 0);
+    expect(Number(completedCard.cost_total)).toBeCloseTo(rowSum, 2);
   });
 });
 

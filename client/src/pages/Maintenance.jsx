@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { listMaintenance } from '../api/maintenance.js';
+import { getMaintenanceSummary, listMaintenance } from '../api/maintenance.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSectionList } from '../hooks/useSectionList.js';
-import { formatDate } from '../lib/format.js';
+import { useSummary } from '../hooks/useSummary.js';
+import { formatDate, formatMoney } from '../lib/format.js';
+import { STATUS_CHART_COLORS } from '../lib/chartColors.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -15,17 +16,26 @@ import MaintenanceDetailModal from '../components/MaintenanceDetailModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
+import ListSummary from '../components/ListSummary.jsx';
+import Card from '../components/Card.jsx';
+import StatusDonut from '../components/charts/StatusDonut.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-// Scheduled and In Progress are the open work queue (both shown in full);
-// Completed is the unbounded terminal history, so it gets a capped preview
-// with "View all ->" drilling into a single paginated table.
 const FILTERS = [
   { value: '', label: 'All' },
   { value: 'Scheduled', label: 'Scheduled' },
   { value: 'In Progress', label: 'In Progress' },
   { value: 'Completed', label: 'Completed' },
 ];
+
+// One secondary line per status card — the money figure that matters for
+// that state, pre-formatted (the card renders it verbatim). Scheduled work
+// hasn't spent anything yet, so it carries no secondary line at all (the
+// card's reserved-height line just stays blank).
+const CARD_SECONDARY = {
+  'In Progress': (row) => `${formatMoney(row.cost_total)} so far`,
+  Completed: (row) => `${formatMoney(row.cost_total)} spent`,
+};
 
 const COLUMNS = [
   { key: 'maintenance_id', header: 'Log', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.maintenance_id}</span> },
@@ -63,56 +73,60 @@ const COLUMNS = [
   },
 ];
 
-export default function Maintenance() {
-  const { showToast } = useToast();
-  const [searchParams, setSearchParams] = useSearchParams();
-  // ?inventory= is a deep-link hook (a future damage-log feature arrives at
-  // this page pre-filtered to one unit) — read once from the URL, cleared
-  // via its own chip rather than folded into the status filter.
-  const inventoryFilter = searchParams.get('inventory') || '';
+// The "All" state: stat cards + one count-weighted donut, never a table
+// (instructor pattern — the table only renders once a status or the
+// ?inventory= deep link is chosen). Mounted only while showSummary is true,
+// so the summary fetch and the list fetch never run for a view that isn't
+// showing. `refreshKey` is in the deps so a log created from either view
+// (the "Log maintenance" button lives at the page level) refreshes whichever
+// view is currently mounted.
+function MaintenanceSummary({ refreshKey }) {
+  const { data, loading, error } = useSummary(getMaintenanceSummary, [refreshKey]);
 
-  // Deep-link contract shared with Rentals/Deposits/Penalties: ?status=
-  // pre-selects the filter pill on load, coexisting with ?inventory= above
-  // — each is written/cleared independently via a functional setSearchParams
-  // update, so neither clobbers the other.
-  const [filter, setFilterState] = useState(searchParams.get('status') || '');
+  const cards = (data?.by_status ?? []).map((row) => ({
+    key: row.status,
+    label: row.status,
+    count: row.count,
+    secondary: CARD_SECONDARY[row.status]?.(row),
+    // Zero-record statuses stay visible but muted (still clickable — the
+    // empty filtered table is a real destination). Unlike Penalties, no
+    // status here is an "alarm" — a full maintenance queue isn't itself bad.
+    tone: row.count === 0 ? 'muted' : 'default',
+    to: `/maintenance?status=${encodeURIComponent(row.status)}`,
+  }));
+
+  const donutData = (data?.by_status ?? []).map((row) => ({ name: row.status, value: row.count }));
+
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      cards={cards}
+      columns={3}
+      skeletonCount={3}
+      charts={
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card title="Logs by status">
+            <StatusDonut data={donutData} colors={STATUS_CHART_COLORS} centerSubLabel="logs" emptyMessage="No maintenance logs yet." />
+          </Card>
+        </div>
+      }
+    />
+  );
+}
+
+// The filtered view: one full paginated table, either for the selected
+// status (?status=) or — when only ?inventory= is active — every status for
+// that unit ("All results"). Owns the detail modal too — rows (and
+// therefore status transitions) only exist here, and keeping reload() local
+// means an update refreshes the very table it happened in without any
+// cross-view plumbing. `refreshKey` rides inside usePaginatedList's filters
+// object so a create from the page-level modal (which this table doesn't
+// own) still triggers a refetch here.
+function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
+  const { showToast } = useToast();
   const [selectedId, setSelectedId] = useState(null);
 
-  function setFilter(value) {
-    setFilterState(value);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (value) next.set('status', value);
-      else next.delete('status');
-      return next;
-    });
-  }
-  const [createOpen, setCreateOpen] = useState(false);
-  // Bumped on create/update, so the grouped "All" sections (each fetched
-  // once via a fixed dep array) refetch — mirrors `reload()` for the
-  // single-status paginated view.
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  const goToLog = (row) => setSelectedId(row.maintenance_id);
-
-  // ---- "All" grouped sections ----------------------------------------------
-  const scheduledSection = useSectionList(
-    () => listMaintenance({ status: 'Scheduled', inventory: inventoryFilter || undefined, page: 1, pageSize: 100 }),
-    [inventoryFilter, refreshKey],
-    { pageSize: 100 }
-  );
-  const inProgressSection = useSectionList(
-    () => listMaintenance({ status: 'In Progress', inventory: inventoryFilter || undefined, page: 1, pageSize: 100 }),
-    [inventoryFilter, refreshKey],
-    { pageSize: 100 }
-  );
-  const completedPreview = useSectionList(
-    () => listMaintenance({ status: 'Completed', inventory: inventoryFilter || undefined, page: 1, pageSize: 5 }),
-    [inventoryFilter, refreshKey],
-    { pageSize: 5 }
-  );
-
-  // ---- single-status full paginated view -----------------------------------
   const fetchLogs = useCallback(
     ({ page, pageSize }) =>
       listMaintenance({ status: filter || undefined, inventory: inventoryFilter || undefined, page, pageSize }),
@@ -128,7 +142,76 @@ export default function Maintenance() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchLogs, { status: filter, inventory: inventoryFilter }, { pageSize: 20, persist: true });
+  } = usePaginatedList(
+    fetchLogs,
+    { status: filter, inventory: inventoryFilter, refreshKey },
+    { pageSize: 20, persist: true }
+  );
+
+  function closeDetail(updated) {
+    setSelectedId(null);
+    if (updated) {
+      showToast('Log updated');
+      reload();
+    }
+  }
+
+  const title = filter || 'All results';
+
+  return (
+    <>
+      {loadError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {loadError}
+        </div>
+      )}
+      <TableSection title={title} loading={loading}>
+        <div className="flex flex-col gap-3">
+          <Table
+            columns={COLUMNS}
+            rows={logs}
+            rowKey="maintenance_id"
+            onRowClick={(row) => setSelectedId(row.maintenance_id)}
+            emptyMessage={filter ? `No maintenance logs match ${filter}.` : 'No maintenance logs found.'}
+          />
+          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+        </div>
+      </TableSection>
+
+      <MaintenanceDetailModal
+        maintenanceId={selectedId}
+        open={selectedId !== null}
+        onClose={() => closeDetail(false)}
+        onUpdated={() => closeDetail(true)}
+      />
+    </>
+  );
+}
+
+export default function Maintenance() {
+  const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Both filters are DERIVED from the URL, not seeded into useState — pill
+  // and card clicks push a history entry via setSearchParams, so browser
+  // Back pops to the previous view (the summary), refresh keeps the current
+  // one, and deep-links land pre-filtered. The old read-once-on-mount idiom
+  // broke exactly the Back case (see Penalties.jsx).
+  //
+  // ?inventory= is a deep-link hook (a future damage-log feature arrives at
+  // this page pre-filtered to one unit) — written/cleared independently via
+  // its own chip rather than folded into the status filter, so ?status= and
+  // ?inventory= can coexist or either can stand alone.
+  const filter = searchParams.get('status') || '';
+  const inventoryFilter = searchParams.get('inventory') || '';
+
+  function setFilter(value) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('status', value);
+      else next.delete('status');
+      return next;
+    });
+  }
 
   function clearInventoryFilter() {
     setSearchParams((prev) => {
@@ -138,25 +221,25 @@ export default function Maintenance() {
     });
   }
 
-  function closeDetail(updated) {
-    setSelectedId(null);
-    if (updated) {
-      showToast('Log updated');
-      reload();
-      setRefreshKey((k) => k + 1);
-    }
-  }
+  const [createOpen, setCreateOpen] = useState(false);
+  // Bumped on a successful create — passed into whichever view is currently
+  // mounted (the summary's useSummary deps, the table's usePaginatedList
+  // filters) so a log created from the page-level button refreshes the
+  // right one without either view needing to know about the other.
+  const [refreshKey, setRefreshKey] = useState(0);
 
   function closeCreate(created) {
     setCreateOpen(false);
     if (created) {
       showToast('Maintenance log created');
-      reload();
       setRefreshKey((k) => k + 1);
     }
   }
 
-  const showAll = filter === '';
+  // Summary only when neither filter is active — a bare ?inventory= deep
+  // link still needs a real table (every status for that unit), not the
+  // grouped previews the old layout used.
+  const showSummary = !filter && !inventoryFilter;
 
   return (
     <div className="flex flex-col gap-5">
@@ -182,77 +265,18 @@ export default function Maintenance() {
         )}
       </div>
 
-      {showAll ? (
-        <div className="flex flex-col gap-6">
-          <TableSection
-            title="Scheduled"
-            count={scheduledSection.total}
-            onViewAll={scheduledSection.total > scheduledSection.rows.length ? () => setFilter('Scheduled') : undefined}
-            loading={scheduledSection.loading}
-            error={scheduledSection.error}
-            columns={COLUMNS}
-            rows={scheduledSection.rows}
-            rowKey="maintenance_id"
-            onRowClick={goToLog}
-            emptyMessage="No scheduled maintenance."
-          />
-
-          <TableSection
-            title="In Progress"
-            count={inProgressSection.total}
-            onViewAll={inProgressSection.total > inProgressSection.rows.length ? () => setFilter('In Progress') : undefined}
-            loading={inProgressSection.loading}
-            error={inProgressSection.error}
-            columns={COLUMNS}
-            rows={inProgressSection.rows}
-            rowKey="maintenance_id"
-            onRowClick={goToLog}
-            emptyMessage="No maintenance currently in progress."
-          />
-
-          <TableSection
-            title="Completed"
-            count={completedPreview.total}
-            loading={completedPreview.loading}
-            error={completedPreview.error}
-            onViewAll={completedPreview.total > 0 ? () => setFilter('Completed') : undefined}
-            columns={COLUMNS}
-            rows={completedPreview.rows}
-            rowKey="maintenance_id"
-            onRowClick={goToLog}
-            emptyMessage="No completed maintenance yet."
-          />
-        </div>
+      {showSummary ? (
+        <MaintenanceSummary refreshKey={refreshKey} />
       ) : (
-        <>
-          {loadError && (
-            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-              {loadError}
-            </div>
-          )}
-          <TableSection title={filter} loading={loading}>
-            <div className="flex flex-col gap-3">
-              <Table
-                columns={COLUMNS}
-                rows={logs}
-                rowKey="maintenance_id"
-                onRowClick={goToLog}
-                emptyMessage={`No maintenance logs match ${filter}.`}
-              />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-            </div>
-          </TableSection>
-        </>
+        <MaintenanceTable
+          key={`${filter}|${inventoryFilter}`}
+          filter={filter}
+          inventoryFilter={inventoryFilter}
+          refreshKey={refreshKey}
+        />
       )}
 
       <MaintenanceLogModal open={createOpen} onClose={() => closeCreate(false)} onCreated={() => closeCreate(true)} />
-
-      <MaintenanceDetailModal
-        maintenanceId={selectedId}
-        open={selectedId !== null}
-        onClose={() => closeDetail(false)}
-        onUpdated={() => closeDetail(true)}
-      />
     </div>
   );
 }

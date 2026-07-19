@@ -140,4 +140,24 @@ export async function markCompleted(executor, id, cost) {
   return result.affectedRows;
 }
 
-export default { listLogs, count, getLogById, insertLog, markInProgress, markCompleted };
+/**
+ * Per-status counts + cost sums for the summary/overview view. GROUP BY on
+ * the same table buildFilter targets: count()'s Inventory inner join rides
+ * a NOT-NULL FK, so it can't change cardinality — each status's `count`
+ * here equals count(executor, { status }) exactly, which is the total the
+ * filtered table shows. `cost` is a plain NOT NULL DECIMAL column (unlike
+ * penalties' generated `penalty_amount`), but COALESCE the SUM anyway: an
+ * all-NULL-cost group would SUM to NULL in general SQL, and this guards the
+ * aggregate the same way even though `cost` can't itself be NULL here.
+ * Absent statuses are zero-filled by the service (enum order, ADR-0004).
+ */
+export async function summaryByStatus(executor) {
+  const [rows] = await executor.query(
+    `SELECT m.status, COUNT(*) AS count, COALESCE(SUM(m.cost), 0.00) AS cost_total
+       FROM Maintenance_Logs m
+      GROUP BY m.status`
+  );
+  return rows;
+}
+
+export default { listLogs, count, getLogById, insertLog, markInProgress, markCompleted, summaryByStatus };
