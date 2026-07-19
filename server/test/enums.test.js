@@ -20,12 +20,20 @@ const EXPECTED_ENUMS = {
   uncoveredStatus: ['Outstanding', 'Paid', 'Written Off'],
   damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
-  maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],
+  maintenanceStatus: [
+    'Scheduled',
+    'Diagnosing',
+    'Awaiting Parts',
+    'In Progress',
+    'Testing',
+    'Completed',
+    'Cancelled',
+  ],
   penaltyStatus: ['Pending', 'Resolved', 'Waived'],
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
   manualAvailabilityTargets: ['Under Maintenance', 'Retired'],
   rentalSettlement: ['unsettled', 'balance_owed', 'completed'],
-  maintenanceStage: ['Scheduled', 'In Progress', 'Completed'],
+  maintenanceStage: ['Scheduled', 'Diagnosing', 'Awaiting Parts', 'In Progress', 'Testing', 'Completed'],
   maintenanceCreateStatuses: ['Scheduled', 'In Progress'],
 };
 

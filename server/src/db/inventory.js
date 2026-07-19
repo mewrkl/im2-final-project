@@ -271,14 +271,21 @@ export async function markUnderMaintenance(executor, id) {
 }
 
 /**
- * Guarded revert for a maintenance log's Completed transition: only frees a
- * unit that is still 'Under Maintenance' AND has no other open (non-Completed)
- * log. Must run after the log's own status UPDATE in the same transaction,
- * so the just-completed log no longer counts as open. The two guards make
- * this safe by construction — a unit manually flipped to 'Retired' mid-log
- * stays 'Retired', and a unit with another open log stays
- * 'Under Maintenance'. `affectedRows = 0` is a legitimate outcome, not an
- * error. Returns affectedRows.
+ * Guarded revert for a maintenance log reaching a TERMINAL stage — either
+ * 'Completed' or 'Cancelled'. Only frees a unit that is still
+ * 'Under Maintenance' AND has no other open log. Must run after the log's own
+ * status UPDATE in the same transaction, so the log that just finished no
+ * longer counts as open against itself. The two guards make this safe by
+ * construction — a unit manually flipped to 'Retired' mid-log stays
+ * 'Retired', and a unit with another open log stays 'Under Maintenance'.
+ * `affectedRows = 0` is a legitimate outcome, not an error.
+ *
+ * The terminal stages are listed explicitly rather than leaning on the ENUM's
+ * declared order (which listLogs' ORDER BY does exploit). A sort order that
+ * silently depended on declaration order would only look wrong; a PREDICATE
+ * that did would strand units 'Under Maintenance' with no way out the moment
+ * someone reordered the enum. Cheap literals, expensive failure.
+ * Returns affectedRows.
  */
 export async function revertFromMaintenance(executor, id) {
   const [result] = await executor.query(
@@ -288,7 +295,7 @@ export async function revertFromMaintenance(executor, id) {
         AND availability = 'Under Maintenance'
         AND NOT EXISTS (
               SELECT 1 FROM Maintenance_Logs m
-               WHERE m.inventory_id = ? AND m.status <> 'Completed'
+               WHERE m.inventory_id = ? AND m.status NOT IN ('Completed', 'Cancelled')
             )`,
     [id, id]
   );

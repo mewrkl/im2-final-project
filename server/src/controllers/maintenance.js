@@ -35,7 +35,7 @@ export async function getById(req, res) {
 export async function updateStatus(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const body = req.body ?? {};
-  const row = await maintenanceService.updateStatus(id, body);
+  const row = await maintenanceService.advanceStage(id, body);
   res.status(200).json(row);
 }
 

@@ -4,22 +4,25 @@ import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 import { enumOf, positiveInt, money } from '../shared/validate.js';
+import { canTransition, isOpen, CANCELLED } from '../shared/maintenanceStages.js';
 import { parsePagination } from '../shared/pagination.js';
 
-// POST's optional initial status — only 'Scheduled' or 'In Progress' may be
-// chosen at creation; 'Completed' is rejected 422 (historical work is
-// entered as create-then-complete, mirroring the deposit/penalty
-// single-resolution philosophy).
-const CREATE_STATUSES = ['Scheduled', 'In Progress'];
+// POST's optional initial stage — a log is opened either booked-for-later or
+// already-underway; every later stage implies progress that has to be
+// recorded as a transition, and the terminal ones would close a log in the
+// same breath as opening it. Derived subset, shared with the client's create
+// form via /api/enums (ADR-0004) so both reject the same values.
+const CREATE_STATUSES = ENUMS.maintenanceCreateStatuses;
 
-// PATCH's legal targets. Anything else (including 'Scheduled' — a real enum
-// value but never a legal PATCH target) is a 422: this endpoint's status
-// semantics are 404 for a missing log, 409 for a state conflict on an
-// otherwise-valid target, and 422 for every other validation failure.
-const PATCH_STATUSES = ['In Progress', 'Completed'];
+// There is no PATCH-target whitelist any more: legality is a question about
+// the log's CURRENT stage, not about the target alone, so it is answered by
+// canTransition() against the locked row. This endpoint's status semantics
+// are unchanged — 404 for a missing log, 409 for an illegal move, 422 for
+// every other validation failure.
 
 const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_PERFORMED_BY_LENGTH = 150;
+const MAX_NOTE_LENGTH = 500;
 
 function optionalText(value, field, maxLength) {
   if (value === undefined || value === null || value === '') {
@@ -112,8 +115,15 @@ export async function create(payload = {}) {
 
   let status = 'Scheduled';
   if (payload.status !== undefined && payload.status !== null && payload.status !== '') {
-    if (payload.status === 'Completed') {
-      throw new AppError(422, 'Cannot create a log directly as Completed — create it, then complete it');
+    // Both terminal stages get their own 422 rather than falling through to
+    // enumOf's generic 400: they are real stages being refused for a business
+    // reason (a log has to exist before it can be closed), not malformed
+    // input, and the message has to say which.
+    if (!isOpen(payload.status) && ENUMS.maintenanceStatus.includes(payload.status)) {
+      throw new AppError(
+        422,
+        `Cannot create a log directly as ${payload.status} — create it, then move it there`
+      );
     }
     status = enumOf(payload.status, CREATE_STATUSES, 'status');
   }
@@ -163,17 +173,22 @@ export async function create(payload = {}) {
 }
 
 /**
- * PATCH /:id/status. `-> In Progress` is a single guarded statement on the
- * pool (no transaction needed for one statement). `-> Completed` is a
- * transaction: the guarded log UPDATE, then the guarded availability revert
- * (see inventory.js's revertFromMaintenance), run in that order so the
- * just-completed log no longer counts as open against itself.
+ * PATCH /:id/status — every stage change, by one path.
+ *
+ * One transaction throughout: lock the log, judge the move against the LOCKED
+ * row, update, and (on a terminal stage) run the guarded availability revert
+ * in that order, so the log that just finished no longer counts as open
+ * against itself. Locking first is what lets a missing log be told apart from
+ * an illegal move by the read itself — the previous shape inferred it from a
+ * guarded UPDATE reporting 0 rows and then re-reading, two statements a
+ * concurrent request could slip between.
+ *
+ * Lock order is unchanged from the old Completed path (Maintenance_Logs, then
+ * Inventory); the explicit FOR UPDATE only lengthens the window in which the
+ * log row was already exclusively locked by its own UPDATE.
  */
-export async function updateStatus(id, body = {}) {
-  if (!PATCH_STATUSES.includes(body.status)) {
-    throw new AppError(422, `status must be one of: ${PATCH_STATUSES.join(', ')}`);
-  }
-  const status = body.status;
+export async function advanceStage(id, body = {}) {
+  const toStage = enumOf(body.status, ENUMS.maintenanceStatus, 'status');
 
   // Required on completion, and only then: finishing a job is the moment its
   // bill is known, and a Completed log with no cost would be a repair that
@@ -181,37 +196,40 @@ export async function updateStatus(id, body = {}) {
   // caller gets a 422 explaining what to send, ahead of the DB's
   // chk_maint_actual_on_complete backstop.
   const actualCost = optionalMoney(body.actual_cost, 'actual_cost');
-  if (status === 'Completed' && actualCost === null) {
+  if (toStage === 'Completed' && actualCost === null) {
     throw new AppError(422, 'actual_cost is required to complete a log — record what the work cost');
   }
 
-  if (status === 'In Progress') {
-    const affectedRows = await maintenanceDb.markInProgress(pool, id);
-    if (affectedRows === 0) {
-      const existing = await maintenanceDb.getLogById(pool, id);
-      if (!existing) {
-        throw new AppError(404, 'Maintenance log not found');
-      }
-      throw new AppError(409, `Cannot move a log from ${existing.status} to In Progress`);
-    }
-    return maintenanceDb.getLogById(pool, id);
+  // Cancelling is the one move that destroys information — it closes a job
+  // that was genuinely opened, and the maintenance-cost report will never
+  // account for it. Requiring a reason is what keeps a cancelled log
+  // distinguishable from an abandoned one after the fact.
+  const note = optionalText(body.note, 'note', MAX_NOTE_LENGTH);
+  if (toStage === CANCELLED && note === null) {
+    throw new AppError(422, 'note is required to cancel a log — record why the work was called off');
   }
 
-  // status === 'Completed'
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const beforeUpdate = await maintenanceDb.getLogById(conn, id);
-    const affectedRows = await maintenanceDb.markCompleted(conn, id, actualCost);
-    if (affectedRows === 0) {
-      if (!beforeUpdate) {
-        throw new AppError(404, 'Maintenance log not found');
-      }
-      throw new AppError(409, `Cannot move a log from ${beforeUpdate.status} to Completed`);
+    const existing = await maintenanceDb.lockLogById(conn, id);
+    if (!existing) {
+      throw new AppError(404, 'Maintenance log not found');
+    }
+    if (!canTransition(existing.status, toStage)) {
+      throw new AppError(409, `Cannot move a log from ${existing.status} to ${toStage}`);
     }
 
-    await inventoryDb.revertFromMaintenance(conn, beforeUpdate.inventory_id);
+    await maintenanceDb.updateStage(conn, id, toStage, actualCost);
+
+    // Both terminal stages release the unit. Cancelling has to free it too —
+    // the work is over either way, and a cancelled log that held its unit
+    // would strand it 'Under Maintenance' with no exit, since the only manual
+    // availability target is 'Retired'.
+    if (!isOpen(toStage)) {
+      await inventoryDb.revertFromMaintenance(conn, existing.inventory_id);
+    }
 
     const row = await maintenanceDb.getLogById(conn, id);
     await conn.commit();
@@ -224,4 +242,4 @@ export async function updateStatus(id, body = {}) {
   }
 }
 
-export default { list, summary, getById, create, updateStatus };
+export default { list, summary, getById, create, advanceStage };

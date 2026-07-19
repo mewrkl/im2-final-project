@@ -247,7 +247,13 @@ CREATE TABLE Maintenance_Logs (
   inventory_id     INT           NOT NULL,
   assessment_id    INT           NULL,   -- nullable: not all maintenance is damage-driven
   maintenance_type ENUM('Preventive','Corrective','Cleaning','Calibration') NOT NULL,
-  status           ENUM('Scheduled','In Progress','Completed')
+  -- DECLARATION ORDER IS LOAD-BEARING -- do not alphabetise. MySQL sorts an
+  -- ENUM by declared position, and the two terminal stages sit last on
+  -- purpose, so `ORDER BY status` floats open work above finished work with
+  -- no enum literals in the query at all (db/maintenance.js listLogs). The
+  -- five open stages are in running order, so open rows also sort by how far
+  -- along they are. 'Cancelled' is off-pipeline, not a sixth step.
+  status           ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled')
                                  NOT NULL DEFAULT 'Scheduled',
   description      VARCHAR(500)  NULL,
   -- Two costs, not one. Nobody can price a repair at scheduling time -- the

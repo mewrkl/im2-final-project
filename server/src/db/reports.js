@@ -145,7 +145,7 @@ export async function depositSummary(executor, { start, end }) {
  * the ON clause rather than a WHERE keeps that rationale intact: a WHERE
  * would drop the zero-activity units the flat LEFT JOIN exists to preserve.
  * The date bucket is plain completed_at for the same reason the status
- * filter is safe — a Completed row always has one (markCompleted sets it).
+ * filter is safe — a Completed row always has one (updateStage sets it).
  */
 export async function maintenanceCostPerUnit(executor, { start, end }) {
   const [rows] = await executor.query(

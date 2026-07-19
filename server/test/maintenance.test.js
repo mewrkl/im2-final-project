@@ -18,7 +18,19 @@ beforeAll(async () => {
   const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
   expect(res.status).toBe(200);
 
-  const names = ['create', 'progress', 'overlapA', 'overlapB', 'invalidCreate', 'noCost', 'estimate'];
+  const names = [
+    'create',
+    'progress',
+    'overlapA',
+    'overlapB',
+    'invalidCreate',
+    'noCost',
+    'estimate',
+    'pipeline',
+    'illegal',
+    'cancel',
+    'mixedTerminal',
+  ];
   for (const name of names) {
     const [result] = await pool.query(
       `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
@@ -66,7 +78,15 @@ describe('GET /api/maintenance/summary', () => {
   it('ships every enum status in enum order, counts as numbers, money as DECIMAL strings', async () => {
     const res = await agent.get('/api/maintenance/summary');
     expect(res.status).toBe(200);
-    expect(res.body.by_status.map((row) => row.status)).toEqual(['Scheduled', 'In Progress', 'Completed']);
+    expect(res.body.by_status.map((row) => row.status)).toEqual([
+      'Scheduled',
+      'Diagnosing',
+      'Awaiting Parts',
+      'In Progress',
+      'Testing',
+      'Completed',
+      'Cancelled',
+    ]);
     for (const row of res.body.by_status) {
       expect(typeof row.count).toBe('number');
       expect(typeof row.estimated_total).toBe('string');
@@ -246,7 +266,119 @@ describe('PATCH /api/maintenance/:id/status', () => {
     await deleteLog(second.body.maintenance_id);
   });
 
-  it('a Completed log is terminal -> 409; unknown id -> 404; an illegal target -> 422', async () => {
+  it('walks the full pipeline stage by stage, holding the unit until the end', async () => {
+    const unitId = UNIT_IDS.pipeline;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective' });
+    expect(created.status).toBe(201);
+    const id = created.body.maintenance_id;
+
+    for (const stage of ['Diagnosing', 'Awaiting Parts', 'In Progress', 'Testing']) {
+      const res = await agent.patch(`/api/maintenance/${id}/status`).send({ status: stage });
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe(stage);
+      // started_at is stamped on the first move off Scheduled and never
+      // re-stamped; completed_at stays empty until the job actually finishes.
+      expect(res.body.started_at).toBeTruthy();
+      expect(res.body.completed_at).toBeNull();
+      expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+    }
+
+    const done = await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Completed', actual_cost: 1200 });
+    expect(done.status).toBe(200);
+    expect(done.body.completed_at).toBeTruthy();
+    expect(await unitAvailability(unitId)).toBe('Available');
+
+    await deleteLog(id);
+  });
+
+  it('refuses to move backwards or sideways, and refuses to re-enter the first stage', async () => {
+    const unitId = UNIT_IDS.illegal;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective' });
+    const id = created.body.maintenance_id;
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'In Progress' });
+
+    // Backwards along the pipeline.
+    const back = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Diagnosing' });
+    expect(back.status).toBe(409);
+
+    // Onto itself — not a move at all.
+    const sideways = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'In Progress' });
+    expect(sideways.status).toBe(409);
+
+    // Nothing precedes the first stage, so it is never a legal target.
+    const restart = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Scheduled' });
+    expect(restart.status).toBe(409);
+
+    const still = await agent.get(`/api/maintenance/${id}`);
+    expect(still.body.status).toBe('In Progress');
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Cancelled', note: 'cleanup' });
+    await deleteLog(id);
+  });
+
+  it('cancelling requires a reason, frees the unit, and is terminal', async () => {
+    const unitId = UNIT_IDS.cancel;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Preventive' });
+    const id = created.body.maintenance_id;
+    expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+
+    const noNote = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Cancelled' });
+    expect(noNote.status).toBe(422);
+    expect(noNote.body.error).toMatch(/note/i);
+    expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+
+    const cancelled = await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Cancelled', note: 'Booked against the wrong unit' });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.status).toBe('Cancelled');
+    // A cancelled job never completed, and nothing was spent on it.
+    expect(cancelled.body.completed_at).toBeNull();
+    expect(cancelled.body.actual_cost).toBeNull();
+    // Cancelling releases the unit exactly as completing does — the work is
+    // over either way, and a held unit would have no other way out.
+    expect(await unitAvailability(unitId)).toBe('Available');
+
+    const reopen = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'In Progress' });
+    expect(reopen.status).toBe(409);
+
+    await deleteLog(id);
+  });
+
+  it('a cancelled log does not hold a unit that another open log still needs', async () => {
+    const unitId = UNIT_IDS.mixedTerminal;
+    const first = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Cleaning' });
+    const second = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Preventive' });
+
+    // Cancelling one of two open logs must NOT free the unit — the other job
+    // is still outstanding. This is the refcount rule, exercised through the
+    // terminal stage that does not mean "the work got done".
+    const cancelFirst = await agent
+      .patch(`/api/maintenance/${first.body.maintenance_id}/status`)
+      .send({ status: 'Cancelled', note: 'Duplicate booking' });
+    expect(cancelFirst.status).toBe(200);
+    expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+
+    const completeSecond = await agent
+      .patch(`/api/maintenance/${second.body.maintenance_id}/status`)
+      .send({ status: 'Completed', actual_cost: 75 });
+    expect(completeSecond.status).toBe(200);
+    expect(await unitAvailability(unitId)).toBe('Available');
+
+    await deleteLog(first.body.maintenance_id);
+    await deleteLog(second.body.maintenance_id);
+  });
+
+  it('a Completed log is terminal -> 409; unknown id -> 404; junk target -> 400', async () => {
     // Seed log 3 (unit 3) is Completed.
     const onCompleted = await agent.patch('/api/maintenance/3/status').send({ status: 'In Progress' });
     expect(onCompleted.status).toBe(409);
@@ -259,8 +391,15 @@ describe('PATCH /api/maintenance/:id/status', () => {
       .send({ status: 'Completed', actual_cost: 100 });
     expect(unknown.status).toBe(404);
 
-    const illegalTarget = await agent.patch('/api/maintenance/3/status').send({ status: 'Scheduled' });
-    expect(illegalTarget.status).toBe(422);
+    // 'Scheduled' is a real stage, so this is a state conflict (409), not a
+    // malformed body. The distinction moved when transition legality stopped
+    // being a fixed target whitelist and became a question about the log's
+    // current stage: a value that is not a stage at all is still 400.
+    const backwards = await agent.patch('/api/maintenance/3/status').send({ status: 'Scheduled' });
+    expect(backwards.status).toBe(409);
+
+    const junk = await agent.patch('/api/maintenance/3/status').send({ status: 'Sorting Socks' });
+    expect(junk.status).toBe(400);
   });
 });
 

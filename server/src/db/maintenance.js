@@ -1,7 +1,7 @@
-// Executor-first (ADR-0005): pool for reads and the single-statement
-// guarded PATCH-to-'In Progress' update; a transaction connection for the
-// two multi-statement writes — POST's insert+flip and PATCH-to-'Completed's
-// log update + availability revert — both live in maintenance.service.js.
+// Executor-first (ADR-0005): the pool for reads, a transaction connection for
+// every write. Both writes are multi-statement and both live in
+// maintenance.service.js — POST's insert + availability flip, and every stage
+// change's lock + update + (on a terminal stage) availability revert.
 
 const LIST_COLUMNS = `
   m.maintenance_id, m.inventory_id, i.serial_number, i.model, i.brand,
@@ -47,8 +47,13 @@ export async function listLogs(executor, { status, inventoryId } = {}, { limit, 
   const { where, params } = buildFilter({ status, inventoryId });
   const allParams = [...params];
 
+  // ORDER BY m.status rides the ENUM's declared order (schema.sql spells out
+  // why that order is load-bearing): open stages are declared before the two
+  // terminal ones, so open work floats to the top without naming a single
+  // status here, and it keeps doing so as the pipeline grows. Open rows then
+  // sort by how far along they are, then newest first within a stage.
   let sql = `SELECT ${LIST_COLUMNS} ${LIST_JOIN} ${where}
-     ORDER BY (m.status = 'Completed'), m.created_at DESC, m.maintenance_id DESC`;
+     ORDER BY m.status, m.created_at DESC, m.maintenance_id DESC`;
   if (limit !== undefined) {
     sql += ' LIMIT ? OFFSET ?';
     allParams.push(limit, offset);
@@ -111,45 +116,53 @@ export async function insertLog(
 }
 
 /**
- * Guarded single-statement UPDATE: 'Scheduled' -> 'In Progress' only — no
- * transaction needed for one statement. `started_at` backfills via COALESCE.
- * Returns affectedRows (0 = missing or an illegal transition — the caller
- * disambiguates with a re-read).
- *
- * Writes no money. Starting a job is not a costing event: the estimate was
- * set when the job was quoted and the bill isn't known until it finishes, so
- * there is nothing about cost this transition could truthfully record.
+ * Locks one log row for the duration of the caller's transaction. Every stage
+ * change reads through this first, so the legality check in
+ * maintenance.service.advanceStage() runs against a row no concurrent request
+ * can move underneath it — and a missing row is distinguished from an illegal
+ * move by the read itself, rather than by re-reading after a guarded UPDATE
+ * reported 0 (two non-atomic statements, which is what this replaces).
+ * Returns undefined when no such log exists.
  */
-export async function markInProgress(executor, id) {
-  const [result] = await executor.query(
-    `UPDATE Maintenance_Logs
-        SET status = 'In Progress', started_at = COALESCE(started_at, NOW())
-      WHERE maintenance_id = ? AND status = 'Scheduled'`,
+export async function lockLogById(executor, id) {
+  const [rows] = await executor.query(
+    'SELECT maintenance_id, inventory_id, status FROM Maintenance_Logs WHERE maintenance_id = ? FOR UPDATE',
     [id]
   );
-  return result.affectedRows;
+  return rows[0];
 }
 
 /**
- * Guarded log-only UPDATE — step 1 of the Completed transition (the caller
- * runs the availability revert after this, in the same transaction). Either
- * 'Scheduled' or 'In Progress' may move to 'Completed' (skipping
- * 'In Progress' is allowed for quick jobs). `completed_at = NOW()`,
- * `started_at` backfilled (a completed job must have started). Returns
- * affectedRows (0 = missing or an illegal transition).
+ * Moves a log to `toStage`. One statement for every transition in the
+ * pipeline — the stage-specific timestamp work is conditional SQL rather than
+ * a function per stage, so adding a stage needs no new query.
  *
- * `actualCost` is assigned outright, not COALESCEd: completing is the moment
- * the bill becomes known, the service requires it, and chk_maint_actual_on_
- * complete requires the column to be non-NULL on a Completed row. The
- * estimate is left alone so the quote survives next to what was really spent.
+ * Timestamps (ADR-0006 — SQL NOW(), never JS dates):
+ *   started_at    backfilled on the first move off 'Scheduled', and left
+ *                 alone afterwards; a job that skipped straight to a late
+ *                 stage still gets a start time, since it demonstrably ran.
+ *   completed_at  set only by 'Completed'. A cancelled job never gets one —
+ *                 it did not complete, and the tracker reads the absence.
+ *
+ * `actualCost` is assigned outright rather than COALESCEd: completing is the
+ * moment the bill is known, the service requires it there, and
+ * chk_maint_actual_on_complete requires it in the column. It stays NULL for
+ * every other target, so the estimate is never overwritten by a stage move.
+ *
+ * The `status <> toStage` guard is belt-and-braces: the caller has already
+ * validated the move against the locked row, and this keeps the statement
+ * correct even if some future caller forgets to. Returns affectedRows.
  */
-export async function markCompleted(executor, id, actualCost) {
+export async function updateStage(executor, id, toStage, actualCost = null) {
   const [result] = await executor.query(
     `UPDATE Maintenance_Logs
-        SET status = 'Completed', completed_at = NOW(), started_at = COALESCE(started_at, NOW()),
-            actual_cost = ?
-      WHERE maintenance_id = ? AND status IN ('Scheduled', 'In Progress')`,
-    [actualCost, id]
+        SET status = ?,
+            started_at   = CASE WHEN ? = 'Scheduled' THEN started_at
+                                ELSE COALESCE(started_at, NOW()) END,
+            completed_at = CASE WHEN ? = 'Completed' THEN NOW() ELSE completed_at END,
+            actual_cost  = CASE WHEN ? = 'Completed' THEN ? ELSE actual_cost END
+      WHERE maintenance_id = ? AND status <> ?`,
+    [toStage, toStage, toStage, toStage, actualCost, id, toStage]
   );
   return result.affectedRows;
 }
@@ -179,4 +192,4 @@ export async function summaryByStatus(executor) {
   return rows;
 }
 
-export default { listLogs, count, getLogById, insertLog, markInProgress, markCompleted, summaryByStatus };
+export default { listLogs, count, getLogById, lockLogById, insertLog, updateStage, summaryByStatus };

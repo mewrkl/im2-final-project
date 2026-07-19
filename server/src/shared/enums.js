@@ -16,7 +16,21 @@ const raw = {
   uncoveredStatus: ['Outstanding', 'Paid', 'Written Off'],
   damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
-  maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],
+  // Order matters and mirrors schema.sql's declaration exactly (see the
+  // comment there): the five open stages in running order, then the two
+  // terminal ones. 'In Progress' kept its name through the pipeline
+  // expansion, which is what made that change purely additive -- but its
+  // meaning narrowed from "any active work" to "the repair itself, after
+  // diagnosis and any wait for parts".
+  maintenanceStatus: [
+    'Scheduled',
+    'Diagnosing',
+    'Awaiting Parts',
+    'In Progress',
+    'Testing',
+    'Completed',
+    'Cancelled',
+  ],
   penaltyStatus: ['Pending', 'Resolved', 'Waived'],
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
 };

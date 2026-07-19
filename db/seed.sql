@@ -157,9 +157,11 @@ INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, d
 -- suite's zero-activity canary, unit 11 the maintenance-cost anchor, unit
 -- 13 the lost-serial trap -- none renumbered).
 --  Availability plan: 7 Rented Out (match new Active/Overdue rentals 9-15),
---  1 Retired (matches the new Lost rental 22), 2 Under Maintenance (one
---  spawned from the new damage assessment on unit 35, one standalone), 16
---  Available (11 carry closed-out rental history, 5 are plain unrented stock).
+--  1 Retired (matches the new Lost rental 22), 3 Under Maintenance (one
+--  spawned from the new damage assessment on unit 35, one standalone, and
+--  unit 38 held by the 'Awaiting Parts' log below), 15 Available (11 carry
+--  closed-out rental history, 4 are plain unrented stock -- unit 37 is one of
+--  them, and stays Available because its only log was CANCELLED).
 -- ---------------------------------------------------------------------
 INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, availability, condition_notes, acquired_date) VALUES
   (15, 1, 'CN-R8-015',    'EOS R8',                        'Canon',       950.00, 12000.00, 115000.00, 'Rented Out',        'Excellent condition',              '2025-03-10'),
@@ -185,7 +187,7 @@ INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, d
   (35, 4, 'MF190X-035',   'MT190XPRO4 Tripod',              'Manfrotto',   220.00,  1800.00,  12500.00, 'Under Maintenance', 'Leg-lock mechanism being repaired', '2024-07-20'),
   (36, 1, 'CN-90D-036',   'EOS 90D',                        'Canon',       700.00,  9000.00,  65000.00, 'Under Maintenance', 'Scheduled for AF calibration',      '2024-06-15'),
   (37, 5, 'PDLEASH-037',  'Leash Camera Strap',             'Peak Design', 100.00,   900.00,   3500.00, 'Available',         'Good condition',                   '2025-03-01'),
-  (38, 2, 'FE1635-038',   'FE 16-35mm f/2.8 GM II',         'Sony',        750.00,  8800.00,  88000.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (38, 2, 'FE1635-038',   'FE 16-35mm f/2.8 GM II',         'Sony',        750.00,  8800.00,  88000.00, 'Under Maintenance', 'Autofocus motor intermittent',     '2025-03-01'),
   (39, 3, 'NW660RGB-039', '660 RGB LED',                    'Neewer',      300.00,  2500.00,   6000.00, 'Available',         'Good condition',                   '2025-03-01'),
   (40, 4, 'ULMT08-040',   'MT-08 Mini Tripod',              'Ulanzi',       90.00,   700.00,   2000.00, 'Available',         'Good condition',                   '2025-03-01');
 
@@ -416,6 +418,30 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
   (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, NULL, 'Juan Cruz', '2026-06-05 17:00:00', NULL),
   (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', NULL, NULL, NULL,        NULL,                  NULL);
+
+-- ---------------------------------------------------------------------
+-- Maintenance_Logs -- 2 more (ids 6-7) covering the stages the three
+-- original statuses never reached, so the stage tracker and the compact
+-- "step N of 6" cell both have something to show on a fresh seed.
+--
+-- Log 6 sits mid-pipeline at 'Awaiting Parts' on unit 38, which the
+-- Inventory block above therefore seeds 'Under Maintenance' -- the standing
+-- invariant is that a unit with ANY open log is held.
+--
+-- Log 7 is 'Cancelled' on unit 37, and unit 37 is seeded 'Available'. That
+-- pairing IS the documentation for the rule: cancelling releases the unit
+-- exactly as completing does, because the work is over either way. It also
+-- carries no completed_at -- a cancelled job never completed -- and no
+-- actual_cost, since nothing was spent.
+--
+-- Units 37 and 38 were picked because nothing else touches them: both are
+-- unreferenced by any test fixture, so holding one of them Under Maintenance
+-- cannot collide with a checkout suite (unit 39, the other free unit, is
+-- checked out by rentals.test.js).
+-- ---------------------------------------------------------------------
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
+  (6, 38, NULL, 'Corrective', 'Awaiting Parts', 'Autofocus motor intermittent; replacement part on order from supplier', 2400.00, NULL, 'Authorized Service Center', '2026-07-14 11:00:00', NULL),
+  (7, 37, NULL, 'Cleaning',   'Cancelled',      'Deep clean scheduled in error -- unit was already cleaned at return',      NULL, NULL, NULL,                        NULL,                  NULL);
 
 -- ---------------------------------------------------------------------
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)
