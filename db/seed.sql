@@ -109,6 +109,21 @@ INSERT INTO Customers (customer_id, first_name, last_name, phone, email, address
   (19, 'Samantha',  'Reyes',         '09751234519', 'samantha.reyes@yahoo.com',          '3 Hernan Cortes St, Mandaue City',               'Postal ID',          '4345', 1),
   (20, 'Christian', 'Aguilar',       '09771234520', 'christian.aguilar@gmail.com',       '26 Magsaysay Ave, General Santos City',          'Driver''s License', '5456', 1);
 
+-- created_at defaults to the reseed moment, which would make the Customers
+-- summary read "New this month: 20" after every reseed and flatten its
+-- six-month intake chart into one bar. Spread sign-ups across the trailing
+-- months instead (CURDATE-relative so the demo never goes stale): 1-6 are
+-- the long-standing base, 7-16 arrived over the middle months, 17-20 are
+-- recent. No test pins created_at, and the INSERT column lists above stay
+-- untouched (several tests pin those rows' exact field values).
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 150 DAY), '10:00:00') WHERE customer_id BETWEEN 1 AND 6;
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 120 DAY), '10:00:00') WHERE customer_id IN (7, 8);
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 95 DAY), '10:00:00')  WHERE customer_id IN (9, 10, 11);
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 65 DAY), '10:00:00')  WHERE customer_id IN (12, 13);
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 40 DAY), '10:00:00')  WHERE customer_id IN (14, 15, 16);
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 12 DAY), '10:00:00')  WHERE customer_id IN (17, 18);
+UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '10:00:00')   WHERE customer_id IN (19, 20);
+
 -- ---------------------------------------------------------------------
 -- Inventory -- 14 serialized units across all 5 categories
 --  Availability plan: 9 Available, 3 Rented Out (match active rentals),
