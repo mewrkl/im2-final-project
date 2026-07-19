@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { listPenalties } from '../api/penalties.js';
+import { getPenaltiesSummary, listPenalties } from '../api/penalties.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSectionList } from '../hooks/useSectionList.js';
-import { formatDate } from '../lib/format.js';
+import { useSummary } from '../hooks/useSummary.js';
+import { formatDate, formatMoney } from '../lib/format.js';
+import { STATUS_CHART_COLORS } from '../lib/chartColors.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -11,17 +12,34 @@ import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
+import ListSummary from '../components/ListSummary.jsx';
+import Card from '../components/Card.jsx';
+import StatusDonut from '../components/charts/StatusDonut.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-// Pending is the operational work queue (full section); Resolved/Waived are
-// terminal end-states with unbounded history, so they get a capped preview
-// with "View all ->" drilling into a single paginated table.
 const FILTERS = [
   { value: '', label: 'All' },
   { value: 'Pending', label: 'Pending' },
   { value: 'Resolved', label: 'Resolved' },
   { value: 'Waived', label: 'Waived' },
 ];
+
+// One secondary line per status card — the money figure that matters for
+// that state, pre-formatted (the card renders it verbatim).
+const CARD_SECONDARY = {
+  Pending: (row) => `${formatMoney(row.amount_total)} awaiting settlement`,
+  Resolved: (row) => `${formatMoney(row.amount_total)} collected`,
+  Waived: (row) => `${formatMoney(row.amount_total)} written off`,
+};
+
+// Whole-peso money for donut legends and center totals — centavos add
+// noise at glance size (same rationale as the dashboard's axis formatter).
+const donutMoney = new Intl.NumberFormat('en-PH', {
+  style: 'currency',
+  currency: 'PHP',
+  maximumFractionDigits: 0,
+});
+
 function buildColumns(navigate) {
   return [
     { key: 'penalty_id', header: 'Penalty', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.penalty_id}</span> },
@@ -57,43 +75,60 @@ function buildColumns(navigate) {
   ];
 }
 
-export default function Penalties() {
+// The "All" state: stat cards + one amount-weighted donut, never a table
+// (instructor pattern — the table only renders once a status is chosen).
+// Mounted only while no filter is active, so the summary fetch and the
+// list fetch never run for a view that isn't showing.
+function PenaltiesSummary() {
+  const { data, loading, error } = useSummary(getPenaltiesSummary);
+
+  const cards = (data?.by_status ?? []).map((row) => ({
+    key: row.status,
+    label: row.status,
+    count: row.count,
+    secondary: CARD_SECONDARY[row.status]?.(row),
+    // Zero-record statuses stay visible but muted (still clickable — the
+    // empty filtered table is a real destination); a nonzero Pending count
+    // is the page's one alarm.
+    tone: row.count === 0 ? 'muted' : row.status === 'Pending' ? 'alert' : 'default',
+    to: `/penalties?status=${encodeURIComponent(row.status)}`,
+  }));
+
+  const donutData = (data?.by_status ?? []).map((row) => ({ name: row.status, value: Number(row.amount_total) }));
+
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      cards={cards}
+      columns={3}
+      skeletonCount={3}
+      charts={
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card title="Penalty amounts by status">
+            <StatusDonut
+              data={donutData}
+              colors={STATUS_CHART_COLORS}
+              formatValue={(value) => donutMoney.format(value)}
+              centerSubLabel="assessed"
+              emptyMessage="No penalties yet."
+            />
+          </Card>
+        </div>
+      }
+    />
+  );
+}
+
+// The filtered view: one full paginated table for the selected status.
+// Owns the resolve modal too — rows (and therefore resolution) only exist
+// here, and keeping reload() local means a resolve refreshes the very
+// table it happened in without any cross-view plumbing.
+function PenaltiesTable({ filter }) {
   const navigate = useNavigate();
   const columns = buildColumns(navigate);
-  const [searchParams, setSearchParams] = useSearchParams();
-  // Deep-link contract shared with Rentals/Deposits: ?status= pre-selects
-  // the filter pill on load.
-  const [filter, setFilterState] = useState(searchParams.get('status') || '');
   const [selectedId, setSelectedId] = useState(null);
 
-  // Mirrors Reports.jsx's round-trip idiom: filter changes write ?status=
-  // back to the URL (default '' removes the param).
-  function setFilter(value) {
-    setFilterState(value);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (value) next.set('status', value);
-      else next.delete('status');
-      return next;
-    });
-  }
-  // Bumped every time a penalty is resolved/waived, so the grouped "All"
-  // sections (each fetched once via an empty dep array) refetch — mirrors
-  // what `reload()` already does for the single-status paginated view.
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  const goToPenalty = (row) => setSelectedId(row.penalty_id);
-
-  // ---- "All" grouped sections ----------------------------------------------
-  const pendingSection = useSectionList(() => listPenalties({ status: 'Pending', page: 1, pageSize: 100 }), [refreshKey], { pageSize: 100 });
-  const resolvedPreview = useSectionList(() => listPenalties({ status: 'Resolved', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
-  const waivedPreview = useSectionList(() => listPenalties({ status: 'Waived', page: 1, pageSize: 5 }), [refreshKey], { pageSize: 5 });
-  const terminalSections = [
-    { status: 'Resolved', section: resolvedPreview },
-    { status: 'Waived', section: waivedPreview },
-  ];
-
-  // ---- single-status full paginated view -----------------------------------
   const fetchPenalties = useCallback(({ page, pageSize }) => listPenalties({ status: filter, page, pageSize }), [filter]);
   const {
     rows: penalties,
@@ -109,13 +144,58 @@ export default function Penalties() {
 
   function closeModal(resolved) {
     setSelectedId(null);
-    if (resolved) {
-      reload();
-      setRefreshKey((k) => k + 1);
-    }
+    if (resolved) reload();
   }
 
-  const showAll = filter === '';
+  return (
+    <>
+      {loadError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {loadError}
+        </div>
+      )}
+      <TableSection title={filter} loading={loading}>
+        <div className="flex flex-col gap-3">
+          <Table
+            columns={columns}
+            rows={penalties}
+            rowKey="penalty_id"
+            onRowClick={(row) => setSelectedId(row.penalty_id)}
+            emptyMessage={`No penalties match ${filter}.`}
+          />
+          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+        </div>
+      </TableSection>
+
+      <PenaltyResolveModal
+        penaltyId={selectedId}
+        open={selectedId !== null}
+        onClose={() => closeModal(false)}
+        onResolved={() => closeModal(true)}
+      />
+    </>
+  );
+}
+
+export default function Penalties() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Filter state is DERIVED from the URL, not seeded into useState — pill
+  // and card clicks push a history entry via setSearchParams, so browser
+  // Back pops to the previous view (the summary), refresh keeps the
+  // current one, and the dashboard's deep-links land pre-filtered. The old
+  // read-once-on-mount idiom broke exactly the Back case.
+  const filter = searchParams.get('status') || '';
+
+  function setFilter(value) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('status', value);
+      else next.delete('status');
+      return next;
+    });
+  }
+
+  const showSummary = filter === '';
 
   return (
     <div className="flex flex-col gap-5">
@@ -126,65 +206,7 @@ export default function Penalties() {
 
       <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
 
-      {showAll ? (
-        <div className="flex flex-col gap-6">
-          <TableSection
-            title="Pending"
-            count={pendingSection.total}
-            onViewAll={pendingSection.total > pendingSection.rows.length ? () => setFilter('Pending') : undefined}
-            loading={pendingSection.loading}
-            error={pendingSection.error}
-            columns={columns}
-            rows={pendingSection.rows}
-            rowKey="penalty_id"
-            onRowClick={goToPenalty}
-            emptyMessage="No penalties are currently Pending."
-          />
-
-          {terminalSections.map(({ status, section }) => (
-            <TableSection
-              key={status}
-              title={status}
-              count={section.total}
-              loading={section.loading}
-              error={section.error}
-              onViewAll={section.total > 0 ? () => setFilter(status) : undefined}
-              columns={columns}
-              rows={section.rows}
-              rowKey="penalty_id"
-              onRowClick={goToPenalty}
-              emptyMessage={`No penalties are ${status} yet.`}
-            />
-          ))}
-        </div>
-      ) : (
-        <>
-          {loadError && (
-            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-              {loadError}
-            </div>
-          )}
-          <TableSection title={filter} loading={loading}>
-            <div className="flex flex-col gap-3">
-              <Table
-                columns={columns}
-                rows={penalties}
-                rowKey="penalty_id"
-                onRowClick={goToPenalty}
-                emptyMessage={`No penalties match ${filter}.`}
-              />
-              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-            </div>
-          </TableSection>
-        </>
-      )}
-
-      <PenaltyResolveModal
-        penaltyId={selectedId}
-        open={selectedId !== null}
-        onClose={() => closeModal(false)}
-        onResolved={() => closeModal(true)}
-      />
+      {showSummary ? <PenaltiesSummary /> : <PenaltiesTable key={filter} filter={filter} />}
     </div>
   );
 }

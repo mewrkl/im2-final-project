@@ -10,6 +10,11 @@ export function listPenalties({ status, page, pageSize } = {}) {
   return apiFetch(`/penalties${query ? `?${query}` : ''}`);
 }
 
+/** Returns `{ by_status: [{ status, count, amount_total }] }` — every enum status, zero-filled. */
+export function getPenaltiesSummary() {
+  return apiFetch('/penalties/summary');
+}
+
 export function getPenalty(id) {
   return apiFetch(`/penalties/${id}`);
 }

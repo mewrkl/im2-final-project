@@ -19,16 +19,45 @@ afterAll(async () => {
 });
 
 describe('penalties endpoints require auth', () => {
-  it('401 without a session on all three endpoint shapes', async () => {
+  it('401 without a session on all four endpoint shapes', async () => {
     const noSession = request(app);
     const results = await Promise.all([
       noSession.get('/api/penalties'),
+      noSession.get('/api/penalties/summary'),
       noSession.get('/api/penalties/1'),
       noSession.post('/api/penalties/1/resolve').send({ status: 'Waived' }),
     ]);
     for (const res of results) {
       expect(res.status).toBe(401);
     }
+  });
+});
+
+describe('GET /api/penalties/summary', () => {
+  it('ships every enum status in enum order, counts as numbers, money as DECIMAL strings', async () => {
+    const res = await agent.get('/api/penalties/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.by_status.map((row) => row.status)).toEqual(['Pending', 'Resolved', 'Waived']);
+    for (const row of res.body.by_status) {
+      expect(typeof row.count).toBe('number');
+      expect(typeof row.amount_total).toBe('string');
+    }
+  });
+
+  it('each card count equals the filtered list total it links to (one source of truth)', async () => {
+    // Waived is the lowest-churn status across the parallel suites — the
+    // other files' fixtures create/resolve Pending rows concurrently, so
+    // asserting equality there would race.
+    const summary = await agent.get('/api/penalties/summary');
+    const waivedCard = summary.body.by_status.find((row) => row.status === 'Waived');
+
+    const list = await agent.get('/api/penalties?status=Waived&pageSize=100');
+    expect(list.status).toBe(200);
+    expect(waivedCard.count).toBe(list.body.total);
+
+    // And the sum matches the rows the table actually shows.
+    const rowSum = list.body.rows.reduce((sum, row) => sum + Number(row.penalty_amount), 0);
+    expect(Number(waivedCard.amount_total)).toBeCloseTo(rowSum, 2);
   });
 });
 

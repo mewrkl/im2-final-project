@@ -32,6 +32,23 @@ export async function list({ status, page, pageSize } = {}) {
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
+/**
+ * Card data for the summary/overview view: one entry per penalty status,
+ * zero-filled from ENUMS.penaltyStatus in enum order (ADR-0004) so a status
+ * with no rows still ships a card (count 0, amount '0.00'). Money stays the
+ * DECIMAL string SQL produced — never coerced in JS.
+ */
+export async function summary() {
+  const rows = await penaltiesDb.summaryByStatus(pool);
+  const byStatus = new Map(rows.map((row) => [row.status, row]));
+  return {
+    by_status: ENUMS.penaltyStatus.map((status) => {
+      const row = byStatus.get(status);
+      return { status, count: row?.count ?? 0, amount_total: row?.amount_total ?? '0.00' };
+    }),
+  };
+}
+
 export async function getById(id) {
   const row = await penaltiesDb.getById(pool, id);
   if (!row) {

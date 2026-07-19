@@ -7,6 +7,11 @@ export async function list(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await penaltiesService.summary();
+  res.status(200).json(result);
+}
+
 export async function getById(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const row = await penaltiesService.getById(id);
@@ -21,4 +26,4 @@ export async function resolve(req, res) {
   res.status(200).json(row);
 }
 
-export default { list, getById, resolve };
+export default { list, summary, getById, resolve };

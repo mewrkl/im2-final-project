@@ -66,6 +66,24 @@ export async function count(executor, { status } = {}) {
 }
 
 /**
+ * Per-status counts + amount sums for the summary/overview view. GROUP BY
+ * on the same table buildFilter targets: count()'s Rentals/Customers inner
+ * joins ride NOT-NULL FKs, so they can't change cardinality — each status's
+ * `count` here equals count(executor, { status }) exactly, which is the
+ * total the filtered table shows. `penalty_amount` is the STORED generated
+ * column — read-only SUM (ADR-0007), returned as mysql2's DECIMAL string.
+ * Absent statuses are zero-filled by the service (enum order, ADR-0004).
+ */
+export async function summaryByStatus(executor) {
+  const [rows] = await executor.query(
+    `SELECT lp.status, COUNT(*) AS count, SUM(lp.penalty_amount) AS amount_total
+       FROM Late_Penalties lp
+      GROUP BY lp.status`
+  );
+  return rows;
+}
+
+/**
  * Full penalty row + rental dates. Returns undefined when no such penalty
  * exists.
  */
@@ -134,4 +152,4 @@ export async function resolve(executor, id, { status, resolutionMethod, paymentM
   return result.affectedRows;
 }
 
-export default { list, count, getById, findPendingByRental, resolve };
+export default { list, count, summaryByStatus, getById, findPendingByRental, resolve };
