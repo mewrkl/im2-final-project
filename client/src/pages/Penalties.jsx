@@ -4,7 +4,7 @@ import { getPenaltiesSummary, listPenalties } from '../api/penalties.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
 import { formatDate, formatMoney } from '../lib/format.js';
-import { STATUS_CHART_COLORS } from '../lib/statusTones.js';
+import { STATUS_CHART_COLORS, toneOf } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -13,8 +13,8 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
 import HorizontalMoneyBars from '../components/charts/HorizontalMoneyBars.jsx';
+import TrendTile from '../components/charts/TrendTile.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 const FILTERS = [
@@ -75,13 +75,14 @@ function buildColumns(navigate) {
   ];
 }
 
-// The "All" state: one bento grid — a card per status over one full-width,
-// short amounts tile — never a table (instructor pattern — the table only
-// renders once a status is chosen). Mounted only while no filter is
-// active, so the summary fetch and the list fetch never run for a view
-// that isn't showing. The old amount-weighted donut is now three
-// horizontal bars: same amounts, but each one reads on a single line and
-// the tile is ~120px tall instead of a half-empty 220px well.
+// The "All" state: a deliberately height-BOUNDED bento — a card per
+// status over one full-width amounts tile with a headline total, then the
+// page ends. Three counts and three amounts can't honestly fill a
+// viewport; padding them with filler widgets would be worse than
+// whitespace. Never a table (instructor pattern — the table only renders
+// once a status is chosen); mounted only while no filter is active, so
+// the summary fetch and the list fetch never run for a view that isn't
+// showing.
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
@@ -94,6 +95,7 @@ function PenaltiesSummary() {
 
   const statusRows = data?.by_status ?? [];
   const barData = statusRows.map((row) => ({ name: row.status, value: Number(row.amount_total) }));
+  const assessedTotal = barData.reduce((sum, row) => sum + row.value, 0);
 
   const tiles = data
     ? [
@@ -104,9 +106,11 @@ function PenaltiesSummary() {
             count: row.count,
             secondary: CARD_SECONDARY[row.status]?.(row),
             // Zero-record statuses stay visible but muted (still clickable —
-            // the empty filtered table is a real destination); a nonzero
-            // Pending count is the page's one alarm.
-            tone: row.count === 0 ? 'muted' : row.status === 'Pending' ? 'alert' : 'default',
+            // the empty filtered table is a real destination). The accent
+            // dot carries each status's tone; Pending's amber marks the
+            // page's open work.
+            tone: row.count === 0 ? 'muted' : 'default',
+            accent: toneOf(row.status),
             to: `/penalties?status=${encodeURIComponent(row.status)}`,
           },
         })),
@@ -114,14 +118,14 @@ function PenaltiesSummary() {
           key: 'amounts_by_status',
           colSpan: 3,
           content: (
-            <Card title="Penalty amounts by status">
+            <TrendTile label="Penalty amounts by status" total={wholePeso.format(assessedTotal)} subLabel="assessed">
               <HorizontalMoneyBars
                 data={barData}
                 colors={STATUS_CHART_COLORS}
                 formatValue={(value) => wholePeso.format(value)}
                 emptyMessage="No penalties yet."
               />
-            </Card>
+            </TrendTile>
           ),
         },
       ]
