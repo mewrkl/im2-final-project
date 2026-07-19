@@ -63,7 +63,7 @@ describe('ListSummary', () => {
 
   it('a fill layout preset stretches the grid to the viewport, on load AND on skeleton', () => {
     const { container, rerender } = renderSummary({ tiles: TILES, columns: 4, layout: 'fill-chart-last' });
-    expect(container.firstChild.className).toContain('lg:min-h-[calc(100vh-15rem)]');
+    expect(container.firstChild.className).toContain('lg:flex-1');
     expect(container.firstChild.className).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
 
     rerender(

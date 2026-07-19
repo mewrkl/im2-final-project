@@ -62,20 +62,24 @@ function buildColumns(openStatusModal) {
   ];
 }
 
-// The "All" state: a deliberately height-BOUNDED bento — a card per
-// availability over one slim full-width composition strip with a headline
-// unit total, then the page ends. Four counts and one proportion strip
-// can't honestly fill a viewport; a stretched strip or a duplicate donut
-// would be filler. Never a table (Penalties' instructor pattern — the
-// table only renders once a facet is chosen); mounted only while no
-// availability/category/search is active, so the summary fetch and the
-// list fetch never run for a view that isn't showing.
+// The "All" state: a viewport-filling bento, never a table (Penalties'
+// instructor pattern — the table only renders once a facet is chosen);
+// mounted only while no availability/category/search is active, so the
+// summary fetch and the list fetch never run for a view that isn't
+// showing.
+//
+// 4-column 'fill-chart-last': a row of cards, then two stretched tiles —
+// fleet utilization (rented ÷ rentable, a DERIVED ratio the cards can't
+// show — how much of the earning fleet is actually earning) beside the
+// fleet composition strip. Both center their slim content in the
+// stretched body.
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
   { kind: 'card' },
   { kind: 'card' },
-  { kind: 'strip', colSpan: 4 },
+  { kind: 'chart', colSpan: 2 },
+  { kind: 'chart', colSpan: 2 },
 ];
 
 function InventorySummary({ refreshKey }) {
@@ -84,6 +88,14 @@ function InventorySummary({ refreshKey }) {
   const availabilityRows = data?.by_availability ?? [];
   const stripData = availabilityRows.map((row) => ({ name: row.availability, value: row.count }));
   const unitTotal = stripData.reduce((sum, row) => sum + Number(row.value), 0);
+
+  // Utilization looks only at the RENTABLE fleet (Available + Rented Out)
+  // — a unit in maintenance or retirement can't earn, so counting it
+  // would understate how hard the working fleet is actually working.
+  const countOf = (availability) => Number(availabilityRows.find((row) => row.availability === availability)?.count ?? 0);
+  const rentedOut = countOf('Rented Out');
+  const rentable = rentedOut + countOf('Available');
+  const utilizationPct = rentable > 0 ? Math.round((rentedOut / rentable) * 100) : 0;
 
   const tiles = data
     ? [
@@ -101,18 +113,50 @@ function InventorySummary({ refreshKey }) {
           },
         })),
         {
+          key: 'utilization',
+          colSpan: 2,
+          content: (
+            <TrendTile label="Fleet utilization" total={`${utilizationPct}%`} subLabel="of rentable units out">
+              <div className="flex h-full flex-col justify-center">
+                {rentable === 0 ? (
+                  <p className="py-4 text-center text-sm text-gray-500">No rentable units yet.</p>
+                ) : (
+                  <CompositionStrip
+                    data={[
+                      { name: 'Rented Out', value: rentedOut },
+                      { name: 'Available', value: rentable - rentedOut },
+                    ]}
+                    colors={STATUS_CHART_COLORS}
+                  />
+                )}
+              </div>
+            </TrendTile>
+          ),
+        },
+        {
           key: 'composition',
-          colSpan: 4,
+          colSpan: 2,
           content: (
             <TrendTile label="Fleet composition" total={unitTotal} subLabel="units">
-              <CompositionStrip data={stripData} colors={STATUS_CHART_COLORS} emptyMessage="No inventory yet." />
+              <div className="flex h-full flex-col justify-center">
+                <CompositionStrip data={stripData} colors={STATUS_CHART_COLORS} emptyMessage="No inventory yet." />
+              </div>
             </TrendTile>
           ),
         },
       ]
     : [];
 
-  return <ListSummary loading={loading} error={error} columns={4} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      columns={4}
+      layout="fill-chart-last"
+      tiles={tiles}
+      skeleton={SUMMARY_SKELETON}
+    />
+  );
 }
 
 // The filtered/full view: one paginated table for whatever facet(s) are

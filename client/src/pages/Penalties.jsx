@@ -75,14 +75,15 @@ function buildColumns(navigate) {
   ];
 }
 
-// The "All" state: a deliberately height-BOUNDED bento — a card per
-// status over one full-width amounts tile with a headline total, then the
-// page ends. Three counts and three amounts can't honestly fill a
-// viewport; padding them with filler widgets would be worse than
-// whitespace. Never a table (instructor pattern — the table only renders
-// once a status is chosen); mounted only while no filter is active, so
-// the summary fetch and the list fetch never run for a view that isn't
-// showing.
+// The "All" state: a viewport-filling bento, never a table (instructor
+// pattern — the table only renders once a status is chosen); mounted only
+// while no filter is active, so the summary fetch and the list fetch
+// never run for a view that isn't showing.
+//
+// 3-column 'fill-chart-last': a row of cards, then the amounts tile
+// absorbs the rest of the viewport — headline peso total up top, thick
+// bars centered in the stretched body (the same treatment Deposits'
+// value tile uses).
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
@@ -119,19 +120,31 @@ function PenaltiesSummary() {
           colSpan: 3,
           content: (
             <TrendTile label="Penalty amounts by status" total={wholePeso.format(assessedTotal)} subLabel="assessed">
-              <HorizontalMoneyBars
-                data={barData}
-                colors={STATUS_CHART_COLORS}
-                formatValue={(value) => wholePeso.format(value)}
-                emptyMessage="No penalties yet."
-              />
+              <div className="flex h-full flex-col justify-center">
+                <HorizontalMoneyBars
+                  data={barData}
+                  colors={STATUS_CHART_COLORS}
+                  formatValue={(value) => wholePeso.format(value)}
+                  emptyMessage="No penalties yet."
+                  size="lg"
+                />
+              </div>
             </TrendTile>
           ),
         },
       ]
     : [];
 
-  return <ListSummary loading={loading} error={error} columns={3} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      columns={3}
+      layout="fill-chart-last"
+      tiles={tiles}
+      skeleton={SUMMARY_SKELETON}
+    />
+  );
 }
 
 // The filtered view: one full paginated table for the selected status.

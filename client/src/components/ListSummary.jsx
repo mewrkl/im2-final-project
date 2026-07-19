@@ -20,15 +20,16 @@ const ROW_SPAN = {
 };
 
 // Viewport-fill presets (lg only — below lg everything stacks at natural
-// height). min-height, never a fixed height: short viewports let the grid
-// grow and `main` scroll rather than crushing tiles. The calc reserves
-// the page chrome above the grid (main padding + header + filter row).
+// height). The grid grows (flex-1) inside the page's lg:min-h-full
+// column, so it absorbs EXACTLY the space left under each page's own
+// chrome — no hardcoded offset to drift when a page adds a toolbar — and
+// content taller than the viewport still just scrolls `main`.
 // 'fill-chart-last': one row of cards, then the chart row absorbs the
 // rest. 'fill-hero-first': two stretched rows (a 2×2 hero chart beside
 // cards), then a natural bottom card row.
 const LAYOUTS = {
-  'fill-chart-last': 'lg:min-h-[calc(100vh-15rem)] lg:grid-rows-[auto_minmax(0,1fr)]',
-  'fill-hero-first': 'lg:min-h-[calc(100vh-15rem)] lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto]',
+  'fill-chart-last': 'lg:flex-1 lg:grid-rows-[auto_minmax(0,1fr)]',
+  'fill-hero-first': 'lg:flex-1 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto]',
 };
 
 // Chart/custom tiles are full-width below lg (a squeezed half-column chart
