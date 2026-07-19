@@ -67,6 +67,49 @@ describe('deposits endpoints require auth', () => {
       expect(res.status).toBe(401);
     }
   });
+
+  it('401 without a session on /summary too', async () => {
+    const res = await request(app).get('/api/deposits/summary');
+    expect(res.status).toBe(401);
+  });
+});
+
+describe('GET /api/deposits/summary', () => {
+  it('ships every enum status/method in enum order, counts as numbers, all three money fields as DECIMAL strings, and no uncovered figure anywhere', async () => {
+    const res = await agent.get('/api/deposits/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.by_status.map((row) => row.status)).toEqual(['Held', 'Full Refund', 'Partial Refund', 'Forfeited']);
+    for (const row of res.body.by_status) {
+      expect(typeof row.count).toBe('number');
+      expect(typeof row.amount_total).toBe('string');
+      expect(typeof row.refund_total).toBe('string');
+      expect(typeof row.retained_total).toBe('string');
+    }
+    expect(res.body.by_collection_method.map((row) => row.method)).toEqual(['Cash', 'GCash']);
+    for (const row of res.body.by_collection_method) {
+      expect(typeof row.count).toBe('number');
+    }
+
+    // Balance-owed/settlement presentation was deliberately relocated off this
+    // page onto the dashboard — the summary must never carry an uncovered/
+    // balance-owed figure, however it might be spelled.
+    expect(JSON.stringify(res.body)).not.toContain('uncovered');
+  });
+
+  it('the Forfeited card count equals the filtered list total it links to (one source of truth)', async () => {
+    // Forfeited is the lowest-churn status across the parallel suites for a
+    // back-to-back comparison — Held/Full Refund/Partial Refund all get
+    // driven through deposit 8's resolve/restore cycle repeatedly within
+    // this very file, but nothing here mutates a Forfeited row's status
+    // away from Forfeited (only ever resolves *into* it and restores back
+    // to Held afterwards), so the population is as stable as this suite gets.
+    const summary = await agent.get('/api/deposits/summary');
+    const forfeitedCard = summary.body.by_status.find((row) => row.status === 'Forfeited');
+
+    const list = await agent.get('/api/deposits?status=Forfeited&pageSize=100');
+    expect(list.status).toBe(200);
+    expect(forfeitedCard.count).toBe(list.body.total);
+  });
 });
 
 describe('GET /api/deposits', () => {

@@ -83,6 +83,48 @@ export async function list({ status, uncovered, page, pageSize } = {}) {
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
+/**
+ * Card data for the summary/overview view: one entry per deposit status,
+ * zero-filled from ENUMS.depositStatus (ADR-0004) so a status with no rows
+ * still ships a card, plus a per-method breakdown for the collection-method
+ * chart, zero-filled from ENUMS.depositMethod. Both in enum order. Money
+ * stays the DECIMAL string SQL produced — never coerced in JS.
+ *
+ * Unlike list(), this does NOT default status to 'Held' — the summary
+ * aggregates every status, since the whole point is one card per status.
+ *
+ * NO uncovered/balance-owed figures anywhere in this payload. That
+ * presentation was deliberately relocated off the Deposits page onto the
+ * dashboard (ADR-0013) — `?uncovered=` still works as a pure table filter
+ * for the dashboard's "Outstanding balances" deep-link, but the summary/
+ * overview state must never surface a balance-owed card, field, or figure.
+ * Do not reintroduce one here.
+ */
+export async function summary() {
+  const statusRows = await depositsDb.summaryByStatus(pool);
+  const byStatus = new Map(statusRows.map((row) => [row.status, row]));
+
+  const methodRows = await depositsDb.countByCollectionMethod(pool);
+  const byMethod = new Map(methodRows.map((row) => [row.method, row]));
+
+  return {
+    by_status: ENUMS.depositStatus.map((status) => {
+      const row = byStatus.get(status);
+      return {
+        status,
+        count: row?.count ?? 0,
+        amount_total: row?.amount_total ?? '0.00',
+        refund_total: row?.refund_total ?? '0.00',
+        retained_total: row?.retained_total ?? '0.00',
+      };
+    }),
+    by_collection_method: ENUMS.depositMethod.map((method) => {
+      const row = byMethod.get(method);
+      return { method, count: row?.count ?? 0 };
+    }),
+  };
+}
+
 export async function getById(id) {
   const row = await depositsDb.getById(pool, id);
   if (!row) {
@@ -327,4 +369,4 @@ export async function settleBalance(id, body = {}) {
   return depositsDb.getById(pool, id);
 }
 
-export default { list, getById, suggestion, resolve, settleBalance };
+export default { list, summary, getById, suggestion, resolve, settleBalance };

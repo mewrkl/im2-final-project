@@ -214,6 +214,47 @@ export async function computeUncovered(executor, depositId, refundAmount) {
 }
 
 /**
+ * Per-status counts + money sums for the summary/overview view. GROUP BY on
+ * the same table buildFilter targets: count()'s Rentals/Customers inner
+ * joins ride NOT-NULL FKs, so they can't change cardinality — each status's
+ * `count` here equals count(executor, { status }) exactly, which is the
+ * total the filtered table shows. All money math is done in SQL (COALESCE
+ * over SUM, never JS) so mysql2 hands back DECIMAL strings; a status with no
+ * rows sums to NULL, coalesced to '0.00' here rather than left for the
+ * service to special-case. Absent statuses are zero-filled by the service
+ * (enum order, ADR-0004).
+ *
+ * Deliberately NO uncovered_* column: balance-owed/settlement presentation
+ * was relocated off this page onto the dashboard (see the service's summary()
+ * doc comment) — this query must never grow one back.
+ */
+export async function summaryByStatus(executor) {
+  const [rows] = await executor.query(
+    `SELECT d.status,
+            COUNT(*) AS count,
+            COALESCE(SUM(d.amount), 0.00) AS amount_total,
+            COALESCE(SUM(d.refund_amount), 0.00) AS refund_total,
+            COALESCE(SUM(d.amount - COALESCE(d.refund_amount, 0)), 0.00) AS retained_total
+       FROM Deposits d
+      GROUP BY d.status`
+  );
+  return rows;
+}
+
+/**
+ * Deposit count by collection method, for the summary view's second chart.
+ * Single-table, no join needed — collection_method lives on Deposits itself.
+ */
+export async function countByCollectionMethod(executor) {
+  const [rows] = await executor.query(
+    `SELECT d.collection_method AS method, COUNT(*) AS count
+       FROM Deposits d
+      GROUP BY d.collection_method`
+  );
+  return rows;
+}
+
+/**
  * Guarded UPDATE: resolves a Held deposit to one of Full Refund /
  * Partial Refund / Forfeited. The `WHERE status = 'Held'` clause is the only
  * concurrency control needed — a double-resolution race leaves the loser's
@@ -307,6 +348,8 @@ export default {
   create,
   list,
   count,
+  summaryByStatus,
+  countByCollectionMethod,
   getById,
   lockById,
   lockByRentalId,

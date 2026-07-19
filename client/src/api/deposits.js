@@ -11,6 +11,11 @@ export function listDeposits({ status, uncovered, page, pageSize } = {}) {
   return apiFetch(`/deposits${query ? `?${query}` : ''}`);
 }
 
+/** Returns `{ by_status: [{ status, count, amount_total, refund_total, retained_total }], by_collection_method: [{ method, count }] }` — every enum status/method, zero-filled. No uncovered/balance figure — that presentation lives on the dashboard. */
+export function getDepositsSummary() {
+  return apiFetch('/deposits/summary');
+}
+
 export function getDeposit(id) {
   return apiFetch(`/deposits/${id}`);
 }

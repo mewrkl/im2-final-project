@@ -1,22 +1,15 @@
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Deposits from './Deposits.jsx';
 import * as depositsApi from '../api/deposits.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
 
-// Mirrors Rentals.test.jsx's URL round-trip helper — renders the router's
-// current path+search so filter-writes-back-to-URL assertions can read it
-// without reaching into history internals.
-function LocationDisplay() {
-  const location = useLocation();
-  return <div data-testid="location">{location.pathname + location.search}</div>;
-}
-
 vi.mock('../api/deposits.js', () => ({
   listDeposits: vi.fn(),
+  getDepositsSummary: vi.fn(),
   getDeposit: vi.fn(),
   getDepositSuggestion: vi.fn(),
   resolveDeposit: vi.fn(),
@@ -26,6 +19,21 @@ vi.mock('../api/deposits.js', () => ({
 const ENUMS = {
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],
+};
+
+// Partial Refund is deliberately zero: the summary must still render its
+// card (muted), and clicking it must still open the (empty) filtered table.
+const SUMMARY = {
+  by_status: [
+    { status: 'Held', count: 1, amount_total: '15000.00', refund_total: '0.00', retained_total: '0.00' },
+    { status: 'Full Refund', count: 2, amount_total: '30000.00', refund_total: '30000.00', retained_total: '0.00' },
+    { status: 'Partial Refund', count: 0, amount_total: '0.00', refund_total: '0.00', retained_total: '0.00' },
+    { status: 'Forfeited', count: 1, amount_total: '23000.00', refund_total: '0.00', retained_total: '23000.00' },
+  ],
+  by_collection_method: [
+    { method: 'Cash', count: 2 },
+    { method: 'GCash', count: 2 },
+  ],
 };
 
 const HELD_ROW = {
@@ -84,25 +92,61 @@ const SUGGESTION = {
   uncovered: '0.00',
 };
 
-// The real server filters by `status`; the page issues one listDeposits()
-// call per grouped section in the All view (Held full, terminal previews).
-// This fixture filters by status so each section renders only its own rows.
+// A resolved deposit still carrying an Outstanding balance — the row the
+// "Balance owed" filter and the dashboard's deep-link both exist to surface.
+const OUTSTANDING_BALANCE_ROW = {
+  deposit_id: 3,
+  rental_id: 3,
+  customer_name: 'Rico Alonzo',
+  rental_status: 'Returned',
+  amount: '5000.00',
+  status: 'Forfeited',
+  refund_amount: '0.00',
+  collection_method: 'Cash',
+  refund_method: null,
+  resolved_at: '2026-07-10 10:00:00',
+  uncovered_amount: '3200.00',
+  uncovered_status: 'Outstanding',
+};
+
+// The real server filters by `status`/`uncovered`; the table view issues one
+// listDeposits() call for the active filter combination.
 function mockListDeposits() {
   depositsApi.listDeposits.mockImplementation(({ status, uncovered, page = 1, pageSize = 20 } = {}) => {
-    let rows = [HELD_ROW, FORFEITED_ROW];
+    let rows = [HELD_ROW, FORFEITED_ROW, OUTSTANDING_BALANCE_ROW];
     if (status) rows = rows.filter((r) => r.status === status);
     if (uncovered) rows = rows.filter((r) => r.uncovered_status === uncovered);
     return Promise.resolve({ rows, total: rows.length, page, pageSize });
   });
 }
 
-function renderPage(initialEntries = ['/deposits'], { withLocation = false } = {}) {
+// Mirrors Penalties.test.jsx's probe idiom: the URL is the page's filter
+// state now, so tests assert it directly; the back button stands in for
+// the browser's Back control (MemoryRouter keeps a real history stack).
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      back-probe
+    </button>
+  );
+}
+
+function renderPage(initialEntry = '/deposits') {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <ToastProvider>
         <EnumsContext.Provider value={ENUMS}>
-          <Deposits />
-          {withLocation && <LocationDisplay />}
+          <Routes>
+            <Route path="/deposits" element={<Deposits />} />
+          </Routes>
+          <LocationProbe />
+          <BackButton />
         </EnumsContext.Provider>
       </ToastProvider>
     </MemoryRouter>,
@@ -113,37 +157,113 @@ describe('Deposits page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListDeposits();
+    depositsApi.getDepositsSummary.mockResolvedValue(SUMMARY);
     depositsApi.getDeposit.mockResolvedValue(DEPOSIT_2_DETAIL);
     depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION);
   });
 
-  it('All view shows the Held section in full and Forfeited as a preview', async () => {
-    renderPage();
-    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
-    expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
+  it('the All state is a summary — four status cards with counts + money secondaries, no table, no list fetch, and no balance-owed language anywhere', async () => {
+    const { container } = renderPage();
 
-    expect(screen.getByRole('heading', { name: 'Held' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Forfeited' })).toBeInTheDocument();
-    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held' }));
-    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited' }));
+    const heldCard = await screen.findByRole('link', { name: /Held/ });
+    expect(heldCard).toHaveAttribute('href', '/deposits?status=Held');
+    expect(within(heldCard).getByText('1')).toBeInTheDocument();
+    expect(within(heldCard).getByText('₱15,000.00 held')).toBeInTheDocument();
+
+    const fullRefundCard = await screen.findByRole('link', { name: /Full Refund/ });
+    expect(within(fullRefundCard).getByText('₱30,000.00 refunded')).toBeInTheDocument();
+
+    const forfeitedCard = await screen.findByRole('link', { name: /Forfeited/ });
+    expect(within(forfeitedCard).getByText('₱23,000.00 retained')).toBeInTheDocument();
+
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(depositsApi.listDeposits).not.toHaveBeenCalled();
+    expect(depositsApi.getDepositsSummary).toHaveBeenCalled();
+
+    // HARD rule: no uncovered/balance-owed card, field, or figure on the
+    // summary — that presentation was relocated onto the dashboard.
+    expect(screen.queryByText(/uncovered/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/balance/i)).not.toBeInTheDocument();
   });
 
-  it('clicking "View all" on Forfeited switches to a single paginated Forfeited table', async () => {
-    const user = userEvent.setup();
+  it('a zero-count status still shows its card — muted but clickable', async () => {
     renderPage();
+    const partialCard = await screen.findByRole('link', { name: /Partial Refund/ });
+    expect(partialCard).toHaveAttribute('href', '/deposits?status=Partial%20Refund');
+    expect(within(partialCard).getByText('0')).toHaveClass('text-gray-400');
+  });
+
+  it('clicking a stat card switches to the filtered table — only then is the list fetched', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    await user.click(await screen.findByRole('link', { name: /Held/ }));
+
+    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Held');
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held' }));
+  });
+
+  it('browser Back from a filtered table returns to the summary', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    await user.click(await screen.findByRole('link', { name: /Held/ }));
+    await screen.findByText('Ana Reyes');
+
+    await user.click(screen.getByRole('button', { name: 'back-probe' }));
+
+    expect(await screen.findByRole('link', { name: /Forfeited/ })).toBeInTheDocument();
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent(/\/deposits$/);
+  });
+
+  it('the All pill from a filtered table returns to the summary too', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage('/deposits?status=Forfeited');
     await screen.findByText('Mark Villanueva');
 
-    depositsApi.listDeposits.mockClear();
-    await user.click(screen.getByRole('button', { name: 'View all →' }));
+    // Two "All" pills are on screen in the table view (status row + the
+    // table-only balance row) — the status row is first.
+    await user.click(screen.getAllByRole('button', { name: 'All' })[0]);
+
+    expect(await screen.findByRole('link', { name: /Held/ })).toBeInTheDocument();
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+  });
+
+  it('a ?status= deep link renders the filtered table directly and never fetches the summary', async () => {
+    const { container } = renderPage('/deposits?status=Forfeited');
 
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
-    expect(screen.queryByText('Ana Reyes')).not.toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(depositsApi.getDepositsSummary).not.toHaveBeenCalled();
     expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited' }));
   });
 
-  it('opening a Held row shows the resolve form with the mocked suggestion breakdown', async () => {
-    const user = userEvent.setup();
+  // This is the dashboard tile's contract: the "Outstanding balances" tile
+  // deep-links to ?uncovered=Outstanding with no status= at all, and that
+  // must land straight on the table — never the summary, which carries no
+  // balance-owed concept at all.
+  it('a ?uncovered= deep link with no status renders the table directly and never fetches the summary', async () => {
+    renderPage('/deposits?uncovered=Outstanding');
+
+    expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(
+      expect.objectContaining({ status: '', uncovered: 'Outstanding' }),
+    );
+    expect(depositsApi.getDepositsSummary).not.toHaveBeenCalled();
+  });
+
+  it('a summary fetch failure shows the banner, never a blank page', async () => {
+    depositsApi.getDepositsSummary.mockRejectedValue(new Error('boom'));
     renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
+  });
+
+  it('opening a Held row from the filtered table shows the resolve form with the mocked suggestion breakdown', async () => {
+    const user = userEvent.setup();
+    renderPage('/deposits?status=Held');
     await user.click(await screen.findByText('Ana Reyes'));
 
     const dialog = await screen.findByRole('dialog');
@@ -154,7 +274,7 @@ describe('Deposits page', () => {
 
   it('choosing Full Refund disables the refund input', async () => {
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/deposits?status=Held');
     await user.click(await screen.findByText('Ana Reyes'));
 
     const dialog = await screen.findByRole('dialog');
@@ -165,7 +285,7 @@ describe('Deposits page', () => {
 
   it('choosing Partial Refund enables the refund input, prefilled with the suggestion', async () => {
     const user = userEvent.setup();
-    renderPage();
+    renderPage('/deposits?status=Held');
     await user.click(await screen.findByText('Ana Reyes'));
 
     const dialog = await screen.findByRole('dialog');
@@ -180,7 +300,7 @@ describe('Deposits page', () => {
   it('submit calls the resolve API with the chosen status', async () => {
     const user = userEvent.setup();
     depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Full Refund', refund_amount: '23000.00' });
-    renderPage();
+    renderPage('/deposits?status=Held');
     await user.click(await screen.findByText('Ana Reyes'));
 
     const dialog = await screen.findByRole('dialog');
@@ -193,7 +313,7 @@ describe('Deposits page', () => {
   it('choosing Forfeited requires a confirm step before the resolve API is called', async () => {
     const user = userEvent.setup();
     depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Forfeited', refund_amount: '0.00' });
-    renderPage();
+    renderPage('/deposits?status=Held');
     await user.click(await screen.findByText('Ana Reyes'));
 
     const dialog = await screen.findByRole('dialog');
@@ -217,77 +337,52 @@ describe('Deposits page', () => {
   });
 });
 
-// A resolved deposit still carrying an Outstanding balance — the row the
-// "Balance owed" filter and the dashboard's deep-link both exist to surface.
-const OUTSTANDING_BALANCE_ROW = {
-  deposit_id: 3,
-  rental_id: 3,
-  customer_name: 'Rico Alonzo',
-  rental_status: 'Returned',
-  amount: '5000.00',
-  status: 'Forfeited',
-  refund_amount: '0.00',
-  collection_method: 'Cash',
-  refund_method: null,
-  resolved_at: '2026-07-10 10:00:00',
-  uncovered_amount: '3200.00',
-  uncovered_status: 'Outstanding',
-};
-
-function mockListDepositsWithBalance() {
-  depositsApi.listDeposits.mockImplementation(({ status, uncovered, page = 1, pageSize = 20 } = {}) => {
-    let rows = [HELD_ROW, FORFEITED_ROW, OUTSTANDING_BALANCE_ROW];
-    if (status) rows = rows.filter((r) => r.status === status);
-    if (uncovered) rows = rows.filter((r) => r.uncovered_status === uncovered);
-    return Promise.resolve({ rows, total: rows.length, page, pageSize });
-  });
-}
-
-describe('Deposits page — Balance owed (uncovered) filter', () => {
+describe('Deposits page — Balance owed (uncovered) filter (table view only)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockListDepositsWithBalance();
+    mockListDeposits();
+    depositsApi.getDepositsSummary.mockResolvedValue(SUMMARY);
     depositsApi.getDeposit.mockResolvedValue(DEPOSIT_2_DETAIL);
     depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION);
   });
 
-  it('clicking the Outstanding balance pill drops to the paginated view, writes ?uncovered= to the URL, and drills through to a row', async () => {
+  it('the Balance owed pills are absent from the summary but appear once a status filter drops into the table', async () => {
     const user = userEvent.setup();
-    renderPage(['/deposits'], { withLocation: true });
-    await screen.findByText('Ana Reyes'); // All view (Held section) loaded first
+    renderPage();
+    await screen.findByRole('link', { name: /Held/ });
+    expect(screen.queryByRole('button', { name: 'Outstanding' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: /Held/ }));
+    await screen.findByText('Ana Reyes');
+    expect(screen.getByRole('button', { name: 'Outstanding' })).toBeInTheDocument();
+  });
+
+  it('clicking the Outstanding balance pill from the table view writes ?uncovered= to the URL and drills through to a row', async () => {
+    const user = userEvent.setup();
+    // Rico's fixture row is a Forfeited deposit with an Outstanding balance
+    // (OUTSTANDING_BALANCE_ROW), so start from the Forfeited table — the
+    // pill composes uncovered= onto whatever status filter is already active.
+    renderPage('/deposits?status=Forfeited');
+    await screen.findByText('Mark Villanueva');
 
     await user.click(screen.getByRole('button', { name: 'Outstanding' }));
 
     expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?uncovered=Outstanding');
+    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Forfeited&uncovered=Outstanding');
     expect(depositsApi.listDeposits).toHaveBeenCalledWith(
-      expect.objectContaining({ status: '', uncovered: 'Outstanding' }),
+      expect.objectContaining({ status: 'Forfeited', uncovered: 'Outstanding' }),
     );
   });
 
-  it('a deep-link URL with ?uncovered=Outstanding pre-selects the pill, leaves the status pill on All, and returns rows (the drill-through this feature is meant to guarantee)', async () => {
-    renderPage(['/deposits?uncovered=Outstanding']);
+  it('a deep-link URL with ?uncovered=Outstanding (no status) pre-selects the pill, leaves the status pill on All, and returns rows', async () => {
+    renderPage('/deposits?uncovered=Outstanding');
 
     expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Outstanding' })).toHaveAttribute('aria-pressed', 'true');
-    // The status pill must read "All", not "Held" — an explicit uncovered=
-    // with no status= must not be misrepresented as also defaulting to Held.
-    const statusPills = screen.getAllByRole('button', { name: 'All' });
-    const statusAllPill = statusPills[0];
+    // The status pill must read "All", not any specific status — an explicit
+    // uncovered= with no status= must not be misrepresented as defaulting
+    // to anything.
+    const statusAllPill = screen.getAllByRole('button', { name: 'All' })[0];
     expect(statusAllPill).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('clearing the balance filter (back to All) returns to the grouped Held/terminal sections view', async () => {
-    const user = userEvent.setup();
-    renderPage(['/deposits?uncovered=Outstanding'], { withLocation: true });
-    await screen.findByText('Rico Alonzo');
-
-    const balanceAllButtons = screen.getAllByRole('button', { name: 'All' });
-    // Two "All" pills exist (status row + balance row); click the second.
-    await user.click(balanceAllButtons[1]);
-
-    expect(await screen.findByRole('heading', { name: 'Held' })).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/deposits');
-    expect(screen.getByTestId('location')).not.toHaveTextContent('uncovered');
   });
 });

@@ -14,6 +14,11 @@ export async function list(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await depositsService.summary();
+  res.status(200).json(result);
+}
+
 export async function getById(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const row = await depositsService.getById(id);
@@ -42,4 +47,4 @@ export async function settleBalance(req, res) {
   res.status(200).json(row);
 }
 
-export default { list, getById, suggestion, resolve, settleBalance };
+export default { list, summary, getById, suggestion, resolve, settleBalance };

@@ -8,6 +8,9 @@ const router = Router();
 // Deposits is a Staff-level module (no admin gate) — every route just needs a session.
 router.use(requireAuth);
 
+// Route order matters: /summary must be declared before /:id, or Express
+// matches the literal string "summary" as the :id param.
+router.get('/summary', asyncHandler(depositsController.summary));
 router.get('/', asyncHandler(depositsController.list));
 router.get('/:id', asyncHandler(depositsController.getById));
 router.get('/:id/suggestion', asyncHandler(depositsController.suggestion));
