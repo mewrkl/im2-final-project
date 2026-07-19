@@ -370,46 +370,50 @@ repair happened or a peso was spent.
 
 ### 11. Reports
 
-*Proves: the five admin-only operational reports, and that today's demo
+*Proves: the four admin-only operational reports, and that today's demo
 activity shows up in them immediately.*
 
 1. Click **Reports** in the sidebar (Rental History tab is open by
    default, filtered to the last 90 days — which includes today).
-2. Point out **Rental #<id>**, its customer (Miguel Bautista), its
-   Returned status, and its deposit's Partial Refund — all from the last
-   few minutes.
-3. Click the **Equipment Utilization** tab and point out the bar chart —
-   the Godox and Nikon units just rented now show up with revenue.
-4. Click the **Deposit Summary** tab. Point at the **Still owed** stat
-   tile — this is where rental 6's ₱1,500.00 shortfall from the closing
-   notes lives; it's also broken out per status below, in the
-   **Forfeited** row's own **Still owed** column, not just a fact buried
-   on one deposit's detail view.
-5. Click the **Maintenance Cost** tab. Point out the Nikon Z6 III's
-   **₱1,700.00** across **2** logs — the ₱1,200.00 repair Act 10 just
-   completed, on top of a ₱500.00 preventive service already in the seed.
-   Note the distinction from Act 8: this report totals what the repairs
-   cost the shop, not what the customer was charged on the receipt.
-
-   Two things worth saying out loud here. First, this report counts
-   **actual** cost on **completed** jobs only — the open "Awaiting Parts"
-   log on the Sony lens carries a ₱2,400.00 estimate and contributes
-   nothing, because a quote is a forecast, not money out the door. Second,
-   the ₱1,200.00 only landed here because Act 10 confirmed it at
-   completion; had the job been closed without a figure, the system would
-   have refused (a finished repair must say what it cost, enforced in both
-   the service and a CHECK constraint).
-6. Click the **Penalty Collection** tab and point out the ₱300.00
-   penalty, Resolved / Deposit Deduction.
-7. Click **Download CSV** — it saves the current tab's rows to a file, no
+2. On **Rental History**, point out **Rental #<id>**, its customer (Miguel
+   Bautista), its status reading **Completed** — the settled state the app
+   derives from the deposit rather than the raw "Returned" — and its
+   deposit's **Partial Refund**, all from the last few minutes.
+3. Click the **Equipment Performance** tab. This one report answers "is a
+   unit worth keeping?": the per-category bar chart pairs **Revenue**
+   against **Upkeep**, and the per-unit table below shows the Godox and
+   Nikon just rented with their times-rented and revenue next to any repair
+   upkeep, plus a **Net** column that subtracts one from the other. The
+   Nikon carries the **₱1,200.00** repair Act 10 just completed in its
+   Upkeep column, so its Net is revenue minus that repair — a keep-or-sell
+   signal, not a per-rental profit (the note under the table says why:
+   revenue counts rentals that *started* in range, upkeep counts repairs
+   *completed* in it). The Sony lens's still-open **₱2,400.00** estimate
+   contributes nothing here — upkeep counts only the actual cost of
+   completed repairs, never a forecast.
+4. Click the **Recovery** tab — deposits and penalties in one view, since
+   both are money owed to or withheld from customers. In the **Deposits**
+   section, point at the **Still owed** stat tile: this is where rental 6's
+   **₱1,500.00** shortfall lives, broken out per status below in the
+   **Forfeited** row's own **Still owed** column. In the **Penalties**
+   section beneath it, point out today's **₱300.00** penalty, **Resolved /
+   Deposit Deduction**, in both the by-status rollup and the detail table.
+   (Each section names its own date basis — deposits by rental date,
+   penalties by date assessed — because one date range covers two clocks.)
+5. Click the **Revenue** tab. Point out the period bar chart and the
+   **Group by** selector (Day / Week / Month / Year); today's checkout
+   revenue shows in the current period, and the first and last bars are
+   flagged as partial when a period falls only half inside the range.
+6. Click **Download CSV** — it saves the current tab's rows to a file, no
    server round trip beyond what's already on screen.
-8. Click **Print report** — point out the print preview carries a masthead
-   (shop identity from Act 2, which report this is, the exact date range
-   and filters it was run with) that only appears on paper, not on screen.
+7. Click **Print** (or **Save as PDF**) — point out that the output carries
+   a masthead (shop identity from Act 2, which report this is, the exact
+   date range and filters it was run with) that only appears on the printed
+   page, not on screen.
 
 **What the audience just saw:** the same data just created by hand, a few
-minutes ago, already summarized across all five reports, exportable to CSV,
-and printable with its own filter-scoped masthead — nothing needs a
+minutes ago, already summarized across all four reports, exportable to CSV
+or PDF, and printable with its own filter-scoped masthead — nothing needs a
 separate export tool or a nightly batch job to get there.
 
 ### 12. If time permits / if asked — four more corners of the app
@@ -467,7 +471,7 @@ by name.*
   card's ₱6,500.00 replacement charge outran the ₱5,000.00 held, so the
   deposit was forfeited in full and the remaining **₱1,500.00 is recorded as
   Outstanding** against the customer — settled later as *Paid* or *Written
-  Off*. The Deposit Summary report totals it under **Still owed**. The point
+  Off*. The **Recovery** report's Deposits section totals it under **Still owed**. The point
   to make: the refund floors at zero, so the balance is recorded as its own
   fact rather than as a negative refund, and it does not vanish.
 - **After any rehearsal or the real demo:** reseed the database again
