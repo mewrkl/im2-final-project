@@ -37,9 +37,9 @@ describe('SummaryCard', () => {
   });
 
   it('a muted zero card grays the count but stays a link', () => {
-    renderCard({ label: 'Cancelled', count: 0, tone: 'muted', to: '/rentals?status=Cancelled' });
+    renderCard({ label: 'Waived', count: 0, tone: 'muted', to: '/penalties?status=Waived' });
     expect(screen.getByText('0')).toHaveClass('text-gray-400');
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/rentals?status=Cancelled');
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/penalties?status=Waived');
   });
 
   it('the skeleton renders no text and is hidden from assistive tech', () => {

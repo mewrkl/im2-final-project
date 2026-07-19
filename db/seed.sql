@@ -219,7 +219,7 @@ INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_ret
   (8, 3, 2, '2026-07-08 09:00:00', '2026-07-12', '2026-07-12 16:00:00',  'Returned', 4000.00,  'Returned on time; deposit not yet settled');
 
 -- ---------------------------------------------------------------------
--- Rentals -- 22 more (ids 9-30) spread across every status, deliberately
+-- Rentals -- more (ids 9-27) spread across every status, deliberately
 -- never under customer_id 2
 -- (rentals.test.js asserts customer 2 has exactly rentals [2, 7] via
 -- GET /api/customers/2/rentals -- a third rental there would break that).
@@ -233,10 +233,6 @@ INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_ret
 --         3 + Maintenance_Log 4), 1 Lost/Forfeited-with-shortfall (spawns
 --         Damage_Assessment 4), 1 Held (settlement queue, like rental 8),
 --         1 multi-item Full Refund
---  28-29: Cancelled (header only, no items/deposit -- no checkout ever
---         happened, matching how the app has no cancel-workflow yet)
---  30:    Reserved (header only, no items/deposit, CURDATE()-relative so
---         it always reads as "upcoming")
 -- ---------------------------------------------------------------------
 INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes) VALUES
   (9,  7,  1, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 4 DAY), NULL, 'Active',   4750.00, NULL),
@@ -257,10 +253,11 @@ INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_ret
   (24, 5,  1, '2026-01-20 09:00:00', '2026-01-24', '2026-01-24 17:00:00', 'Returned', 2400.00, NULL),
   (25, 9,  2, '2026-02-15 09:00:00', '2026-02-19', '2026-02-19 15:00:00', 'Returned', 1600.00, NULL),
   (26, 10, 1, '2026-03-01 09:00:00', '2026-03-04', '2026-03-04 16:00:00', 'Returned', 1350.00, NULL),
-  (27, 11, 2, '2026-04-20 09:00:00', '2026-04-24', '2026-04-24 16:00:00', 'Returned', 4000.00, NULL),
-  (28, 12, 1, '2026-06-10 09:00:00', '2026-06-13', NULL, 'Cancelled', 0.00, 'Customer cancelled before pickup'),
-  (29, 13, 2, '2026-06-20 09:00:00', '2026-06-23', NULL, 'Cancelled', 0.00, 'Duplicate booking, cancelled'),
-  (30, 14, 1, TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '09:00:00'), DATE_ADD(CURDATE(), INTERVAL 8 DAY), NULL, 'Reserved', 0.00, 'Reserved for upcoming shoot; pickup scheduled');
+  (27, 11, 2, '2026-04-20 09:00:00', '2026-04-24', '2026-04-24 16:00:00', 'Returned', 4000.00, NULL);
+-- Ids 28-30 are deliberately unused: they held the Reserved/Cancelled demo
+-- rows until ADR-0023 removed those statuses (no reservation/cancellation
+-- workflow exists, so they were seed-only dead states). Rentals 31-33 below
+-- keep their ids so nothing downstream renumbers.
 
 -- ---------------------------------------------------------------------
 -- Rental_Items -- lines, checkout condition snapshots, frozen subtotals
@@ -278,9 +275,6 @@ INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, c
 
 -- ---------------------------------------------------------------------
 -- Rental_Items -- 20 more (ids 10-29), lines for rentals 9-27 above.
--- Rentals 28-30 (Cancelled/Reserved)
--- have no lines, matching how the app has no checkout path for those
--- statuses yet.
 -- ---------------------------------------------------------------------
 INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, checkout_condition, returned_at, return_condition, line_subtotal) VALUES
   (10, 9,  15,  950.00, 'Excellent condition',                NULL,                  NULL,      4750.00),
@@ -346,9 +340,7 @@ INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, coll
   (8, 8, 13000.00, 'Held',           NULL,    'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, NULL);
 
 -- ---------------------------------------------------------------------
--- Deposits -- 19 more (ids 9-27), 1:1 with rentals 9-27. Rentals 28-30
--- (Cancelled/Reserved) have
--- no deposit row, matching their having no Rental_Items either.
+-- Deposits -- 19 more (ids 9-27), 1:1 with rentals 9-27.
 -- ---------------------------------------------------------------------
 INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
   (9,  9,  12000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),

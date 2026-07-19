@@ -30,10 +30,10 @@ const DAMAGE_ELIGIBLE_CONDITIONS = ['Damaged', 'Lost'];
 
 // Mirrors the server's rental-state guard on deposit resolution
 // (deposits.service.js's RESOLVABLE_RENTAL_STATUSES) — a Held deposit can
-// only be resolved once the rental is closed out (Returned/Cancelled), not
-// while it's merely Overdue. A customer who never returns is closed out
-// through the return flow below, marking the missing units Lost.
-const DEPOSIT_RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Cancelled'];
+// only be resolved once the rental is closed out (Returned), not while
+// it's merely Overdue. A customer who never returns is closed out through
+// the return flow below, marking the missing units Lost.
+const DEPOSIT_RESOLVABLE_RENTAL_STATUSES = ['Returned'];
 
 function Card({ title, children, className = '' }) {
   return (

@@ -13,8 +13,9 @@ import { parsePagination } from '../shared/pagination.js';
 // shared/enums.js rather than hard-coded, per ADR-0004.
 const RESOLVE_TARGETS = ENUMS.depositStatus.filter((value) => value !== 'Held');
 
-// A deposit can only be resolved once its rental is closed out — Returned, or
-// Cancelled (never went out).
+// A deposit can only be resolved once its rental is closed out — Returned.
+// (Cancelled used to sit alongside it until ADR-0023 removed the status: the
+// app never had a cancellation workflow, so the branch was unreachable.)
 //
 // 'Overdue' was deliberately removed. It used to allow forfeiting against a
 // customer who never came back, but that path was a dead end: the units stay
@@ -23,7 +24,7 @@ const RESOLVE_TARGETS = ENUMS.depositStatus.filter((value) => value !== 'Held');
 // out through the return flow — marking the missing units Lost — retires them,
 // opens the assessment path, and arrives here with a settlement that can be
 // justified.
-const RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Cancelled'];
+const RESOLVABLE_RENTAL_STATUSES = ['Returned'];
 
 // `uncoveredStatus` minus 'Outstanding' — the balance's *starting* state, not
 // somewhere staff can move it back to. Derived from shared/enums.js (ADR-0004).

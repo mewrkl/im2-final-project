@@ -11,15 +11,12 @@ vi.mock('../api/rentals.js', () => ({
   getRentalsSummary: vi.fn(),
 }));
 
-// Cancelled is deliberately zero: its card must still render (muted) and
-// stay clickable. max_days_overdue feeds the Overdue card's secondary.
+// max_days_overdue feeds the Overdue card's secondary.
 const SUMMARY = {
   by_status: [
-    { status: 'Reserved', count: 1, total_amount: '0.00' },
     { status: 'Active', count: 2, total_amount: '5200.00' },
     { status: 'Returned', count: 6, total_amount: '31000.00' },
     { status: 'Overdue', count: 1, total_amount: '2400.00' },
-    { status: 'Cancelled', count: 0, total_amount: '0.00' },
   ],
   settlement: [
     { key: 'unsettled', count: 2, held_total: '5000.00' },
@@ -148,15 +145,12 @@ describe('Rentals page', () => {
     expect(within(overdueCard).getByText('worst is 4d late')).toBeInTheDocument();
   });
 
-  it('Reserved and Cancelled ride as muted cards — Cancelled at zero stays clickable', async () => {
+  it('exactly the five lifecycle/settlement cards render — Reserved and Cancelled are gone', async () => {
     renderPage();
-    const reservedCard = await screen.findByRole('link', { name: /Reserved/ });
-    expect(reservedCard).toHaveAttribute('href', '/rentals?status=Reserved');
-    expect(within(reservedCard).getByText('1')).toHaveClass('text-gray-400');
-
-    const cancelledCard = screen.getByRole('link', { name: /Cancelled/ });
-    expect(cancelledCard).toHaveAttribute('href', '/rentals?status=Cancelled');
-    expect(within(cancelledCard).getByText('0')).toHaveClass('text-gray-400');
+    await screen.findByRole('link', { name: /Active/ });
+    expect(screen.getAllByRole('link')).toHaveLength(5);
+    expect(screen.queryByText('Reserved')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
   });
 
   it('clicking the Unsettled card opens the settlement-filtered table — only then is the list fetched', async () => {

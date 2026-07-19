@@ -35,9 +35,8 @@ export default function Staff() {
 
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Inactive accounts are hidden behind a collapsed disclosure, mirroring
-  // Rentals' "Other (Reserved, Cancelled)" section — not URL-synced, same
-  // as that precedent (not meant to be deep-linkable).
+  // Inactive accounts are hidden behind a collapsed disclosure — a local
+  // view toggle, not URL-synced (not meant to be deep-linkable).
   const [inactiveOpen, setInactiveOpen] = useState(false);
 
   // Search (full name or username), round-tripped through ?search= —

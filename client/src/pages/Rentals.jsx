@@ -23,8 +23,7 @@ import { COL } from '../lib/tableWidths.js';
 // the settlement partition of closed rentals (?settlement= — lowercase
 // query-param keys, matching the server's ENUMS.rentalSettlement). The
 // server rejects combining the two, and setFilter below clears one when
-// setting the other. Reserved + Cancelled stay off the pill row (owner's
-// call, as before) — they're reachable through their muted summary cards.
+// setting the other.
 const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'completed'];
 const SETTLEMENT_LABELS = {
   unsettled: 'Unsettled',
@@ -164,22 +163,6 @@ function RentalsSummary() {
           tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
           to: '/rentals?settlement=completed',
         },
-        // Deliberately muted regardless of count — these replace the old
-        // collapsed "Other" section: reachable, never prominent.
-        {
-          key: 'Reserved',
-          label: 'Reserved',
-          count: statusCount('Reserved'),
-          tone: 'muted',
-          to: '/rentals?status=Reserved',
-        },
-        {
-          key: 'Cancelled',
-          label: 'Cancelled',
-          count: statusCount('Cancelled'),
-          tone: 'muted',
-          to: '/rentals?status=Cancelled',
-        },
       ]
     : [];
 
@@ -192,7 +175,7 @@ function RentalsSummary() {
       error={error}
       cards={cards}
       columns={5}
-      skeletonCount={7}
+      skeletonCount={5}
       charts={
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card title="New rentals — last 30 days">

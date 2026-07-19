@@ -23,8 +23,6 @@ export const STATUS_CHART_COLORS = {
   Active: '#0ca30c',
   Overdue: '#dc2626',
   Returned: '#2a78d6',
-  Reserved: '#898781',
-  Cancelled: '#c7c5c0',
   // Deposits.status
   Held: '#fab219',
   'Full Refund': '#0ca30c',

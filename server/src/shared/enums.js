@@ -6,7 +6,10 @@
 const raw = {
   availability: ['Available', 'Rented Out', 'Under Maintenance', 'Retired'],
   staffRole: ['Staff', 'Administrator'],
-  rentalStatus: ['Reserved', 'Active', 'Returned', 'Overdue', 'Cancelled'],
+  // No Reserved/Cancelled: the app has no reservation or cancellation
+  // workflow, so those values were seed-only dead states (ADR-0023). A
+  // rental exists once checkout succeeds and is Active from birth.
+  rentalStatus: ['Active', 'Returned', 'Overdue'],
   returnCondition: ['Good', 'Damaged', 'Lost'],
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],

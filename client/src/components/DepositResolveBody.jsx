@@ -17,13 +17,13 @@ import { useToast } from '../context/ToastContext.jsx';
 
 // Mirrors the server's rental-state guard (deposits.service.js's
 // RESOLVABLE_RENTAL_STATUSES): a Held deposit can only be resolved once its
-// rental is closed out — Returned, or Cancelled. 'Overdue' is deliberately
-// excluded — a customer who never comes back is closed out through the
-// return flow (marking the missing units Lost), not by forfeiting against a
-// rental that's still nominally "out". Not a DB ENUM — a derived business
-// subset, kept local rather than pulled from useEnums() (parallels
-// RentalDetail's RETURNABLE_STATUSES).
-const RESOLVABLE_RENTAL_STATUSES = ['Returned', 'Cancelled'];
+// rental is closed out — Returned. 'Overdue' is deliberately excluded — a
+// customer who never comes back is closed out through the return flow
+// (marking the missing units Lost), not by forfeiting against a rental
+// that's still nominally "out". Not a DB ENUM — a derived business subset,
+// kept local rather than pulled from useEnums() (parallels RentalDetail's
+// RETURNABLE_STATUSES).
+const RESOLVABLE_RENTAL_STATUSES = ['Returned'];
 
 function Detail({ label, children }) {
   return (

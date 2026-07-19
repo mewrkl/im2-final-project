@@ -13,7 +13,7 @@ import sessionStore from '../src/shared/sessionStore.js';
 const EXPECTED_ENUMS = {
   availability: ['Available', 'Rented Out', 'Under Maintenance', 'Retired'],
   staffRole: ['Staff', 'Administrator'],
-  rentalStatus: ['Reserved', 'Active', 'Returned', 'Overdue', 'Cancelled'],
+  rentalStatus: ['Active', 'Returned', 'Overdue'],
   returnCondition: ['Good', 'Damaged', 'Lost'],
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],

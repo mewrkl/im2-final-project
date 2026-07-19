@@ -284,9 +284,10 @@ export async function returnRental(rentalId, items) {
         throw new AppError(404, 'Rental not found');
       }
 
-      // Gate evaluated on the locked row (consult finding #9): Reserved and
-      // Cancelled rentals were never checked out ("not out"); an
+      // Gate evaluated on the locked row (consult finding #9): an
       // already-returned row (actual_return_date set) is "already returned".
+      // The allowlist stays explicit rather than `!== 'Returned'` so any
+      // future non-out status added to the enum fails closed here.
       const isOut = ['Active', 'Overdue'].includes(header.status) && header.actual_return_date === null;
       if (!isOut) {
         throw new AppError(409, 'Rental is not currently out (already returned, or never checked out)');

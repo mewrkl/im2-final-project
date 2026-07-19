@@ -42,7 +42,9 @@ const TONE_BY_VALUE = {
   // urgency family as Overdue/Forfeited above.
   'Balance owed': 'red',
   // gray
-  Reserved: 'gray',
+  // 'Cancelled' left the rental enum with ADR-0023; the entry stays only
+  // because the dashboard's recent-rentals CASE still names the label until
+  // that (in-flight) work is updated — dead data can't reach it.
   Cancelled: 'gray',
   Waived: 'gray',
   'Under Maintenance': 'gray',

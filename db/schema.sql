@@ -124,7 +124,7 @@ CREATE TABLE Rentals (
   rental_date          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   expected_return_date DATE          NOT NULL,
   actual_return_date   DATETIME      NULL,
-  status               ENUM('Reserved','Active','Returned','Overdue','Cancelled')
+  status               ENUM('Active','Returned','Overdue')
                                      NOT NULL DEFAULT 'Active',
   total_amount         DECIMAL(10,2) NOT NULL DEFAULT 0.00,   -- frozen bill snapshot: sum of line_subtotals, set at checkout
   notes                VARCHAR(255)  NULL,

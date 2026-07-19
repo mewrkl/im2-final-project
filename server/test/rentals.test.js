@@ -209,11 +209,11 @@ describe('GET /api/rentals?settlement=', () => {
     expect(combined.body.error).toContain('cannot be combined');
   });
 
-  it('every settlement slice contains only closed (Returned/Cancelled) rentals', async () => {
+  it('every settlement slice contains only closed (Returned) rentals', async () => {
     for (const value of ['unsettled', 'balance_owed', 'completed']) {
       const res = await agent.get(`/api/rentals?settlement=${value}&pageSize=100`);
       expect(res.status).toBe(200);
-      expect(res.body.rows.every((r) => r.status === 'Returned' || r.status === 'Cancelled')).toBe(true);
+      expect(res.body.rows.every((r) => r.status === 'Returned')).toBe(true);
     }
   });
 
@@ -242,13 +242,7 @@ describe('GET /api/rentals?settlement=', () => {
     const res = await agent.get('/api/rentals/summary');
     expect(res.status).toBe(200);
 
-    expect(res.body.by_status.map((row) => row.status)).toEqual([
-      'Reserved',
-      'Active',
-      'Returned',
-      'Overdue',
-      'Cancelled',
-    ]);
+    expect(res.body.by_status.map((row) => row.status)).toEqual(['Active', 'Returned', 'Overdue']);
     for (const row of res.body.by_status) {
       expect(typeof row.count).toBe('number');
       expect(typeof row.total_amount).toBe('string');
@@ -267,13 +261,26 @@ describe('GET /api/rentals?settlement=', () => {
     }
   });
 
-  it('the summary card count equals the filtered list total it links to (Cancelled — untouched by parallel suites)', async () => {
-    const summary = await agent.get('/api/rentals/summary');
-    const cancelledCard = summary.body.by_status.find((row) => row.status === 'Cancelled');
-
-    const list = await agent.get('/api/rentals?status=Cancelled&pageSize=100');
-    expect(list.status).toBe(200);
-    expect(cancelledCard.count).toBe(list.body.total);
+  it('the summary status count and the filtered list count come from the same table state (snapshot-equal)', async () => {
+    // Every remaining status churns under the parallel suites (checkouts
+    // create Active, returns create Returned), so endpoint-vs-endpoint
+    // equality would race. Compare the two db functions the endpoints are
+    // built on inside ONE REPEATABLE READ transaction instead — same
+    // snapshot, so equality is exact, and it is precisely the
+    // "summaryByStatus equals count({status})" claim the card relies on.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const summaryRows = await rentalsDb.summaryByStatus(conn);
+      for (const status of ['Active', 'Returned', 'Overdue']) {
+        const summaryCount = summaryRows.find((row) => row.status === status)?.count ?? 0;
+        const listCount = await rentalsDb.count(conn, { status });
+        expect(summaryCount).toBe(listCount);
+      }
+      await conn.rollback();
+    } finally {
+      conn.release();
+    }
   });
 
   it('the summary runs the lazy flip first — an Active past-due row reads back Overdue after one summary call', async () => {
@@ -304,8 +311,7 @@ describe('GET /api/rentals?settlement=', () => {
       const balanceOwed = await rentalsDb.count(conn, { settlement: 'balance_owed' });
       const completed = await rentalsDb.count(conn, { settlement: 'completed' });
       const returned = await rentalsDb.count(conn, { status: 'Returned' });
-      const cancelled = await rentalsDb.count(conn, { status: 'Cancelled' });
-      expect(unsettled + balanceOwed + completed).toBe(returned + cancelled);
+      expect(unsettled + balanceOwed + completed).toBe(returned);
       await conn.rollback();
     } finally {
       conn.release();
@@ -361,20 +367,12 @@ describe('GET /api/rentals/overdue', () => {
 });
 
 describe('lazy-flip proof', () => {
-  it('an Active + past-due row flips to Overdue on the next read; Reserved/Cancelled stay inert; seeded Returned rental 4 never regresses', async () => {
+  it('an Active + past-due row flips to Overdue on the next read; seeded Returned rental 4 never regresses', async () => {
     const [activeResult] = await pool.query(
       `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
        VALUES (1, 1, '2020-01-01 09:00:00', '2020-01-05', NULL, 'Active', 100.00, 'lazy-flip test row')`
     );
-    const [reservedResult] = await pool.query(
-      `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
-       VALUES (1, 1, '2020-01-01 09:00:00', '2020-01-05', NULL, 'Reserved', 100.00, 'lazy-flip test row')`
-    );
-    const [cancelledResult] = await pool.query(
-      `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
-       VALUES (1, 1, '2020-01-01 09:00:00', '2020-01-05', NULL, 'Cancelled', 100.00, 'lazy-flip test row')`
-    );
-    insertedRentalIds.push(activeResult.insertId, reservedResult.insertId, cancelledResult.insertId);
+    insertedRentalIds.push(activeResult.insertId);
 
     // These 2020-dated rows sort to the end of the list — pageSize=100 so
     // pagination's default 20-row page can't push them off the response.
@@ -383,8 +381,6 @@ describe('lazy-flip proof', () => {
 
     const byId = Object.fromEntries(res.body.rows.map((r) => [r.rental_id, r]));
     expect(byId[activeResult.insertId].status).toBe('Overdue');
-    expect(byId[reservedResult.insertId].status).toBe('Reserved');
-    expect(byId[cancelledResult.insertId].status).toBe('Cancelled');
     expect(byId[4].status).toBe('Returned');
   });
 });
@@ -962,18 +958,10 @@ describe('POST /api/rentals/:id/return (F9)', () => {
     expect(penaltyCount.n).toBeLessThanOrEqual(1);
   });
 
-  it('not out (test-pool-created Cancelled rental) -> 409', async () => {
-    const [cancelledResult] = await pool.query(
-      `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
-       VALUES (1, 1, '2020-01-01 09:00:00', '2020-01-05', NULL, 'Cancelled', 100.00, 'F9 not-out test row')`
-    );
-    insertedRentalIds.push(cancelledResult.insertId);
-
-    const res = await agent.post(`/api/rentals/${cancelledResult.insertId}/return`).send({
-      items: [{ rental_item_id: 1, return_condition: 'Good' }],
-    });
-    expect(res.status).toBe(409);
-  });
+  // The old "not out (Cancelled rental) -> 409" case died with ADR-0023:
+  // no status in the trimmed enum can represent a never-checked-out rental,
+  // so the gate's not-out branch is unreachable through data. The
+  // already-returned -> 409 case above still exercises the same guard.
 
   describe('validation -> 400 (and 404 for unknown rental id)', () => {
     it('empty items array -> 400', async () => {

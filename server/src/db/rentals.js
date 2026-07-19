@@ -72,12 +72,12 @@ function escapeLikePrefix(term) {
 
 // ---- Settlement partition (?settlement= filter + rentals summary) ---------
 //
-// A CLOSED rental (Returned or Cancelled — the same pair
-// deposits.service.js's RESOLVABLE_RENTAL_STATUSES resolves) is exactly one
-// of: `unsettled` (its deposit is still Held), `balance_owed` (the deposit
-// was resolved but left an Outstanding shortfall), or `completed` (neither —
-// includes a header-only Cancelled rental with no deposit at all). The three
-// can't overlap: a Held deposit's uncovered_status is structurally NULL
+// A Returned rental (the only closed state — ADR-0023 removed
+// Reserved/Cancelled, and deposits.service.js's RESOLVABLE_RENTAL_STATUSES
+// matches) is exactly one of: `unsettled` (its deposit is still Held),
+// `balance_owed` (the deposit was resolved but left an Outstanding
+// shortfall), or `completed` (neither). The three can't overlap: a Held
+// deposit's uncovered_status is structurally NULL
 // (`chk_deposit_uncovered_pair` — the pair is only written at resolution),
 // so unsettled ∩ balance_owed is empty by schema, not by luck.
 //
@@ -86,7 +86,7 @@ function escapeLikePrefix(term) {
 // the Rentals page and the filtered tables they open share this single
 // source. EXISTS subqueries (own alias d2, never LIST_JOIN's `d`) so the
 // ungrouped count() stays cardinality-safe with no extra join.
-const CLOSED_RENTAL_CONDITION = `r.status IN ('Returned', 'Cancelled')`;
+const CLOSED_RENTAL_CONDITION = `r.status = 'Returned'`;
 const HELD_DEPOSIT_EXISTS = `EXISTS (
   SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.status = 'Held')`;
 const OUTSTANDING_DEPOSIT_EXISTS = `EXISTS (
