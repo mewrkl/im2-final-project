@@ -12,10 +12,11 @@ import MoneyInput from './form/MoneyInput.jsx';
 import FormActions from './form/FormActions.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
 
-// A unit already `Under Maintenance` is a legal POST target — it's the only
-// way to free a unit that was manually flagged Under Maintenance, so the
-// picker offers both states; `Rented Out` and `Retired` units are excluded
-// entirely rather than shown-then-rejected.
+// A unit already `Under Maintenance` is still a legal POST target: a unit can
+// legitimately need a second job booked against it while the first is open
+// (the availability revert is refcounted against every open log, so the unit
+// stays held until the last one closes). `Rented Out` and `Retired` units are
+// excluded entirely rather than shown-then-rejected.
 const ELIGIBLE_AVAILABILITY = ['Available', 'Under Maintenance'];
 
 const EMPTY_FORM = {

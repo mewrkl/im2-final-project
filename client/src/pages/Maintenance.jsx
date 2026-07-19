@@ -169,10 +169,8 @@ function MaintenanceSummary({ refreshKey }) {
 // cross-view plumbing. `refreshKey` rides inside usePaginatedList's filters
 // object so a create from the page-level modal (which this table doesn't
 // own) still triggers a refetch here.
-function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
-  const { showToast } = useToast();
+function MaintenanceTable({ filter, inventoryFilter, refreshKey, onSelect }) {
   const enums = useEnums();
-  const [selectedId, setSelectedId] = useState(null);
 
   // Rebuilt only when the pipeline itself changes (once, when enums land).
   const stages = enums?.maintenanceStage;
@@ -192,20 +190,11 @@ function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
     error: loadError,
     setPage,
     setPageSize,
-    reload,
   } = usePaginatedList(
     fetchLogs,
     { status: filter, inventory: inventoryFilter, refreshKey },
     { pageSize: 20, persist: true }
   );
-
-  function closeDetail(updated) {
-    setSelectedId(null);
-    if (updated) {
-      showToast('Log updated');
-      reload();
-    }
-  }
 
   const title = filter || 'All results';
 
@@ -222,19 +211,12 @@ function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
             columns={columns}
             rows={logs}
             rowKey="maintenance_id"
-            onRowClick={(row) => setSelectedId(row.maintenance_id)}
+            onRowClick={(row) => onSelect(row.maintenance_id)}
             emptyMessage={filter ? `No maintenance logs match ${filter}.` : 'No maintenance logs found.'}
           />
           <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
         </div>
       </TableSection>
-
-      <MaintenanceDetailModal
-        maintenanceId={selectedId}
-        open={selectedId !== null}
-        onClose={() => closeDetail(false)}
-        onUpdated={() => closeDetail(true)}
-      />
     </>
   );
 }
@@ -259,6 +241,31 @@ export default function Maintenance() {
   // ?inventory= can coexist or either can stand alone.
   const filter = searchParams.get('status') || '';
   const inventoryFilter = searchParams.get('inventory') || '';
+  // The open log is URL state too, for the same reason the filters are: a
+  // damage assessment links straight to ?log=N, and that has to work from the
+  // summary view (where no table is even mounted) as well as a filtered one.
+  // Keeping it in the URL also means Back closes the modal.
+  const selectedId = searchParams.get('log');
+
+  function openDetail(id) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('log', String(id));
+      return next;
+    });
+  }
+
+  function closeDetail(updated) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('log');
+      return next;
+    }, { replace: true });
+    if (updated) {
+      showToast('Log updated');
+      setRefreshKey((k) => k + 1);
+    }
+  }
 
   function setFilter(value) {
     setSearchParams((prev) => {
@@ -329,8 +336,18 @@ export default function Maintenance() {
           filter={filter}
           inventoryFilter={inventoryFilter}
           refreshKey={refreshKey}
+          onSelect={openDetail}
         />
       )}
+
+      {/* Page-level, not inside the table: ?log= must open a log even from the
+          summary view, where MaintenanceTable is not mounted at all. */}
+      <MaintenanceDetailModal
+        maintenanceId={selectedId ? Number(selectedId) : null}
+        open={selectedId !== null}
+        onClose={() => closeDetail(false)}
+        onUpdated={() => closeDetail(true)}
+      />
 
       <MaintenanceLogModal open={createOpen} onClose={() => closeCreate(false)} onCreated={() => closeCreate(true)} />
     </div>

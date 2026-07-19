@@ -39,7 +39,13 @@ const raw = {
 // ENUM — the four-value `availability` list above stays byte-exact with
 // schema.sql (ADR-0004). It rides the same /api/enums payload so the PATCH
 // business rule and the client's status-change dialog share one source.
-raw.manualAvailabilityTargets = ['Under Maintenance', 'Retired'];
+//
+// 'Under Maintenance' used to be here too, and that was a second door into
+// the same state: it set the flag with no maintenance log behind it, and the
+// only way back out was to create AND complete a log for work nobody had
+// actually done. A unit now enters maintenance exactly one way — by having a
+// job booked against it — and leaves when that job reaches a terminal stage.
+raw.manualAvailabilityTargets = ['Retired'];
 
 // maintenanceStage is the maintenance pipeline in running order, derived by
 // dropping the off-pipeline abort stage from maintenanceStatus above. The

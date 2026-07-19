@@ -289,17 +289,26 @@ describe('inventory CRUD', () => {
   });
 
   it('PATCH /:id/availability enforces the manual availability-flip rules on a test-created unit', async () => {
+    // 'Under Maintenance' is NOT a manual target any more: a unit enters
+    // maintenance by having a job booked against it (POST /api/maintenance),
+    // so that this endpoint can never leave a unit held with no log explaining
+    // why and no way back out.
     const toUM = await agent.patch(`/api/inventory/${createdId}/availability`).send({
       availability: 'Under Maintenance',
     });
-    expect(toUM.status).toBe(200);
-    expect(toUM.body.availability).toBe('Under Maintenance');
+    expect(toUM.status).toBe(422);
+
+    const toRetired = await agent.patch(`/api/inventory/${createdId}/availability`).send({
+      availability: 'Retired',
+    });
+    expect(toRetired.status).toBe(200);
+    expect(toRetired.body.availability).toBe('Retired');
 
     const noOp = await agent.patch(`/api/inventory/${createdId}/availability`).send({
-      availability: 'Under Maintenance',
+      availability: 'Retired',
     });
     expect(noOp.status).toBe(200);
-    expect(noOp.body.availability).toBe('Under Maintenance');
+    expect(noOp.body.availability).toBe('Retired');
 
     const toAvailable = await agent.patch(`/api/inventory/${createdId}/availability`).send({
       availability: 'Available',
@@ -316,12 +325,6 @@ describe('inventory CRUD', () => {
       availability: 'Retired',
     });
     expect(rentedOutSource.status).toBe(409);
-
-    // Seeded Retired unit (inventory_id 13) -> manual flip rejected.
-    const retiredSource = await agent.patch('/api/inventory/13/availability').send({
-      availability: 'Under Maintenance',
-    });
-    expect(retiredSource.status).toBe(409);
 
     const unknownId = await agent.patch('/api/inventory/9999/availability').send({
       availability: 'Retired',

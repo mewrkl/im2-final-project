@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getInventorySummary, listInventory, setUnitAvailability } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
@@ -233,15 +233,31 @@ function InventoryTable({ availability, category, search, refreshKey, onRowClick
                 : 'This unit is retired and cannot be reactivated here.'}
             </p>
           ) : (
-            <Field label="New status">
-              <Select
-                enumKey="manualAvailabilityTargets"
-                placeholder="Select a status"
-                value={statusChoice}
-                onChange={(e) => setStatusChoice(e.target.value)}
-                disabled={statusPending}
-              />
-            </Field>
+            <>
+              <Field label="New status">
+                <Select
+                  enumKey="manualAvailabilityTargets"
+                  placeholder="Select a status"
+                  value={statusChoice}
+                  onChange={(e) => setStatusChoice(e.target.value)}
+                  disabled={statusPending}
+                />
+              </Field>
+              {/* 'Under Maintenance' used to be an option here, and it set the
+                  flag with no work order behind it — leaving a unit held for a
+                  reason nobody recorded. Booking the job is now the only way
+                  in, and completing or cancelling it is the way out. */}
+              <p className="text-sm text-gray-500">
+                Sending this unit for service?{' '}
+                <Link
+                  to={`/maintenance?inventory=${statusTarget?.inventory_id}`}
+                  className="font-medium text-accent-600 hover:text-accent-700"
+                >
+                  Book maintenance instead
+                </Link>{' '}
+                — that holds the unit and records what the work is.
+              </p>
+            </>
           )}
 
           {statusError && (

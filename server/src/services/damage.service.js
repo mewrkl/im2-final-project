@@ -93,8 +93,9 @@ export async function getById(id) {
 }
 
 /**
- * Create an assessment, optionally spawning a linked Corrective maintenance
- * log — one transaction (structure.md §3.1). `sessionUser` is the trusted
+ * Create an assessment, optionally spawning a linked maintenance log of the
+ * caller's chosen type (default Corrective) — one transaction
+ * (structure.md §3.1). `sessionUser` is the trusted
  * req.session.user payload (never the request body) so assessed_by can't be
  * spoofed. Body validated before the transaction opens (mirrors
  * rentals.service.checkout / maintenance.service.create).
@@ -121,6 +122,18 @@ export async function create(sessionUser, payload = {}) {
   let spawnMaintenance = false;
   if (payload.spawnMaintenance !== undefined && payload.spawnMaintenance !== null && payload.spawnMaintenance !== '') {
     spawnMaintenance = boolean(payload.spawnMaintenance, 'spawnMaintenance');
+  }
+
+  // Defaults to Corrective when omitted, which keeps every existing caller
+  // (and the old request shape) working unchanged. Validated with this
+  // module's local 422 style rather than the shared enumOf's 400: a real
+  // maintenance type refused for a business reason is not a malformed body.
+  let maintenanceType = 'Corrective';
+  if (hasField(payload.maintenance_type)) {
+    if (!ENUMS.maintenanceType.includes(payload.maintenance_type)) {
+      throw new AppError(422, `maintenance_type must be one of: ${ENUMS.maintenanceType.join(', ')}`);
+    }
+    maintenanceType = payload.maintenance_type;
   }
 
   const conn = await pool.getConnection();
@@ -262,11 +275,14 @@ export async function create(sessionUser, payload = {}) {
     }
 
     if (spawnMaintenance) {
-      // Spawned-log fields are derived, not client-supplied (decision 5):
-      // Corrective / Scheduled / the assessment's own description /
-      // estimated_cost = repair_cost. Reuses F11's insertLog +
-      // markUnderMaintenance so there is one availability-flip
-      // implementation in the codebase.
+      // Most spawned-log fields are still derived rather than client-supplied
+      // (decision 5): Scheduled / the assessment's own description /
+      // estimated_cost = repair_cost. The TYPE is the exception — it is a
+      // judgement about what the unit needs, not a fact the assessment
+      // already carries, and hardcoding 'Corrective' filed every knocked-over
+      // unit as a repair even when it only needed a clean or a recalibration.
+      // Reuses F11's insertLog + markUnderMaintenance so there is one
+      // availability-flip implementation in the codebase.
       //
       // repair_cost lands on the ESTIMATE, not the bill: it is what the
       // assessor expects the repair to run, recorded before anyone has
@@ -274,7 +290,7 @@ export async function create(sessionUser, payload = {}) {
       // log completes, and the two are worth comparing.
       const maintenanceId = await maintenanceDb.insertLog(conn, {
         inventoryId: line.inventory_id,
-        maintenanceType: 'Corrective',
+        maintenanceType,
         status: 'Scheduled',
         description,
         estimatedCost: repairCost,

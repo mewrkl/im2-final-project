@@ -35,6 +35,10 @@ const EMPTY_FORM = {
   overrideEnabled: false,
   charge_override: '',
   spawnMaintenance: false,
+  // Defaults to Corrective — damage usually does mean a repair — but a
+  // knocked-over unit often just needs a clean or a recalibration, and the
+  // spawned log used to claim "Corrective" regardless.
+  maintenance_type: 'Corrective',
 };
 
 // Rounds to 2dp the same way the server does (server/src/shared/damageTiers.js)
@@ -155,7 +159,10 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
     } else if (form.charge_to_customer !== '') {
       body.charge_to_customer = Number(form.charge_to_customer);
     }
-    if (form.spawnMaintenance) body.spawnMaintenance = true;
+    if (form.spawnMaintenance) {
+      body.spawnMaintenance = true;
+      body.maintenance_type = form.maintenance_type;
+    }
 
     setSubmitting(true);
     try {
@@ -198,8 +205,12 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
             <Detail label="Description">{detail.description}</Detail>
             {detail.maintenance_id && (
               <Detail label="Maintenance log">
+                {/* ?log= opens THIS log. It used to be ?inventory=, which
+                    filtered the list to the unit — so a link labelled with one
+                    log's number landed on every log that unit ever had, and
+                    the reader had to find it again by eye. */}
                 <Link
-                  to={`/maintenance?inventory=${detail.inventory_id}`}
+                  to={`/maintenance?log=${detail.maintenance_id}`}
                   className="font-medium text-accent-600 hover:text-accent-700"
                 >
                   View maintenance log #{detail.maintenance_id}
@@ -340,16 +351,31 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
           A Total Loss unit is written off, not repaired — it will be retired instead of sent to maintenance.
         </p>
       ) : (
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={form.spawnMaintenance}
-            onChange={(e) => updateField('spawnMaintenance', e.target.checked)}
-            disabled={submitting}
-            className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
-          />
-          Send unit to maintenance
-        </label>
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={form.spawnMaintenance}
+              onChange={(e) => updateField('spawnMaintenance', e.target.checked)}
+              disabled={submitting}
+              className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
+            />
+            Send unit to maintenance
+          </label>
+
+          {/* Only once the box is ticked — an inert dropdown for a job nobody
+              has decided to book is noise on an already-long form. */}
+          {form.spawnMaintenance && (
+            <Field label="Maintenance type">
+              <Select
+                enumKey="maintenanceType"
+                value={form.maintenance_type}
+                onChange={(e) => updateField('maintenance_type', e.target.value)}
+                disabled={submitting}
+              />
+            </Field>
+          )}
+        </div>
       )}
 
       <FormActions onCancel={onCancel} pending={submitting} submitLabel="Record damage" cancelLabel={cancelLabel} />

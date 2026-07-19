@@ -19,6 +19,9 @@ vi.mock('../context/AuthContext.jsx', () => ({
 
 const ENUMS = {
   damageSeverity: ['Minor', 'Moderate', 'Severe', 'Total Loss'],
+  // Feeds the maintenance-type picker that appears when a unit is sent to
+  // maintenance from this form.
+  maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
 };
 
 // Priced (replacement_cost > 0): the charge is a computed, read-only figure
@@ -106,9 +109,36 @@ describe('DamageModal — record damage (create mode)', () => {
         description: 'Cracked leg lock',
         repair_cost: 800,
         spawnMaintenance: true,
+        // Rides along whenever the box is ticked, defaulted rather than
+        // hardcoded server-side, so the assessor can file a clean or a
+        // recalibration instead of every damaged unit becoming a repair.
+        maintenance_type: 'Corrective',
       }),
     );
     expect(onCreated).toHaveBeenCalledWith({ assessment_id: 42 });
+  });
+
+  it('the maintenance-type picker appears only once the unit is actually being sent', async () => {
+    const user = userEvent.setup();
+    damageApi.createDamage.mockResolvedValue({ assessment_id: 43 });
+    renderModal({ line: DAMAGED_LINE }, 'Staff');
+
+    expect(screen.queryByLabelText('Maintenance type')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Send unit to maintenance' }));
+    const picker = screen.getByLabelText('Maintenance type');
+    expect(picker).toBeInTheDocument();
+
+    await user.selectOptions(picker, 'Cleaning');
+    await user.selectOptions(screen.getByLabelText(/Severity/), 'Minor');
+    await user.type(screen.getByLabelText(/Description/), 'Sandy barrel');
+    await user.click(screen.getByRole('button', { name: 'Record damage' }));
+
+    await waitFor(() =>
+      expect(damageApi.createDamage).toHaveBeenCalledWith(
+        expect.objectContaining({ spawnMaintenance: true, maintenance_type: 'Cleaning' })
+      )
+    );
   });
 
   it('a server 409 surfaces inline in the modal', async () => {
@@ -248,9 +278,12 @@ describe('DamageModal — assessment detail (view mode)', () => {
 
     expect(await screen.findByText('Damage assessment #1')).toBeInTheDocument();
     expect(screen.getByText('View maintenance log #1')).toBeInTheDocument();
+    // The link names log #1, so it must open log #1. It used to point at
+    // ?inventory=11 — a filter on the UNIT — which landed the reader on every
+    // log that unit had ever had and left them to find #1 by eye.
     expect(screen.getByRole('link', { name: /View maintenance log #1/ })).toHaveAttribute(
       'href',
-      '/maintenance?inventory=11',
+      '/maintenance?log=1',
     );
   });
 });

@@ -350,6 +350,35 @@ describe('Maintenance page', () => {
     );
   });
 
+  it('?log= opens that log from the summary view, where no table is mounted', async () => {
+    // The damage detail links here with a specific log number. The summary
+    // view renders no table at all, so a modal owned by the table could never
+    // have opened for this URL — it used to link to ?inventory= and land on a
+    // unit-filtered list instead of the log it named.
+    maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);
+    renderPage('/maintenance?log=1');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Maintenance #1')).toBeInTheDocument();
+    await waitFor(() => expect(maintenanceApi.getMaintenance).toHaveBeenCalledWith(1));
+    // Still the summary — the deep link opened a log without changing the view.
+    expect(maintenanceApi.listMaintenance).not.toHaveBeenCalled();
+  });
+
+  it('closing the detail modal clears ?log= from the URL', async () => {
+    maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);
+    const user = userEvent.setup();
+    renderPage('/maintenance?log=1');
+
+    const dialog = await screen.findByRole('dialog');
+    // Two Close affordances — the header × and the footer button; the footer
+    // one is what a reader reaches for.
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).pop());
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/maintenance'));
+    expect(screen.getByTestId('location')).not.toHaveTextContent('log=1');
+  });
+
   it('a damage-spawned log shows its origin line', async () => {
     mockListMaintenance([{ ...COMPLETED_ROW, maintenance_id: 1, serial_number: 'MF055-011' }]);
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);

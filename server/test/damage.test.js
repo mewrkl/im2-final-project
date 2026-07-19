@@ -20,6 +20,7 @@ const UNIT_IDS = {};
 const UNIT_COSTS = {
   nonspawn: 2500,
   spawn: 2500,
+  spawntype: 2500,
   rentedout: 2500,
   lost: 2500,
   stillout: 2500,
@@ -201,6 +202,8 @@ describe('POST /api/damage', () => {
       'SELECT maintenance_type, status, estimated_cost, actual_cost, assessment_id FROM Maintenance_Logs WHERE maintenance_id = ?',
       [res.body.maintenance_id]
     );
+    // No maintenance_type sent, so it falls back to Corrective — the default
+    // that keeps every pre-existing caller working unchanged.
     expect(logRows[0].maintenance_type).toBe('Corrective');
     expect(logRows[0].status).toBe('Scheduled');
     // repair_cost lands on the ESTIMATE — it is what the assessor expects the
@@ -221,6 +224,38 @@ describe('POST /api/damage', () => {
     expect(eventRows[0].from_stage).toBeNull();
     expect(eventRows[0].to_stage).toBe('Scheduled');
     expect(eventRows[0].recorded_by).toBeTruthy();
+  });
+
+  it('spawn honours the chosen maintenance type, and refuses one that is not a type', async () => {
+    const { rentalItemId } = await freshReturnedLine('spawntype', 'Damaged');
+
+    const bad = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Minor',
+      description: 'Lens barrel gritty after a sandy shoot',
+      spawnMaintenance: true,
+      maintenance_type: 'Exorcism',
+    });
+    expect(bad.status).toBe(422);
+    expect(bad.body.error).toMatch(/maintenance_type/i);
+
+    // A gritty lens needs cleaning, not a repair — the whole point of letting
+    // the assessor choose instead of filing everything as Corrective.
+    const res = await agent.post('/api/damage').send({
+      rental_item_id: rentalItemId,
+      severity: 'Minor',
+      description: 'Lens barrel gritty after a sandy shoot',
+      spawnMaintenance: true,
+      maintenance_type: 'Cleaning',
+    });
+    expect(res.status).toBe(201);
+    createdAssessmentIds.push(res.body.assessment_id);
+    createdMaintenanceIds.push(res.body.maintenance_id);
+
+    const [logRows] = await pool.query('SELECT maintenance_type FROM Maintenance_Logs WHERE maintenance_id = ?', [
+      res.body.maintenance_id,
+    ]);
+    expect(logRows[0].maintenance_type).toBe('Cleaning');
   });
 
   it('atomicity: spawn on a Rented Out unit -> 409, nothing written (unit was re-rented before the damage was recorded)', async () => {
