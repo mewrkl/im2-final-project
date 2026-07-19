@@ -4,7 +4,7 @@ import { getInventorySummary, listInventory, setUnitAvailability } from '../api/
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
 import { COL } from '../lib/tableWidths.js';
-import { STATUS_CHART_COLORS } from '../lib/statusTones.js';
+import { STATUS_CHART_COLORS, toneOf } from '../lib/statusTones.js';
 import MoneyCell from '../components/MoneyCell.jsx';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
@@ -21,8 +21,8 @@ import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import Select from '../components/form/Select.jsx';
 import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
 import CompositionStrip from '../components/charts/CompositionStrip.jsx';
+import TrendTile from '../components/charts/TrendTile.jsx';
 
 const AVAILABILITY_VALUES = ['Available', 'Rented Out', 'Under Maintenance', 'Retired'];
 const FILTERS = [{ value: '', label: 'All' }, ...AVAILABILITY_VALUES.map((v) => ({ value: v, label: v }))];
@@ -62,16 +62,14 @@ function buildColumns(openStatusModal) {
   ];
 }
 
-// The "All" state: one bento grid — a card per availability over one slim
-// full-width composition strip — never a table (Penalties' instructor
-// pattern — the table only renders once a facet is chosen). Mounted only
-// while no availability/category/search is active, so the summary fetch
-// and the list fetch never run for a view that isn't showing.
-//
-// The old fleet donut re-plotted the exact counts sitting in the cards
-// above it; the strip keeps only what the cards can't show — proportion
-// at a glance — in ~40px instead of a 220px well. (The dashboard keeps
-// its own fleet donut — uncommitted owner WIP, untouched.)
+// The "All" state: a deliberately height-BOUNDED bento — a card per
+// availability over one slim full-width composition strip with a headline
+// unit total, then the page ends. Four counts and one proportion strip
+// can't honestly fill a viewport; a stretched strip or a duplicate donut
+// would be filler. Never a table (Penalties' instructor pattern — the
+// table only renders once a facet is chosen); mounted only while no
+// availability/category/search is active, so the summary fetch and the
+// list fetch never run for a view that isn't showing.
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
@@ -85,6 +83,7 @@ function InventorySummary({ refreshKey }) {
 
   const availabilityRows = data?.by_availability ?? [];
   const stripData = availabilityRows.map((row) => ({ name: row.availability, value: row.count }));
+  const unitTotal = stripData.reduce((sum, row) => sum + Number(row.value), 0);
 
   const tiles = data
     ? [
@@ -97,6 +96,7 @@ function InventorySummary({ refreshKey }) {
             // Deposits or Penalties, a unit count alone is the whole story.
             secondary: undefined,
             tone: row.count === 0 ? 'muted' : 'default',
+            accent: toneOf(row.availability),
             to: `/inventory?availability=${encodeURIComponent(row.availability)}`,
           },
         })),
@@ -104,9 +104,9 @@ function InventorySummary({ refreshKey }) {
           key: 'composition',
           colSpan: 4,
           content: (
-            <Card title="Fleet composition">
+            <TrendTile label="Fleet composition" total={unitTotal} subLabel="units">
               <CompositionStrip data={stripData} colors={STATUS_CHART_COLORS} emptyMessage="No inventory yet." />
-            </Card>
+            </TrendTile>
           ),
         },
       ]
