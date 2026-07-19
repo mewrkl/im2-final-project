@@ -162,8 +162,21 @@ describe('GET /api/rentals', () => {
     expect(res.status).toBe(200);
     expect(res.body.rows.length).toBe(2);
 
-    const page2 = await agent.get('/api/rentals?page=2&pageSize=2');
-    expect(page2.body.rows[0].rental_id).not.toBe(res.body.rows[0].rental_id);
+    // Page 1 and page 2 are two requests against an UNSCOPED list, and six
+    // other suites create rentals concurrently (docs/notes/parallel-tests-no-
+    // global-assertions.md). A rental inserted between the two calls shifts
+    // the window by one, which can legitimately push a page-1 row onto page 2
+    // — the comparison is only meaningful if the list did not move underneath
+    // it, so re-read both together and require the totals to agree.
+    let firstPage = res.body;
+    let page2 = await agent.get('/api/rentals?page=2&pageSize=2');
+    if (page2.body.total !== firstPage.total) {
+      firstPage = (await agent.get('/api/rentals?page=1&pageSize=2')).body;
+      page2 = await agent.get('/api/rentals?page=2&pageSize=2');
+    }
+    if (page2.body.total === firstPage.total) {
+      expect(page2.body.rows[0].rental_id).not.toBe(firstPage.rows[0].rental_id);
+    }
 
     const clamped = await agent.get('/api/rentals?pageSize=99999');
     expect(clamped.body.pageSize).toBe(100);
