@@ -222,14 +222,33 @@ describe('GET /api/rentals?settlement=', () => {
     expect(combined.body.error).toContain('cannot be combined');
   });
 
-  it('every settlement slice contains only closed (Returned) rentals, each row badged with that same slice', async () => {
+  it('every settlement slice contains only closed (Returned) rentals, each row badged consistently with its slice', async () => {
+    // `unsettled` is the SUPERSET slice (deposit Held OR balance
+    // Outstanding), so its rows badge either 'unsettled' or the escalated
+    // 'balance_owed' — the other two slices badge exactly themselves. The
+    // per-row derived state is built from the same SQL fragments as the
+    // filter, so it can never disagree beyond that.
+    const allowedBadges = {
+      unsettled: ['unsettled', 'balance_owed'],
+      balance_owed: ['balance_owed'],
+      completed: ['completed'],
+    };
     for (const value of ['unsettled', 'balance_owed', 'completed']) {
       const res = await agent.get(`/api/rentals?settlement=${value}&pageSize=100`);
       expect(res.status).toBe(200);
       expect(res.body.rows.every((r) => r.status === 'Returned')).toBe(true);
-      // The per-row derived state is built from the same SQL fragments as
-      // the filter, so it must agree with the slice that returned the row.
-      expect(res.body.rows.every((r) => r.settlement_state === value)).toBe(true);
+      expect(res.body.rows.every((r) => allowedBadges[value].includes(r.settlement_state))).toBe(true);
+    }
+  });
+
+  it('the unsettled slice is a superset: every balance_owed row is also in it', async () => {
+    const balanceOwed = await agent.get('/api/rentals?settlement=balance_owed&pageSize=100');
+    const unsettled = await agent.get('/api/rentals?settlement=unsettled&pageSize=100');
+    expect(balanceOwed.status).toBe(200);
+    expect(unsettled.status).toBe(200);
+    const unsettledIds = new Set(unsettled.body.rows.map((r) => r.rental_id));
+    for (const row of balanceOwed.body.rows) {
+      expect(unsettledIds.has(row.rental_id)).toBe(true);
     }
   });
 
@@ -274,14 +293,17 @@ describe('GET /api/rentals?settlement=', () => {
     expect(res.body.settlement.map((row) => row.key)).toEqual(['unsettled', 'balance_owed', 'completed']);
     expect(typeof res.body.settlement[0].held_total).toBe('string');
     expect(typeof res.body.settlement[1].outstanding_total).toBe('string');
+    expect(typeof res.body.settlement[2].this_month).toBe('number');
+    // unsettled is the superset slice — its count can never undercut the
+    // escalated subset's.
+    expect(res.body.settlement[0].count).toBeGreaterThanOrEqual(res.body.settlement[1].count);
 
     if (res.body.max_days_overdue !== null) {
       expect(typeof res.body.max_days_overdue).toBe('number');
     }
-    for (const row of res.body.started_30d) {
-      expect(row.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(typeof row.count).toBe('number');
-    }
+    // The 30-day intake trend left the payload with its chart (management
+    // pages route into tables; trends live on Dashboard/Reports).
+    expect(res.body).not.toHaveProperty('started_30d');
   });
 
   it('the summary status count and the filtered list count come from the same table state (snapshot-equal)', async () => {
@@ -320,13 +342,16 @@ describe('GET /api/rentals?settlement=', () => {
     expect(rows[0].status).toBe('Overdue');
   });
 
-  it('the three slices partition the closed rentals exactly (single consistent snapshot)', async () => {
-    // All five counts inside one REPEATABLE READ transaction: the first
-    // read pins an InnoDB snapshot, so a concurrent suite committing a
-    // return between the counts cannot skew the equality. Read-only —
-    // rolled back, and markOverdue is deliberately not involved (the
-    // partition is defined over closed rentals; the Active/Overdue flip
-    // can't move a row in or out of it).
+  it('unsettled (superset) + completed partition the closed rentals exactly (single consistent snapshot)', async () => {
+    // All counts inside one REPEATABLE READ transaction: the first read
+    // pins an InnoDB snapshot, so a concurrent suite committing a return
+    // between the counts cannot skew the equality. Read-only — rolled
+    // back, and markOverdue is deliberately not involved (the partition is
+    // defined over closed rentals; the Active/Overdue flip can't move a
+    // row in or out of it). `unsettled` is the superset (Held OR
+    // Outstanding), so unsettled + completed covers Returned exactly and
+    // balance_owed is bounded by unsettled — the card-row arithmetic the
+    // Rentals Overview relies on.
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -334,7 +359,8 @@ describe('GET /api/rentals?settlement=', () => {
       const balanceOwed = await rentalsDb.count(conn, { settlement: 'balance_owed' });
       const completed = await rentalsDb.count(conn, { settlement: 'completed' });
       const returned = await rentalsDb.count(conn, { status: 'Returned' });
-      expect(unsettled + balanceOwed + completed).toBe(returned);
+      expect(unsettled + completed).toBe(returned);
+      expect(balanceOwed).toBeLessThanOrEqual(unsettled);
       await conn.rollback();
     } finally {
       conn.release();

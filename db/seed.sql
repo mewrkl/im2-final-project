@@ -489,19 +489,23 @@ INSERT INTO Maintenance_Events (maintenance_id, from_stage, to_stage, note, reco
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)
 --  penalty_amount is a GENERATED column -- never named/inserted directly
 -- ---------------------------------------------------------------------
-INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
-  (1, 4, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-18 14:30:00'),
-  (2, 7, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2026-06-02 11:15:00');
+-- resolved_by/resolved_at are required on any decided penalty
+-- (chk_penalty_resolution_stamp); waive_reason is required on 'Waived' and
+-- forbidden otherwise (chk_penalty_waive_reason). Every Waived row is
+-- attributed to staff 1 (the Administrator) because waiving is admin-only.
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at, resolved_by, resolved_at, waive_reason) VALUES
+  (1, 4, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-18 14:30:00', 2, '2026-05-18 15:00:00', NULL),
+  (2, 7, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2026-06-02 11:15:00', 1, '2026-06-02 11:40:00', 'Return delayed by the Feb 28 storm closure — waived as goodwill for a long-standing customer.');
 
 -- ---------------------------------------------------------------------
 -- Late_Penalties -- 3 more (ids 3-5): the two new late/Resolved returns
 -- (rentals 18, 19) and the new
 -- late/Waived return (rental 20).
 -- ---------------------------------------------------------------------
-INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
-  (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-02-08 14:30:00'),
-  (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-01-19 10:30:00'),
-  (5, 20, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2025-12-09 11:15:00');
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at, resolved_by, resolved_at, waive_reason) VALUES
+  (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-02-08 14:30:00', 2, '2026-02-08 15:10:00', NULL),
+  (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-01-19 10:30:00', 2, '2026-01-19 11:05:00', NULL),
+  (5, 20, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2025-12-09 11:15:00', 1, '2025-12-09 12:00:00', 'Equipment fault on our side delayed the shoot; the overrun was not the customer''s doing.');
 
 -- ---------------------------------------------------------------------
 -- Rentals 31-33 -- the three settlement/summary states the seed lacked,
@@ -538,7 +542,7 @@ INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, coll
   (29, 32,  400.00, 'Forfeited', 0.00, 'Cash',  NULL,                NULL, NULL, '2026-06-26 11:45:00',  800.00, 'Paid',        'Cash', NULL, 'Staff override: reduced deposit; late penalty of 1,200.00 outran it, 800.00 balance paid in cash'),
   (30, 33,  600.00, 'Forfeited', 0.00, 'GCash', 'GCASH-2026-000033', NULL, NULL, '2026-05-16 10:45:00', 1200.00, 'Written Off', NULL,   NULL, 'Staff override: reduced deposit; late penalty of 1,800.00 outran it, 1,200.00 balance written off');
 
-INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
-  (6, 31,  2, 150.00, 'Pending',  NULL,                NULL, NULL, '2026-07-10 15:30:00'),
-  (7, 32,  8, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-06-26 11:30:00'),
-  (8, 33, 12, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-16 10:30:00');
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at, resolved_by, resolved_at, waive_reason) VALUES
+  (6, 31,  2, 150.00, 'Pending',  NULL,                NULL, NULL, '2026-07-10 15:30:00', NULL, NULL, NULL),
+  (7, 32,  8, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-06-26 11:30:00', 2, '2026-06-26 12:00:00', NULL),
+  (8, 33, 12, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-16 10:30:00', 2, '2026-05-16 11:15:00', NULL);

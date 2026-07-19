@@ -12,8 +12,23 @@
 // truncate defaults to true whenever width is set (false to opt out, e.g. an
 // actions column full of buttons that must not be clipped or ellipsized).
 // minWidth (rem) overrides the computed table min-width outright.
+// minRows (opt-in, e.g. the dashboard's fixed-height cards): reserves exactly
+// minRows rows' worth of vertical space regardless of how many rows come
+// back, so a row resolving/disappearing never shrinks the surface around it.
+// Every row (real, filler, and the empty-message row) gets the same explicit
+// ROW_HEIGHT — content (a StatusBadge pill vs. plain text vs. nothing) would
+// otherwise render at very slightly different natural heights, and the whole
+// point is that a 0-row, 3-row, and 5-row table measure identically. The
+// empty-message row switches to the same px-4/py-3 padding a real row uses
+// (rather than its taller standalone py-10) and counts as occupying one of
+// the minRows slots; aria-hidden filler rows make up the rest. Omit the prop
+// and every other Table consumer is byte-identical to before.
 // No sorting/pagination yet — add it only if a feature actually needs it.
 import { FLEX_MIN } from '../lib/tableWidths.js';
+
+// Tall enough for a StatusBadge pill (rounded-full px-2.5 py-0.5 text-xs) plus
+// px-4/py-3 cell padding — the tallest ordinary cell content in practice.
+const ROW_HEIGHT = '2.875rem';
 
 export default function Table({
   columns,
@@ -23,12 +38,20 @@ export default function Table({
   rowClassName,
   emptyMessage = 'No records found.',
   minWidth,
+  minRows,
+  className = '',
 }) {
   const hasWidths = columns.some((col) => col.width != null);
   const computedMinWidth = minWidth ?? columns.reduce((sum, col) => sum + (col.width ?? FLEX_MIN), 0);
+  // The empty row (when there are no real rows) occupies one of the
+  // reserved slots itself — only the remainder needs filler rows.
+  const fillerCount = minRows ? Math.max(0, minRows - Math.max(rows.length, 1)) : 0;
+  const rowHeightStyle = minRows ? { height: ROW_HEIGHT } : undefined;
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-card">
+    // `className` is layout-only (a fill layout passes lg:flex-1 so the
+    // card frame stretches to the viewport) — visual styling stays here.
+    <div className={`overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-card ${className}`}>
       <table
         className={hasWidths ? 'w-full table-fixed divide-y divide-gray-200 text-sm' : 'min-w-full divide-y divide-gray-200 text-sm'}
         style={hasWidths ? { minWidth: `${computedMinWidth}rem` } : undefined}
@@ -57,8 +80,11 @@ export default function Table({
         </thead>
         <tbody className="divide-y divide-gray-100 bg-white">
           {rows.length === 0 ? (
-            <tr>
-              <td colSpan={columns.length} className="px-4 py-10 text-center text-gray-500">
+            <tr style={rowHeightStyle}>
+              <td
+                colSpan={columns.length}
+                className={minRows ? 'px-4 py-3 text-gray-500' : 'px-4 py-10 text-center text-gray-500'}
+              >
                 {emptyMessage}
               </td>
             </tr>
@@ -66,6 +92,7 @@ export default function Table({
             rows.map((row) => (
               <tr
                 key={row[rowKey]}
+                style={rowHeightStyle}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 onKeyDown={
                   onRowClick
@@ -114,6 +141,13 @@ export default function Table({
               </tr>
             ))
           )}
+          {Array.from({ length: fillerCount }, (_, i) => (
+            <tr key={`filler-${i}`} aria-hidden="true" style={rowHeightStyle}>
+              <td colSpan={columns.length} className="px-4 py-3">
+                <span className="invisible">&nbsp;</span>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

@@ -92,10 +92,13 @@ export async function getById(executor, id) {
     `SELECT lp.penalty_id, lp.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
             lp.days_overdue, lp.daily_penalty_rate, lp.penalty_amount, lp.status,
             lp.resolution_method, lp.payment_method, lp.reference_no, lp.assessed_at,
+            lp.resolved_by, lp.resolved_at, lp.waive_reason, su.full_name AS resolved_by_name,
             r.rental_date, r.expected_return_date, r.actual_return_date
        FROM Late_Penalties lp
        JOIN Rentals r ON r.rental_id = lp.rental_id
        JOIN Customers c ON c.customer_id = r.customer_id
+       -- LEFT: a Pending penalty has no decider yet.
+       LEFT JOIN Staff_Users su ON su.staff_id = lp.resolved_by
       WHERE lp.penalty_id = ?`,
     [id]
   );
@@ -141,13 +144,18 @@ export async function findPendingByRental(executor, rentalId) {
  * (+ resolution_method) or Waived. The `WHERE status = 'Pending'` clause is
  * the only concurrency control needed. Never names `penalty_amount`.
  * Returns `affectedRows` (0 means already resolved/waived, or missing).
+ *
+ * `resolvedBy` is the acting staff id from the session — the caller must not
+ * source it from the request body. `resolved_at` is stamped by the database,
+ * not by JS, so it shares the server clock with `assessed_at`.
  */
-export async function resolve(executor, id, { status, resolutionMethod, paymentMethod, referenceNo }) {
+export async function resolve(executor, id, { status, resolutionMethod, paymentMethod, referenceNo, resolvedBy, waiveReason }) {
   const [result] = await executor.query(
     `UPDATE Late_Penalties
-        SET status = ?, resolution_method = ?, payment_method = ?, reference_no = ?
+        SET status = ?, resolution_method = ?, payment_method = ?, reference_no = ?,
+            resolved_by = ?, resolved_at = NOW(), waive_reason = ?
       WHERE penalty_id = ? AND status = 'Pending'`,
-    [status, resolutionMethod, paymentMethod ?? null, referenceNo ?? null, id]
+    [status, resolutionMethod, paymentMethod ?? null, referenceNo ?? null, resolvedBy, waiveReason ?? null, id]
   );
   return result.affectedRows;
 }

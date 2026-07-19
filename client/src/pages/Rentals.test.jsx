@@ -1,31 +1,18 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Rentals from './Rentals.jsx';
 import * as rentalsApi from '../api/rentals.js';
 
+// The page only ever calls listRentals (generic facets) and
+// listOverdueRentals (the dedicated Overdue queue, the only source of
+// days_overdue) — getRentalsSummary is not imported by Rentals.jsx, so it
+// isn't mocked here at all.
 vi.mock('../api/rentals.js', () => ({
   listRentals: vi.fn(),
   listOverdueRentals: vi.fn(),
-  getRentalsSummary: vi.fn(),
 }));
-
-// max_days_overdue feeds the Overdue card's secondary.
-const SUMMARY = {
-  by_status: [
-    { status: 'Active', count: 2, total_amount: '5200.00' },
-    { status: 'Returned', count: 6, total_amount: '31000.00' },
-    { status: 'Overdue', count: 1, total_amount: '2400.00' },
-  ],
-  settlement: [
-    { key: 'unsettled', count: 2, held_total: '5000.00' },
-    { key: 'balance_owed', count: 1, outstanding_total: '1500.00' },
-    { key: 'completed', count: 3 },
-  ],
-  max_days_overdue: 4,
-  started_30d: [{ day: '2026-07-18', count: 2 }],
-};
 
 const ACTIVE_ROW = {
   rental_id: 1,
@@ -54,6 +41,7 @@ const OVERDUE_ROW = {
   days_overdue: 3,
 };
 
+// The superset member: Returned, deposit still held.
 const UNSETTLED_ROW = {
   rental_id: 3,
   customer_name: 'Grace Lim',
@@ -67,18 +55,50 @@ const UNSETTLED_ROW = {
   deposit_amount: '2000.00',
 };
 
+// The escalated member of the superset: Returned, deposit consumed, still
+// owes beyond it — appears in BOTH the unsettled slice and balance_owed, but
+// gets no section of its own (ADR-0029).
+const BALANCE_ROW = {
+  rental_id: 4,
+  customer_name: 'Leo Cruz',
+  rental_date: '2026-06-20',
+  expected_return_date: '2026-06-27',
+  actual_return_date: '2026-06-27 10:00:00',
+  status: 'Returned',
+  settlement_state: 'balance_owed',
+  item_count: 1,
+  total_amount: '4200.00',
+  deposit_amount: '1000.00',
+};
+
+const COMPLETED_ROW = {
+  rental_id: 5,
+  customer_name: 'Ben Santos',
+  rental_date: '2026-06-01',
+  expected_return_date: '2026-06-08',
+  actual_return_date: '2026-06-08 09:00:00',
+  status: 'Returned',
+  settlement_state: 'completed',
+  item_count: 1,
+  total_amount: '1200.00',
+  deposit_amount: '1000.00',
+};
+
 function mockLists() {
   rentalsApi.listRentals.mockImplementation(({ status, settlement, search, page = 1, pageSize = 20 } = {}) => {
-    let rows = [ACTIVE_ROW, OVERDUE_ROW, UNSETTLED_ROW];
+    let rows = [ACTIVE_ROW, UNSETTLED_ROW, BALANCE_ROW, COMPLETED_ROW];
     if (status) rows = rows.filter((r) => r.status === status);
-    if (settlement === 'unsettled') rows = [UNSETTLED_ROW];
-    if (settlement === 'balance_owed' || settlement === 'completed') rows = [];
-    if (search) rows = rows.filter((r) => r.customer_name.startsWith(search));
+    if (settlement === 'unsettled') rows = [UNSETTLED_ROW, BALANCE_ROW]; // superset slice
+    if (settlement === 'balance_owed') rows = [BALANCE_ROW];
+    if (settlement === 'completed') rows = [COMPLETED_ROW];
+    if (search) rows = rows.filter((r) => r.customer_name.includes(search));
     return Promise.resolve({ rows, total: rows.length, page, pageSize });
   });
-  rentalsApi.listOverdueRentals.mockImplementation(({ page = 1, pageSize = 20 } = {}) =>
-    Promise.resolve({ rows: [OVERDUE_ROW], total: 1, page, pageSize }),
-  );
+  rentalsApi.listOverdueRentals.mockImplementation(({ search, page = 1, pageSize = 100 } = {}) => {
+    let rows = [OVERDUE_ROW];
+    if (search) rows = rows.filter((r) => r.customer_name.includes(search));
+    return Promise.resolve({ rows, total: rows.length, page, pageSize });
+  });
 }
 
 // Same probe idiom as Penalties.test.jsx: the URL is the filter state, so
@@ -110,76 +130,249 @@ function renderPage(initialEntry = '/rentals') {
   );
 }
 
+// Each grouped section's disclosure is an `<h2><button aria-expanded
+// aria-controls>…</button></h2>` — the button's own text includes the
+// title, count, and summary, so it can't be matched by an exact role name.
+// The plain-text filter pill for the same word has no `aria-expanded`
+// attribute, which is what disambiguates the two.
+function sectionToggle(title) {
+  return screen
+    .getAllByRole('button')
+    .find((btn) => btn.hasAttribute('aria-expanded') && within(btn).queryByText(title));
+}
+
+function sectionEl(title) {
+  return sectionToggle(title).closest('section');
+}
+
+async function openSection(user, title) {
+  await user.click(sectionToggle(title));
+  return sectionEl(title);
+}
+
 describe('Rentals page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLists();
-    rentalsApi.getRentalsSummary.mockResolvedValue(SUMMARY);
   });
 
-  it('the All state is a summary — status and settlement cards, no table, no list fetch', async () => {
+  it('the All view lands as five collapsed bars — counts and summaries fetched, no rows in the DOM', async () => {
     const { container } = renderPage();
 
-    const activeCard = await screen.findByRole('link', { name: /Active/ });
-    expect(activeCard).toHaveAttribute('href', '/rentals?status=Active');
-    expect(within(activeCard).getByText('2')).toBeInTheDocument();
-    expect(within(activeCard).getByText('₱5,200.00 out')).toBeInTheDocument();
+    // Counts arrive asynchronously; the bars themselves are on screen at
+    // once, closed.
+    expect(await within(sectionToggle('Active')).findByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Overdue')).getByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Unsettled')).getByText('2')).toBeInTheDocument();
+    // 1, not 0: Balance owed is a SUBSET of Unsettled (ADR-0029), so this
+    // rental is counted in both bars. The sections deliberately do not
+    // partition — nothing may sum them.
+    expect(within(sectionToggle('Balance owed')).getByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Completed')).getByText('1')).toBeInTheDocument();
 
-    const unsettledCard = screen.getByRole('link', { name: /Unsettled/ });
-    expect(unsettledCard).toHaveAttribute('href', '/rentals?settlement=unsettled');
-    expect(within(unsettledCard).getByText('₱5,000.00 held to settle')).toBeInTheDocument();
+    expect(screen.getByText('Out with customers right now')).toBeInTheDocument();
+    expect(screen.getByText('Past the date they were due back')).toBeInTheDocument();
+    expect(screen.getByText('Returned — deposit still held or a balance still owed')).toBeInTheDocument();
+    expect(screen.getByText('Deposit resolved but money still owed — a subset of the bar above')).toBeInTheDocument();
+    expect(screen.getByText('Settled and closed, nothing outstanding')).toBeInTheDocument();
 
-    const balanceCard = screen.getByRole('link', { name: /Balance owed/ });
-    expect(balanceCard).toHaveAttribute('href', '/rentals?settlement=balance_owed');
-    expect(within(balanceCard).getByText('₱1,500.00 still owed')).toBeInTheDocument();
+    for (const title of ['Active', 'Overdue', 'Unsettled', 'Balance owed', 'Completed']) {
+      expect(sectionToggle(title)).toHaveAttribute('aria-expanded', 'false');
+    }
+    expect(container.querySelectorAll('table').length).toBe(0);
+    expect(screen.queryByText('Ana Reyes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Mark Villanueva')).not.toBeInTheDocument();
 
-    expect(screen.getByRole('link', { name: /Completed/ })).toHaveAttribute('href', '/rentals?settlement=completed');
-
-    expect(container.querySelector('table')).not.toBeInTheDocument();
-    expect(rentalsApi.listRentals).not.toHaveBeenCalled();
-    expect(rentalsApi.listOverdueRentals).not.toHaveBeenCalled();
+    // Exactly five fetches on landing — the parked single-table hook fires
+    // none — each at the 5-row preview size (Active/Overdue used to fetch
+    // 100; that's gone).
+    expect(rentalsApi.listRentals).toHaveBeenCalledTimes(4);
+    expect(rentalsApi.listOverdueRentals).toHaveBeenCalledTimes(1);
+    for (const call of rentalsApi.listRentals.mock.calls) {
+      expect(call[0]).toEqual(expect.objectContaining({ pageSize: 5 }));
+    }
+    expect(rentalsApi.listOverdueRentals).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 5 }));
   });
 
-  it('the Overdue card alarms and carries the worst day-count', async () => {
+  it('each dot is toned by its filter value, not its display title — completed stays a neutral closed tone', async () => {
     renderPage();
-    const overdueCard = await screen.findByRole('link', { name: /Overdue/ });
-    expect(overdueCard).toHaveAttribute('href', '/rentals?status=Overdue');
-    expect(within(overdueCard).getByText('1')).toHaveClass('text-red-600');
-    expect(within(overdueCard).getByText('worst is 4d late')).toBeInTheDocument();
+    await within(sectionToggle('Active')).findByText('1');
+
+    const dotOf = (title) => sectionToggle(title).querySelector('span[aria-hidden="true"]');
+
+    expect(dotOf('Active').className).toContain('bg-[#0ca30c]'); // good
+    expect(dotOf('Overdue').className).toContain('bg-[#dc2626]'); // urgent
+    expect(dotOf('Unsettled').className).toContain('bg-[#fab219]'); // attention
+    // 'completed' (the settlement key) maps to 'closed', a plain gray dot —
+    // NOT the green that the capitalised maintenance stage 'Completed' uses.
+    expect(dotOf('Completed').className).toContain('bg-gray-400');
+    expect(dotOf('Completed').className).not.toContain('#0ca30c');
   });
 
-  it('exactly the five lifecycle/settlement cards render — Reserved and Cancelled are gone', async () => {
-    renderPage();
-    await screen.findByRole('link', { name: /Active/ });
-    expect(screen.getAllByRole('link')).toHaveLength(5);
-    expect(screen.queryByText('Reserved')).not.toBeInTheDocument();
-    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
-  });
-
-  it('clicking the Unsettled card opens the settlement-filtered table — only then is the list fetched', async () => {
+  it('opening Unsettled reveals both superset members and a "View all" sibling to the toggle', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage();
+    renderPage();
+    await within(sectionToggle('Unsettled')).findByText('2');
 
-    await user.click(await screen.findByRole('link', { name: /Unsettled/ }));
+    const section = await openSection(user, 'Unsettled');
+    expect(sectionToggle('Unsettled')).toHaveAttribute('aria-expanded', 'true');
 
-    expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
-    const table = container.querySelector('table');
+    const table = section.querySelector('table');
     expect(table).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=unsettled');
-    expect(rentalsApi.listRentals).toHaveBeenCalledWith(
-      expect.objectContaining({ settlement: 'unsettled', status: undefined }),
-    );
-    // The row's badge wears the derived settlement state, not the stored
-    // "Returned" — same vocabulary as the card that opened this view.
+    expect(within(table).getByText('Grace Lim')).toBeInTheDocument();
+    expect(within(table).getByText('Leo Cruz')).toBeInTheDocument();
     expect(within(table).getByText('Unsettled')).toBeInTheDocument();
-    expect(within(table).queryByText('Returned')).not.toBeInTheDocument();
+    expect(within(table).getByText('Balance owed')).toBeInTheDocument();
+
+    const viewAll = within(section).getByRole('button', { name: 'View all →' });
+    // Sibling of the toggle, never nested inside it (nested buttons are
+    // invalid HTML and swallow clicks in some browsers).
+    expect(sectionToggle('Unsettled')).not.toContainElement(viewAll);
+
+    await user.click(viewAll);
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=unsettled');
   });
 
-  it('the Overdue view still rides the dedicated overdue endpoint and shows day counts', async () => {
+  it('the escalated rental appears in BOTH Unsettled and Balance owed, badged the same in each', async () => {
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole('link', { name: /Active/ });
+    await within(sectionToggle('Unsettled')).findByText('2');
 
+    // The whole point of giving balance_owed its own bar: it double-counts on
+    // purpose, so the settlement queue is visible without opening a pill.
+    // Leo Cruz is the escalated row — he is in the superset AND the subset.
+    const unsettled = await openSection(user, 'Unsettled');
+    expect(within(unsettled.querySelector('table')).getByText('Leo Cruz')).toBeInTheDocument();
+
+    const balanceOwed = await openSection(user, 'Balance owed');
+    const table = balanceOwed.querySelector('table');
+    expect(within(table).getByText('Leo Cruz')).toBeInTheDocument();
+    // Only the escalated row — Grace Lim is unsettled but owes nothing beyond
+    // her deposit, so she must NOT be here.
+    expect(within(table).queryByText('Grace Lim')).not.toBeInTheDocument();
+    // Same word in both bars: the badge comes from settlement_state, not from
+    // whichever slice happened to list the row.
+    expect(within(table).getByText('Balance owed')).toBeInTheDocument();
+
+    await user.click(within(balanceOwed).getByRole('button', { name: 'View all →' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=balance_owed');
+  });
+
+  it('"View all" on Active routes to ?status=Active', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    const section = await openSection(user, 'Active');
+    await user.click(within(section).getByRole('button', { name: 'View all →' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?status=Active');
+  });
+
+  it('"View all" on Overdue routes to ?status=Overdue', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Overdue')).findByText('1');
+
+    const section = await openSection(user, 'Overdue');
+    await user.click(within(section).getByRole('button', { name: 'View all →' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?status=Overdue');
+  });
+
+  it('"View all" on Completed routes to ?settlement=completed', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Completed')).findByText('1');
+
+    const section = await openSection(user, 'Completed');
+    await user.click(within(section).getByRole('button', { name: 'View all →' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=completed');
+  });
+
+  it('a section with nothing in it shows its empty message and no "View all" once opened', async () => {
+    rentalsApi.listRentals.mockImplementation(({ status, settlement, page = 1, pageSize = 5 } = {}) => {
+      if (settlement === 'completed') return Promise.resolve({ rows: [], total: 0, page, pageSize });
+      let rows = [ACTIVE_ROW, UNSETTLED_ROW, BALANCE_ROW];
+      if (status) rows = rows.filter((r) => r.status === status);
+      if (settlement === 'unsettled') rows = [UNSETTLED_ROW, BALANCE_ROW];
+      return Promise.resolve({ rows, total: rows.length, page, pageSize });
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Completed')).findByText('0');
+
+    const section = await openSection(user, 'Completed');
+    expect(await within(section).findByText('No completed rentals yet.')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
+  });
+
+  it('sections toggle independently — opening one leaves the others collapsed', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await openSection(user, 'Active');
+    expect(sectionToggle('Active')).toHaveAttribute('aria-expanded', 'true');
+    expect(sectionToggle('Overdue')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Mark Villanueva')).not.toBeInTheDocument();
+    expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
+
+    await openSection(user, 'Overdue');
+    expect(sectionToggle('Active')).toHaveAttribute('aria-expanded', 'true');
+    expect(sectionToggle('Overdue')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
+    expect(screen.getByText('Mark Villanueva')).toBeInTheDocument();
+  });
+
+  it('pills: All / Active / Overdue / Unsettled / Balance owed / Completed, All active by default', async () => {
+    renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Active' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overdue' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unsettled' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Balance owed' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Completed' })).toBeInTheDocument();
+  });
+
+  it('clicking the Active pill leaves the grouped bars for a single filtered table', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await user.click(screen.getByRole('button', { name: 'Active' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?status=Active');
+    expect(await screen.findByRole('heading', { name: 'Active' })).toBeInTheDocument();
+    expect(container.querySelectorAll('table').length).toBe(1);
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Active' }));
+  });
+
+  it('clicking the Balance owed pill filters to just the escalated row', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await user.click(screen.getByRole('button', { name: 'Balance owed' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=balance_owed');
+    expect(await screen.findByText('Leo Cruz')).toBeInTheDocument();
+    expect(container.querySelectorAll('table').length).toBe(1);
+    expect(screen.queryByText('Grace Lim')).not.toBeInTheDocument();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(
+      expect.objectContaining({ settlement: 'balance_owed', status: undefined }),
+    );
+  });
+
+  it('the Overdue pill still rides the dedicated overdue endpoint and shows day counts', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    rentalsApi.listRentals.mockClear();
     await user.click(screen.getByRole('button', { name: 'Overdue' }));
 
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
@@ -188,60 +381,114 @@ describe('Rentals page', () => {
     expect(rentalsApi.listRentals).not.toHaveBeenCalled();
   });
 
-  it('browser Back from a filtered table returns to the summary', async () => {
+  it('returning to the All pill clears the URL filter and restores the four collapsed bars', async () => {
     const user = userEvent.setup();
     const { container } = renderPage();
+    await within(sectionToggle('Active')).findByText('1');
 
-    await user.click(await screen.findByRole('link', { name: /Active/ }));
-    await screen.findByText('Ana Reyes');
+    await user.click(screen.getByRole('button', { name: 'Active' }));
+    await screen.findByRole('heading', { name: 'Active' });
+    expect(container.querySelectorAll('table').length).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: 'All' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals');
+    expect(screen.getByTestId('location')).not.toHaveTextContent('status=');
+    await within(sectionToggle('Completed')).findByText('1');
+    expect(container.querySelectorAll('table').length).toBe(0);
+  });
+
+  it('browser Back from a filtered table returns to the grouped, collapsed All view', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await user.click(screen.getByRole('button', { name: 'Active' }));
+    await screen.findByRole('heading', { name: 'Active' });
 
     await user.click(screen.getByRole('button', { name: 'back-probe' }));
 
-    expect(await screen.findByRole('link', { name: /Unsettled/ })).toBeInTheDocument();
-    expect(container.querySelector('table')).not.toBeInTheDocument();
+    await within(sectionToggle('Completed')).findByText('1');
+    expect(container.querySelectorAll('table').length).toBe(0);
     expect(screen.getByTestId('location')).toHaveTextContent(/\/rentals$/);
   });
 
-  it('a ?status= deep link renders the table directly and never fetches the summary', async () => {
+  it('a ?status=Active deep link renders the filtered table directly', async () => {
     const { container } = renderPage('/rentals?status=Active');
 
     expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
-    expect(container.querySelector('table')).toBeInTheDocument();
-    expect(rentalsApi.getRentalsSummary).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument();
+    expect(container.querySelectorAll('table').length).toBe(1);
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Active' }));
+    expect(screen.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('?status=Returned (no pill anymore) still works as a deep link, rows badged by settlement state', async () => {
-    const { container } = renderPage('/rentals?status=Returned');
-    expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Returned' })).toBeInTheDocument();
-    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Returned' }));
-    expect(within(container.querySelector('table')).getByText('Unsettled')).toBeInTheDocument();
+  it('a ?settlement=completed deep link renders the Completed table directly', async () => {
+    renderPage('/rentals?settlement=completed');
+
+    expect(await screen.findByText('Ben Santos')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(
+      expect.objectContaining({ settlement: 'completed', status: undefined }),
+    );
   });
 
-  it('a ?search= deep link (no status) shows the flat All-results table, not the summary', async () => {
-    renderPage('/rentals?search=Mark');
-    expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
-    expect(rentalsApi.getRentalsSummary).not.toHaveBeenCalled();
-    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Mark' }));
+  it('a ?search= deep link still lands on the collapsed grouped bars, each fetch carrying the term', async () => {
+    renderPage('/rentals?search=Ana');
+
+    expect(await within(sectionToggle('Active')).findByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Overdue')).getByText('0')).toBeInTheDocument();
+    expect(screen.queryByText('Ana Reyes')).not.toBeInTheDocument(); // still collapsed
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Ana' }));
+    expect(rentalsApi.listOverdueRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Ana' }));
+    expect(screen.getByLabelText('Search rentals')).toHaveValue('Ana');
   });
 
-  it('typing a search from the summary drops to the results table after the debounce', async () => {
+  it('typing a search narrows the section counts in place, without opening any of them', async () => {
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole('link', { name: /Active/ });
+    await within(sectionToggle('Active')).findByText('1');
 
     await user.type(screen.getByLabelText('Search rentals'), 'Ana');
 
-    expect(await screen.findByText('Ana Reyes', undefined, { timeout: 2000 })).toBeInTheDocument();
-    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Ana' }));
-    expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
+    await waitFor(
+      () => expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Ana' })),
+      { timeout: 2000 },
+    );
+    await waitFor(() => expect(within(sectionToggle('Overdue')).getByText('0')).toBeInTheDocument());
+    for (const title of ['Active', 'Overdue', 'Unsettled', 'Completed']) {
+      expect(sectionToggle(title)).toHaveAttribute('aria-expanded', 'false');
+    }
+
+    const section = await openSection(user, 'Active');
+    expect(within(section).getByText('Ana Reyes')).toBeInTheDocument();
   });
 
-  it('a summary fetch failure shows the banner, never a blank page', async () => {
-    rentalsApi.getRentalsSummary.mockRejectedValue(new Error('boom'));
+  it('a failed section reports itself while still collapsed, without blocking its siblings', async () => {
+    rentalsApi.listRentals.mockImplementation(({ status, settlement, page = 1, pageSize = 5 } = {}) => {
+      if (status === 'Active') return Promise.reject(new Error('boom'));
+      let rows = [UNSETTLED_ROW, BALANCE_ROW, COMPLETED_ROW];
+      if (settlement === 'unsettled') rows = [UNSETTLED_ROW, BALANCE_ROW];
+      if (settlement === 'completed') rows = [COMPLETED_ROW];
+      return Promise.resolve({ rows, total: rows.length, page, pageSize });
+    });
+    const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
+    await within(sectionToggle('Completed')).findByText('1');
+
+    // Visible on the landing, with every section still closed: an operator
+    // who never opens Active must not read its bar as "nothing active".
+    const activeSection = sectionEl('Active');
+    expect(await within(activeSection).findByRole('alert')).toHaveTextContent(
+      'Could not load. Please try again.',
+    );
+    expect(sectionToggle('Active')).toHaveAttribute('aria-expanded', 'false');
+    // And the misleading "0" is withheld rather than sitting next to the banner.
+    expect(within(sectionToggle('Active')).queryByText('0')).not.toBeInTheDocument();
+
+    // One section's failure is isolated — the others still load and open.
+    expect(within(sectionEl('Completed')).queryByRole('alert')).not.toBeInTheDocument();
+    const completedSection = await openSection(user, 'Completed');
+    expect(within(completedSection).getByText('Ben Santos')).toBeInTheDocument();
   });
 });

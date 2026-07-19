@@ -22,7 +22,7 @@ export async function getById(req, res) {
 export async function resolve(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const body = req.body ?? {};
-  const row = await penaltiesService.resolve(id, body);
+  const row = await penaltiesService.resolve(req.session.user, id, body);
   res.status(200).json(row);
 }
 

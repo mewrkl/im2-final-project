@@ -6,11 +6,18 @@ import pool from '../src/db/pool.js';
 import sessionStore from '../src/shared/sessionStore.js';
 
 let agent;
+// A second, non-admin session: waiving is Administrator-only, so the gate
+// needs a Staff caller to be provable at all.
+let staffAgent;
 
 beforeAll(async () => {
   agent = request.agent(app);
   const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
   expect(res.status).toBe(200);
+
+  staffAgent = request.agent(app);
+  const staffRes = await staffAgent.post('/api/auth/login').send({ username: 'jcruz', password: 'staff123' });
+  expect(staffRes.status).toBe(200);
 });
 
 afterAll(async () => {
@@ -183,6 +190,87 @@ describe('POST /api/penalties/:id/resolve', () => {
       return result.insertId;
     }
 
+    // --- Waiving is Administrator-only and always carries a reason ---------
+    // Collecting a penalty is routine staff work; waiving writes the charge
+    // off, cannot be re-assessed, and had no actor recorded at all before
+    // this. The gate lives in the service (not route middleware) because one
+    // endpoint serves both outcomes.
+
+    it('a Staff session cannot waive -> 403, and the row stays Pending', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await staffAgent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Waived', waive_reason: 'trying it on' });
+        expect(res.status).toBe(403);
+        expect(res.body.error).toMatch(/administrator/i);
+
+        const [[row]] = await pool.query('SELECT status, resolved_by FROM Late_Penalties WHERE penalty_id = ?', [id]);
+        expect(row.status).toBe('Pending');
+        expect(row.resolved_by).toBeNull();
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('a Staff session CAN still collect — the gate is on waiving only', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await staffAgent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Deposit Deduction' });
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe('Resolved');
+        // Attribution now covers both outcomes, not just waivers: staff 2 is jcruz.
+        expect(res.body.resolved_by).toBe(2);
+        expect(res.body.resolved_at).not.toBeNull();
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('an admin waiving without a reason -> 422, and the row stays Pending', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent.post(`/api/penalties/${id}/resolve`).send({ status: 'Waived' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/waive_reason/);
+
+        const [[row]] = await pool.query('SELECT status FROM Late_Penalties WHERE penalty_id = ?', [id]);
+        expect(row.status).toBe('Pending');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('an admin waiving with a reason -> 200, recording who wrote it off and why', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const reason = 'Typhoon closure — customer could not return on time.';
+        const res = await agent.post(`/api/penalties/${id}/resolve`).send({ status: 'Waived', waive_reason: reason });
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe('Waived');
+        expect(res.body.waive_reason).toBe(reason);
+        expect(res.body.resolved_by).toBe(1); // staff 1 is the seeded Administrator
+        expect(res.body.resolved_by_name).toBe('Maria Santos');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
+    it('a reason on a non-waiver -> 422 (it would contradict the DB CHECK)', async () => {
+      const id = await insertPendingOnRentalSix();
+      try {
+        const res = await agent
+          .post(`/api/penalties/${id}/resolve`)
+          .send({ status: 'Resolved', resolution_method: 'Deposit Deduction', waive_reason: 'nope' });
+        expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/waive_reason/);
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
+      }
+    });
+
     it('Resolved without resolution_method -> 422', async () => {
       const id = await insertPendingOnRentalSix();
       try {
@@ -198,8 +286,12 @@ describe('POST /api/penalties/:id/resolve', () => {
       try {
         const res = await agent
           .post(`/api/penalties/${id}/resolve`)
-          .send({ status: 'Waived', resolution_method: 'Deposit Deduction' });
+          // waive_reason supplied deliberately: without it this request is
+          // rejected for the MISSING REASON instead, and the test stops
+          // proving anything about resolution_method.
+          .send({ status: 'Waived', waive_reason: 'goodwill', resolution_method: 'Deposit Deduction' });
         expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/resolution_method/);
       } finally {
         await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
       }
@@ -320,8 +412,10 @@ describe('POST /api/penalties/:id/resolve', () => {
       try {
         const res = await agent
           .post(`/api/penalties/${id}/resolve`)
-          .send({ status: 'Waived', payment_method: 'Cash' });
+          // As above — a valid reason keeps payment_method the thing on trial.
+          .send({ status: 'Waived', waive_reason: 'goodwill', payment_method: 'Cash' });
         expect(res.status).toBe(422);
+        expect(res.body.error).toMatch(/payment_method/);
       } finally {
         await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [id]);
       }

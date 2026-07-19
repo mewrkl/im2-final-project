@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { getDepositsSummary, listDeposits } from '../api/deposits.js';
+import { listDeposits } from '../api/deposits.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSummary } from '../hooks/useSummary.js';
+import { useSectionList } from '../hooks/useSectionList.js';
 import { formatMoney, formatDate } from '../lib/format.js';
-import { STATUS_CHART_COLORS, CATEGORY_CHART_COLORS, toneOf } from '../lib/statusTones.js';
+import { toneOf } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -12,11 +12,6 @@ import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import DepositResolveModal from '../components/DepositResolveModal.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
-import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
-import HorizontalMoneyBars from '../components/charts/HorizontalMoneyBars.jsx';
-import StatusDonut from '../components/charts/StatusDonut.jsx';
-import TrendTile from '../components/charts/TrendTile.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 const FILTERS = [
@@ -27,39 +22,43 @@ const FILTERS = [
   { value: 'Forfeited', label: 'Forfeited' },
 ];
 
+// The terminal states, previewed under the Held queue in the All view.
+const TERMINAL_STATUSES = ['Full Refund', 'Partial Refund', 'Forfeited'];
+
+// The closed bars carry these one-liners so the collapsed landing reads as
+// an index of the page rather than four bare words. Static by design: they
+// say what the status MEANS for the money, which the count beside them
+// can't, and they need no extra request to stay true.
+const SECTION_SUMMARY = {
+  Held: 'Money the shop is holding — not yet refunded, forfeited, or split',
+  'Full Refund': 'Paid back to the customer in full',
+  'Partial Refund': 'Split — part returned, part kept against charges',
+  Forfeited: 'Kept by the shop in full',
+};
+
 // A second, independent facet on Deposits.uncovered_status — what a
 // customer still owes AFTER a deposit was resolved. Composes with `status`
 // in the URL exactly like it composes on the server (deposits.service.js's
 // `list`): an explicit `?uncovered=` suppresses the server's 'Held' default.
-// Table-view-only control (never rendered on the summary) — balance-owed
-// presentation was deliberately relocated off this page onto the dashboard
-// (ADR-0013); this pill set survives purely as the dashboard deep-link's
-// table filter, not as a thing the summary surfaces.
+// The grouped All view is a status-by-status stack, so an active balance
+// filter always drops to the single paginated table below.
+//
+// 'Outstanding' is deliberately ABSENT: chasing an unpaid balance is
+// settlement work, and settlement work is single-homed on the Rentals page
+// (?settlement=balance_owed). Paid and Written Off stay because Rentals
+// CANNOT express them — its `completed` predicate is "no Outstanding
+// balance", which collapses a paid balance and a written-off one into one
+// indistinguishable slice. This page is the only place that separates them,
+// which is exactly what makes it the ledger.
+//
+// `?uncovered=Outstanding` still filters if someone deep-links it (the
+// param is read below and the server still honours it); it simply has no
+// pill, so FilterPills highlights nothing — a valid, readable state.
 const UNCOVERED_FILTERS = [
   { value: '', label: 'All' },
-  { value: 'Outstanding', label: 'Outstanding' },
   { value: 'Paid', label: 'Paid' },
   { value: 'Written Off', label: 'Written Off' },
 ];
-
-// One secondary line per status card — the money figure that matters for
-// that state, pre-formatted (the card renders it verbatim). Deliberately no
-// uncovered/balance-owed figure here — that belongs to the dashboard, not
-// this page's summary.
-const CARD_SECONDARY = {
-  Held: (row) => `${formatMoney(row.amount_total)} held`,
-  'Full Refund': (row) => `${formatMoney(row.refund_total)} refunded`,
-  'Partial Refund': (row) => `${formatMoney(row.refund_total)} refunded`,
-  Forfeited: (row) => `${formatMoney(row.retained_total)} retained`,
-};
-
-// Whole-peso money for the by-status bars — centavos add noise at glance
-// size (same rationale as the dashboard's axis formatter).
-const wholePeso = new Intl.NumberFormat('en-PH', {
-  style: 'currency',
-  currency: 'PHP',
-  maximumFractionDigits: 0,
-});
 
 function buildColumns(navigate) {
   return [
@@ -120,195 +119,18 @@ function buildColumns(navigate) {
   ];
 }
 
-// The "All" state: one viewport-filling bento, never a table (instructor
-// pattern — the table only renders once a status or balance filter is
-// chosen). Mounted only while neither filter is active, so the summary
-// fetch and the list fetch never run for a view that isn't showing.
-//
-// 5-column 'fill-chart-last' bento: Held is the hero metric (money at
-// risk, double-width) in a row with the other three statuses; below,
-// the value-by-status bars (with a headline ₱ total) sit beside the
-// collection-method donut. The method chart is a donut, not a bar chart:
-// with two possible values a labeled two-segment ring reads instantly —
-// name, count, and share sit ON the chart, no hovering.
-//
-// HARD rule: this view carries NO uncovered/balance-owed card, field, or
-// figure — that presentation was deliberately relocated onto the dashboard
-// (ADR-0013). `?uncovered=` survives only as the table view's filter.
-const SUMMARY_SKELETON = [
-  { kind: 'card', colSpan: 2 },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'chart', colSpan: 3 },
-  { kind: 'chart', colSpan: 2 },
-];
-
-function DepositsSummary() {
-  const { data, loading, error } = useSummary(getDepositsSummary);
-
-  const statusRows = data?.by_status ?? [];
-  const barData = statusRows.map((row) => ({ name: row.status, value: Number(row.amount_total) }));
-  const valueTotal = barData.reduce((sum, row) => sum + row.value, 0);
-
-  // A NULL collection_method (rows predating the method column) still
-  // holds real deposits — chart it as its own labeled segment instead of
-  // silently dropping it from the total.
-  const methodData = (data?.by_collection_method ?? []).map((row) => ({
-    name: row.method ?? 'Unrecorded',
-    value: Number(row.count),
-  }));
-
-  const tiles = data
-    ? [
-        ...statusRows.map((row) => ({
-          key: row.status,
-          // Held is the hero: the money the shop is still holding against
-          // open rentals — the number that represents live risk.
-          colSpan: row.status === 'Held' ? 2 : undefined,
-          card: {
-            label: row.status,
-            count: row.count,
-            secondary: CARD_SECONDARY[row.status]?.(row),
-            // Zero-record statuses stay visible but muted (still clickable —
-            // the empty filtered table is a real destination).
-            tone: row.count === 0 ? 'muted' : 'default',
-            accent: toneOf(row.status),
-            size: row.status === 'Held' ? 'hero' : undefined,
-            to: `/deposits?status=${encodeURIComponent(row.status)}`,
-          },
-        })),
-        {
-          key: 'value_by_status',
-          colSpan: 3,
-          content: (
-            <TrendTile label="Deposit value by status" total={wholePeso.format(valueTotal)} subLabel="in deposits">
-              {/* justify-center balances the bar list in the stretched
-                  fill row the donut beside it shares. */}
-              <div className="flex h-full flex-col justify-center">
-                <HorizontalMoneyBars
-                  data={barData}
-                  colors={STATUS_CHART_COLORS}
-                  formatValue={(value) => wholePeso.format(value)}
-                  emptyMessage="No deposits yet."
-                  size="lg"
-                />
-              </div>
-            </TrendTile>
-          ),
-        },
-        {
-          key: 'collection_method',
-          colSpan: 2,
-          content: (
-            <Card title="Collection method" className="h-full">
-              <div className="min-h-0 flex-1">
-                <StatusDonut
-                  data={methodData}
-                  colors={CATEGORY_CHART_COLORS}
-                  centerSubLabel="deposits"
-                  emptyMessage="No deposits yet."
-                  label
-                  legend={false}
-                  height="100%"
-                />
-              </div>
-            </Card>
-          ),
-        },
-      ]
-    : [];
-
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      columns={5}
-      layout="fill-chart-last"
-      tiles={tiles}
-      skeleton={SUMMARY_SKELETON}
-    />
-  );
-}
-
-// The filtered view: one full paginated table for the selected status and/or
-// balance filter. Owns the resolve modal too — rows (and therefore
-// resolution) only exist here, and keeping reload() local means a resolve
-// refreshes the very table it happened in without any cross-view plumbing.
-function DepositsTable({ filter, uncoveredFilter }) {
+export default function Deposits() {
   const navigate = useNavigate();
   const columns = buildColumns(navigate);
-  const [selectedId, setSelectedId] = useState(null);
-
-  const fetchDeposits = useCallback(
-    ({ page, pageSize }) => listDeposits({ status: filter, uncovered: uncoveredFilter, page, pageSize }),
-    [filter, uncoveredFilter],
-  );
-  const {
-    rows: deposits,
-    total,
-    page,
-    pageSize,
-    loading,
-    error: loadError,
-    setPage,
-    setPageSize,
-    reload,
-  } = usePaginatedList(fetchDeposits, { status: filter, uncovered: uncoveredFilter }, { pageSize: 20, persist: true });
-
-  function closeModal(resolved) {
-    setSelectedId(null);
-    if (resolved) reload();
-  }
-
-  const title = filter || (uncoveredFilter ? `Balance: ${uncoveredFilter}` : 'All');
-  const emptyMessage =
-    filter && uncoveredFilter
-      ? `No deposits match ${filter} with a ${uncoveredFilter} balance.`
-      : filter
-        ? `No deposits match ${filter}.`
-        : `No deposits have a ${uncoveredFilter} balance.`;
-
-  return (
-    <>
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
-      <TableSection title={title} loading={loading} fill>
-        <div className="flex flex-1 flex-col gap-3">
-          <Table
-            className="lg:flex-1"
-            columns={columns}
-            rows={deposits}
-            rowKey="deposit_id"
-            onRowClick={(row) => setSelectedId(row.deposit_id)}
-            emptyMessage={emptyMessage}
-          />
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-        </div>
-      </TableSection>
-
-      <DepositResolveModal
-        depositId={selectedId}
-        open={selectedId !== null}
-        onClose={() => closeModal(false)}
-        onResolved={() => closeModal(true)}
-      />
-    </>
-  );
-}
-
-export default function Deposits() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Filter state is DERIVED from the URL, not seeded into useState — pill
-  // and card clicks push a history entry via setSearchParams, so browser
-  // Back pops to the previous view (the summary), refresh keeps the
-  // current one, and the dashboard's deep-links land pre-filtered. The old
+  // clicks and "View all →" links push a history entry via setSearchParams,
+  // so browser Back pops to the previous view, refresh keeps the current
+  // one, and the dashboard's deep-links land pre-filtered. The old
   // read-once-on-mount idiom broke exactly the Back case.
   const filter = searchParams.get('status') || '';
   const uncoveredFilter = searchParams.get('uncovered') || '';
+  const [selectedId, setSelectedId] = useState(null);
 
   function setFilter(value) {
     setSearchParams((prev) => {
@@ -328,31 +150,171 @@ export default function Deposits() {
     });
   }
 
-  const showSummary = !filter && !uncoveredFilter;
+  // Bumped every time a deposit is resolved, so the grouped "All" sections
+  // (which each fetch once via their own deps) refetch and reflect the
+  // deposit that just moved out of Held — mirrors what `reload()` already
+  // does for the single-status paginated view below.
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const goToDeposit = (row) => setSelectedId(row.deposit_id);
+
+  // The grouped "All" sections are a status-by-status view (Held queue +
+  // terminal previews) — an active balance filter doesn't fit that shape, so
+  // it always drops to the single paginated table below, even while status
+  // is still 'All'. Computed here, above the fetch hooks, because it also
+  // GATES them: only the view actually on screen gets to spend requests.
+  const showAll = filter === '' && uncoveredFilter === '';
+
+  // ---- "All" grouped sections ----------------------------------------------
+  // Held is the operational queue (capped at 100, with a truncation guard);
+  // the three terminal states are 5-row previews that drill into their own
+  // filter. No summary cards, no charts — those belong to the Dashboard.
+  const heldSection = useSectionList(
+    () => listDeposits({ status: 'Held', page: 1, pageSize: 100 }),
+    [refreshKey],
+    { pageSize: 100, enabled: showAll }
+  );
+  const fullRefundPreview = useSectionList(
+    () => listDeposits({ status: 'Full Refund', page: 1, pageSize: 5 }),
+    [refreshKey],
+    { pageSize: 5, enabled: showAll }
+  );
+  const partialRefundPreview = useSectionList(
+    () => listDeposits({ status: 'Partial Refund', page: 1, pageSize: 5 }),
+    [refreshKey],
+    { pageSize: 5, enabled: showAll }
+  );
+  const forfeitedPreview = useSectionList(
+    () => listDeposits({ status: 'Forfeited', page: 1, pageSize: 5 }),
+    [refreshKey],
+    { pageSize: 5, enabled: showAll }
+  );
+  const terminalSections = [
+    { status: 'Full Refund', section: fullRefundPreview },
+    { status: 'Partial Refund', section: partialRefundPreview },
+    { status: 'Forfeited', section: forfeitedPreview },
+  ];
+
+  // ---- single-status full paginated view -----------------------------------
+  const fetchDeposits = useCallback(
+    ({ page, pageSize }) => listDeposits({ status: filter, uncovered: uncoveredFilter, page, pageSize }),
+    [filter, uncoveredFilter],
+  );
+  const {
+    rows: deposits,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    setPageSize,
+    reload,
+  } = usePaginatedList(
+    fetchDeposits,
+    { status: filter, uncovered: uncoveredFilter },
+    { pageSize: 20, persist: true, enabled: !showAll }
+  );
+
+  function closeModal(resolved) {
+    setSelectedId(null);
+    if (resolved) {
+      reload();
+      setRefreshKey((k) => k + 1);
+    }
+  }
+
+  const listTitle = filter || (uncoveredFilter ? `Balance: ${uncoveredFilter}` : 'All');
+  const listEmptyMessage =
+    filter && uncoveredFilter
+      ? `No deposits match ${filter} with a ${uncoveredFilter} balance.`
+      : filter
+        ? `No deposits match ${filter}.`
+        : `No deposits have a ${uncoveredFilter} balance.`;
 
   return (
-    <div className="flex flex-col gap-5 lg:min-h-full">
+    <div className="flex flex-col gap-5">
       <div>
         <h1 className="text-lg font-semibold text-gray-900">Deposits</h1>
-        <p className="mt-0.5 text-sm text-gray-500">Held liabilities awaiting refund, forfeiture, or partial resolution.</p>
+        <p className="mt-0.5 text-sm text-gray-500">The money record for every rental — what was collected, refunded, kept, and still owed.</p>
       </div>
 
-      <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
-
-      {/* Balance-owed is a table-only facet (the dashboard's "Outstanding
-          balances" deep-link) — it must never surface on the summary. */}
-      {!showSummary && (
+      <div className="flex flex-col gap-2">
+        <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
         <div>
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">Balance owed</p>
           <FilterPills options={UNCOVERED_FILTERS} value={uncoveredFilter} onChange={setUncoveredFilter} />
         </div>
+      </div>
+
+      {showAll ? (
+        // Collapsed on landing, one bar per section: four stacked tables was
+        // a wall of rows that buried the one queue the operator came for.
+        // gap-3, not gap-6 — closed bars are a list and want to read as one.
+        <div className="flex flex-col gap-3">
+          <TableSection
+            collapsible
+            title="Held"
+            tone={toneOf('Held')}
+            summary={SECTION_SUMMARY.Held}
+            count={heldSection.loading ? undefined : heldSection.total}
+            onViewAll={heldSection.total > heldSection.rows.length ? () => setFilter('Held') : undefined}
+            loading={heldSection.loading}
+            error={heldSection.error}
+            columns={columns}
+            rows={heldSection.rows}
+            rowKey="deposit_id"
+            onRowClick={goToDeposit}
+            emptyMessage="No deposits are currently Held."
+          />
+
+          {terminalSections.map(({ status, section }) => (
+            <TableSection
+              key={status}
+              collapsible
+              title={status}
+              tone={toneOf(status)}
+              summary={SECTION_SUMMARY[status]}
+              count={section.loading ? undefined : section.total}
+              loading={section.loading}
+              error={section.error}
+              onViewAll={section.total > 0 ? () => setFilter(status) : undefined}
+              columns={columns}
+              rows={section.rows}
+              rowKey="deposit_id"
+              onRowClick={goToDeposit}
+              emptyMessage={`No deposits are ${status} yet.`}
+            />
+          ))}
+        </div>
+      ) : (
+        <>
+          {loadError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {loadError}
+            </div>
+          )}
+          <TableSection title={listTitle} loading={loading}>
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={columns}
+                rows={deposits}
+                rowKey="deposit_id"
+                onRowClick={goToDeposit}
+                emptyMessage={listEmptyMessage}
+              />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </div>
+          </TableSection>
+        </>
       )}
 
-      {showSummary ? (
-        <DepositsSummary />
-      ) : (
-        <DepositsTable key={`${filter}|${uncoveredFilter}`} filter={filter} uncoveredFilter={uncoveredFilter} />
-      )}
+      <DepositResolveModal
+        depositId={selectedId}
+        open={selectedId !== null}
+        onClose={() => closeModal(false)}
+        onResolved={() => closeModal(true)}
+      />
     </div>
   );
 }

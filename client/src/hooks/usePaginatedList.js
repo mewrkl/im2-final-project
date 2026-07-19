@@ -48,7 +48,7 @@ import { DEFAULT_PAGE_SIZE, readRowsPerPage, writeRowsPerPage } from '../lib/row
 export function usePaginatedList(
   fetcher,
   filters = {},
-  { pageSize: initialPageSize = DEFAULT_PAGE_SIZE, persist = false } = {}
+  { pageSize: initialPageSize = DEFAULT_PAGE_SIZE, persist = false, enabled = true } = {}
 ) {
   const [page, setPage] = useState(1);
   // Lazy initializer: reads storage once on mount, not on every render.
@@ -105,9 +105,15 @@ export function usePaginatedList(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtersKey, page, pageSize]);
 
+  // `enabled: false` parks the hook without unmounting it — the list pages
+  // keep this call alive while their grouped "All" view is on screen, and a
+  // hook that fetched anyway would issue an UNFILTERED full-list query on
+  // every landing whose rows are never rendered. Flipping back to true
+  // refetches, because `reload`'s identity is already keyed to the filters.
+  // Defaults to true, so every other caller is unaffected.
   useEffect(() => {
-    reload();
-  }, [reload]);
+    if (enabled) reload();
+  }, [reload, enabled]);
 
   return { page, pageSize, total, rows, loading, error, setPage, setPageSize, reload };
 }

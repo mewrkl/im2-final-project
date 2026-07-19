@@ -258,4 +258,44 @@ describe('RentalSettle — dynamic step list', () => {
     const stepper = screen.getByRole('list');
     expect(within(stepper).getByText('Balance')).toBeInTheDocument();
   });
+
+  it('(f) a finished rental offers exactly one way back, not two', async () => {
+    // Both finished states render NothingOutstanding, which carries its own
+    // centred "Back to rental". The page header used to render its own
+    // "Back to Rental #N" alongside it: two controls, one destination, a
+    // screen apart — which reads as two different places to go.
+    const fullyRefunded = {
+      deposit_id: 1,
+      rental_id: 1,
+      customer_name: 'Ana Reyes',
+      rental_status: 'Returned',
+      amount: '15000.00',
+      status: 'Full Refund',
+      refund_amount: '15000.00',
+      collection_method: 'Cash',
+      refund_method: 'Cash',
+      resolved_at: '2026-07-14 11:00:00',
+      notes: null,
+      uncovered_amount: null,
+      uncovered_status: null,
+    };
+    rentalsApi.getRental.mockResolvedValue({ ...ALL_GOOD_ON_TIME, deposit: fullyRefunded });
+    depositsApi.getDeposit.mockResolvedValue(fullyRefunded);
+    renderSettle();
+
+    expect(await screen.findByText(/fully settled/i)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /back to rental/i })).toHaveLength(1);
+  });
+
+  it('(g) a step still in progress keeps the header link back to the rental', async () => {
+    // The other half of (f): the header link is suppressed only where
+    // NothingOutstanding already provides one. Mid-wizard it is the only
+    // navigation affordance — "Skip for now" is an action, not a way back.
+    rentalsApi.getRental.mockResolvedValue(ALL_GOOD_ON_TIME);
+    renderSettle();
+
+    await screen.findByText('Resolve the deposit');
+    const back = screen.getByRole('link', { name: /back to rental/i });
+    expect(back).toHaveAttribute('href', '/rentals/1');
+  });
 });

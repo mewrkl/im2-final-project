@@ -36,6 +36,16 @@ const UNIT_COSTS = {
   e2e: 2500,
   roundcost: 10.01,
   unpriced: 0,
+  // Void (ADR-0031) — one unit per case, same isolation rule as above.
+  voidmoney: 2500,
+  voidreassess: 2500,
+  voidgate: 2500,
+  voidtotalloss: 2500,
+  voidspawn: 2500,
+  voidsettled: 2500,
+  voidstaff: 2500,
+  voidtwice: 2500,
+  voidnoreason: 2500,
 };
 
 const createdMaintenanceIds = [];
@@ -659,5 +669,172 @@ describe('GET /api/damage', () => {
   it('unknown assessment id -> 404', async () => {
     const res = await agent.get('/api/damage/999999');
     expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /api/damage/:id/void', () => {
+  /** Files a Minor assessment on a fresh Damaged line and tracks it for cleanup. */
+  async function assessedLine(unitKey, extra = {}) {
+    const { rentalId, rentalItemId } = await freshReturnedLine(unitKey, 'Damaged');
+    const res = await agent
+      .post('/api/damage')
+      .send({ rental_item_id: rentalItemId, severity: 'Minor', description: 'scuffed body', ...extra });
+    expect(res.status).toBe(201);
+    createdAssessmentIds.push(res.body.assessment_id);
+    if (res.body.maintenance_id) createdMaintenanceIds.push(res.body.maintenance_id);
+    return { rentalId, rentalItemId, assessment: res.body };
+  }
+
+  it('the charge leaves the deposit arithmetic — the whole point of the feature', async () => {
+    // If this passes and nothing else does, the feature is still safe. If it
+    // FAILS, a voided charge is silently still being deducted from a refund.
+    const { rentalId, assessment } = await assessedLine('voidmoney');
+    const depositId = await depositIdFor(rentalId);
+
+    const before = await agent.get(`/api/deposits/${depositId}/suggestion`);
+    expect(before.status).toBe(200);
+    const chargeBefore = Number(before.body.damage_charges);
+    const refundBefore = Number(before.body.suggested_refund);
+    expect(chargeBefore).toBeGreaterThan(0);
+
+    const res = await agent
+      .post(`/api/damage/${assessment.assessment_id}/void`)
+      .send({ void_reason: 'Filed against the wrong line.' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('Voided');
+    expect(res.body.void_reason).toBe('Filed against the wrong line.');
+    expect(res.body.voided_by_name).toBe('Maria Santos');
+    // The original figures survive — voided, not erased.
+    expect(Number(res.body.charge_to_customer)).toBe(chargeBefore);
+
+    const after = await agent.get(`/api/deposits/${depositId}/suggestion`);
+    expect(Number(after.body.damage_charges)).toBe(0);
+    expect(Number(after.body.suggested_refund)).toBe(refundBefore + chargeBefore);
+  });
+
+  it('the line becomes assessable again — otherwise voiding is a dead end', async () => {
+    const { rentalItemId, assessment } = await assessedLine('voidreassess');
+
+    const blocked = await agent
+      .post('/api/damage')
+      .send({ rental_item_id: rentalItemId, severity: 'Moderate', description: 'second try' });
+    expect(blocked.status).toBe(409);
+
+    const voided = await agent
+      .post(`/api/damage/${assessment.assessment_id}/void`)
+      .send({ void_reason: 'Severity was wrong.' });
+    expect(voided.status).toBe(200);
+
+    const redo = await agent
+      .post('/api/damage')
+      .send({ rental_item_id: rentalItemId, severity: 'Moderate', description: 'corrected severity' });
+    expect(redo.status).toBe(201);
+    createdAssessmentIds.push(redo.body.assessment_id);
+    expect(redo.body.severity).toBe('Moderate');
+  });
+
+  it('a voided line re-blocks deposit resolution until it is re-assessed (ADR-0016)', async () => {
+    // The safety property that makes the void shippable: you cannot void your
+    // way into settling a deposit with an uncharged Damaged line.
+    const { rentalId, rentalItemId, assessment } = await assessedLine('voidgate');
+    const depositId = await depositIdFor(rentalId);
+
+    await agent.post(`/api/damage/${assessment.assessment_id}/void`).send({ void_reason: 'Wrong unit.' });
+
+    const blocked = await agent
+      .post(`/api/deposits/${depositId}/resolve`)
+      .send({ status: 'Full Refund', refund_method: 'Cash' });
+    expect(blocked.status).toBe(422);
+
+    const redo = await agent
+      .post('/api/damage')
+      .send({ rental_item_id: rentalItemId, severity: 'Minor', description: 'refiled' });
+    expect(redo.status).toBe(201);
+    createdAssessmentIds.push(redo.body.assessment_id);
+
+    const ok = await agent
+      .post(`/api/deposits/${depositId}/resolve`)
+      .send({ status: 'Partial Refund', refund_amount: '100.00', refund_method: 'Cash' });
+    expect(ok.status).toBe(200);
+  });
+
+  it('a Staff session cannot void -> 403, and the row stays Active', async () => {
+    const { assessment } = await assessedLine('voidstaff');
+    const res = await staff.post(`/api/damage/${assessment.assessment_id}/void`).send({ void_reason: 'not my call' });
+    expect(res.status).toBe(403);
+
+    const check = await agent.get(`/api/damage/${assessment.assessment_id}`);
+    expect(check.body.status).toBe('Active');
+  });
+
+  it('no reason -> 422, and the row stays Active', async () => {
+    const { assessment } = await assessedLine('voidnoreason');
+    const res = await agent.post(`/api/damage/${assessment.assessment_id}/void`).send({});
+    expect(res.status).toBe(422);
+    expect(res.body.error).toMatch(/void_reason/);
+
+    const check = await agent.get(`/api/damage/${assessment.assessment_id}`);
+    expect(check.body.status).toBe('Active');
+  });
+
+  it('voiding twice -> 409', async () => {
+    const { assessment } = await assessedLine('voidtwice');
+    const first = await agent.post(`/api/damage/${assessment.assessment_id}/void`).send({ void_reason: 'once' });
+    expect(first.status).toBe(200);
+    const second = await agent.post(`/api/damage/${assessment.assessment_id}/void`).send({ void_reason: 'twice' });
+    expect(second.status).toBe(409);
+    expect(second.body.error).toMatch(/already been voided/i);
+  });
+
+  it('a settled deposit closes the window -> 409', async () => {
+    const { rentalId, assessment } = await assessedLine('voidsettled');
+    const depositId = await depositIdFor(rentalId);
+    const resolved = await agent
+      .post(`/api/deposits/${depositId}/resolve`)
+      .send({ status: 'Partial Refund', refund_amount: '100.00', refund_method: 'Cash' });
+    expect(resolved.status).toBe(200);
+
+    const res = await agent.post(`/api/damage/${assessment.assessment_id}/void`).send({ void_reason: 'too late' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/already settled/i);
+  });
+
+  it('a total-loss assessment cannot be voided -> 409 (it retired the unit)', async () => {
+    const { rentalItemId } = await freshReturnedLine('voidtotalloss', 'Damaged');
+    const created = await agent
+      .post('/api/damage')
+      .send({ rental_item_id: rentalItemId, severity: 'Total Loss', description: 'beyond repair' });
+    expect(created.status).toBe(201);
+    createdAssessmentIds.push(created.body.assessment_id);
+    expect(await unitAvailability(UNIT_IDS.voidtotalloss)).toBe('Retired');
+
+    const res = await agent.post(`/api/damage/${created.body.assessment_id}/void`).send({ void_reason: 'mistake' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/retire/i);
+    // The refusal is the point: the unit must not be left dead with nothing on file.
+    expect(await unitAvailability(UNIT_IDS.voidtotalloss)).toBe('Retired');
+  });
+
+  it('an open spawned maintenance log blocks the void -> 409, naming the log', async () => {
+    const { assessment } = await assessedLine('voidspawn', { spawnMaintenance: true });
+    expect(assessment.maintenance_id).toBeTruthy();
+
+    const blocked = await agent
+      .post(`/api/damage/${assessment.assessment_id}/void`)
+      .send({ void_reason: 'wrong call' });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toContain(`#${assessment.maintenance_id}`);
+
+    // Cancelling the log through its own path (which demands a reason and
+    // writes an event) then unblocks the void — the ordering the 409 asks for.
+    const cancelled = await agent
+      .patch(`/api/maintenance/${assessment.maintenance_id}/status`)
+      .send({ status: 'Cancelled', note: 'assessment is being withdrawn' });
+    expect(cancelled.status).toBe(200);
+
+    const res = await agent
+      .post(`/api/damage/${assessment.assessment_id}/void`)
+      .send({ void_reason: 'wrong call, log cancelled first' });
+    expect(res.status).toBe(200);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { createDamage, getDamage } from '../api/damage.js';
+import { createDamage, getDamage, voidDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatMoney, formatDate } from '../lib/format.js';
@@ -59,7 +59,7 @@ function roundMoney(n) {
  * (not `onClose`): the modal wrapper maps it to closing the dialog, the
  * settle page maps it to "Skip for now".
  */
-export default function DamageBody({ open, onCancel, onCreated, line, assessmentId, cancelLabel }) {
+export default function DamageBody({ open, onCancel, onCreated, onVoided, line, assessmentId, cancelLabel }) {
   const viewMode = assessmentId != null;
   // A Lost line's severity must be Total Loss — the server 422s otherwise
   // (damage.service.js) — so the field is forced rather than offering a
@@ -77,6 +77,36 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
   const isPriced = replacementCost > 0;
 
   const [detail, setDetail] = useState(null);
+  // Withdrawing is admin-only and irreversible in its own right (there is no
+  // un-void), so it sits behind a confirm pane with a required reason —
+  // the same shape the penalty waiver uses.
+  const [voidConfirming, setVoidConfirming] = useState(false);
+  const [voidReason, setVoidReason] = useState('');
+  const [voiding, setVoiding] = useState(false);
+  const [voidError, setVoidError] = useState('');
+
+  async function doVoid() {
+    if (!voidReason.trim()) {
+      setVoidError('Give a reason for withdrawing this assessment.');
+      return;
+    }
+    setVoidError('');
+    setVoiding(true);
+    try {
+      const row = await voidDamage(assessmentId, { void_reason: voidReason.trim() });
+      // Show the withdrawn state in place rather than closing: the point is
+      // that the record survives, so the user should see it survive.
+      setDetail(row);
+      setVoidConfirming(false);
+      onVoided?.(row);
+    } catch (err) {
+      // The server owns the three refusals (settled deposit, total loss, open
+      // spawned log). Surface its wording verbatim instead of guessing.
+      setVoidError(err instanceof ApiError ? err.message : 'Could not withdraw this assessment. Please try again.');
+    } finally {
+      setVoiding(false);
+    }
+  }
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
 
@@ -92,6 +122,9 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
 
     setFormError('');
     setForm(isLostLine ? { ...EMPTY_FORM, severity: 'Total Loss' } : EMPTY_FORM);
+    setVoidConfirming(false);
+    setVoidReason('');
+    setVoidError('');
 
     if (!viewMode) return undefined;
 
@@ -203,6 +236,17 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
             <Detail label="Assessed by">{detail.assessed_by_name}</Detail>
             <Detail label="Assessed at">{formatDate(detail.assessed_at)}</Detail>
             <Detail label="Description">{detail.description}</Detail>
+            {detail.status === 'Voided' && (
+              <div className="sm:col-span-2 rounded-md bg-amber-50 px-3 py-2 ring-1 ring-inset ring-amber-600/20">
+                <p className="text-xs font-medium uppercase tracking-wide text-amber-700">
+                  Withdrawn — this charge no longer applies
+                </p>
+                <p className="mt-0.5 text-sm text-gray-900">{detail.void_reason}</p>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  {detail.voided_by_name} · {formatDate(detail.voided_at)}
+                </p>
+              </div>
+            )}
             {detail.maintenance_id && (
               <Detail label="Maintenance log">
                 {/* ?log= opens THIS log. It used to be ?inventory=, which
@@ -219,11 +263,54 @@ export default function DamageBody({ open, onCancel, onCreated, line, assessment
               </Detail>
             )}
           </dl>
-          <div className="flex justify-end border-t border-gray-100 pt-4">
-            <Button variant="secondary" onClick={onCancel}>
-              Close
-            </Button>
-          </div>
+          {voidError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {voidError}
+            </div>
+          )}
+
+          {voidConfirming ? (
+            <div className="flex flex-col gap-4 border-t border-gray-100 pt-4">
+              <h3 className="text-sm font-semibold text-gray-900">Withdraw this assessment</h3>
+              <p className="text-sm text-gray-600">
+                The {formatMoney(detail.charge_to_customer)} charge stops counting against the deposit. The record is
+                kept and marked withdrawn — it is not deleted. The line can then be assessed again.
+              </p>
+              <Field label="Reason" required>
+                <TextArea
+                  maxLength={500}
+                  placeholder="Why is this assessment being withdrawn? e.g. filed against the wrong line"
+                  value={voidReason}
+                  onChange={(e) => setVoidReason(e.target.value)}
+                />
+              </Field>
+              <div className="flex justify-end gap-3">
+                <Button variant="secondary" onClick={() => setVoidConfirming(false)} disabled={voiding}>
+                  Back
+                </Button>
+                <Button variant="danger" loading={voiding} onClick={doVoid}>
+                  Withdraw assessment
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-between gap-3 border-t border-gray-100 pt-4">
+              {/* Admin-only, and only while the row still stands. The server
+                  refuses a settled deposit, a total loss, and an open spawned
+                  log; those 409s surface above rather than being predicted
+                  here, so the UI never disagrees with the real rules. */}
+              {isAdmin && detail.status === 'Active' ? (
+                <Button variant="secondary" onClick={() => setVoidConfirming(true)}>
+                  Withdraw assessment
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="secondary" onClick={onCancel}>
+                Close
+              </Button>
+            </div>
+          )}
         </div>
       )
     )

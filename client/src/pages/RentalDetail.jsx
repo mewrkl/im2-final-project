@@ -103,7 +103,11 @@ export default function RentalDetail() {
     );
     const next = {};
     eligible.forEach((item, index) => {
-      next[item.rental_item_id] = rows[index][0] ?? null;
+      // The ACTIVE one, not merely the newest: a line whose only assessment
+      // was voided is unpriced again, and the server already treats it that
+      // way (it re-blocks deposit resolution). Taking [0] here would show a
+      // withdrawn charge as if it still stood.
+      next[item.rental_item_id] = rows[index].find((row) => row.status === 'Active') ?? null;
     });
     setAssessments(next);
   }, []);
@@ -550,6 +554,10 @@ export default function RentalDetail() {
             setDamageTarget(null);
             load();
           }}
+          // Stay open on a void — the panel now shows the withdrawn record,
+          // which is the confirmation. Reload behind it so the line's Damage
+          // cell offers "Record damage" again.
+          onVoided={load}
         />
       )}
     </div>

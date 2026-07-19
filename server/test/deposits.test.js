@@ -337,7 +337,8 @@ describe('POST /api/deposits/:id/resolve', () => {
 
     it('once the penalty is Waived the deposit resolves, and the waived penalty is not deducted', async () => {
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (8, 2, 150.00, 'Waived')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolved_by, resolved_at, waive_reason)
+         VALUES (8, 2, 150.00, 'Waived', 1, NOW(), 'fixture: written off')`
       );
       try {
         // The whole point of the ordering: a waived penalty leaves the refund
@@ -354,8 +355,8 @@ describe('POST /api/deposits/:id/resolve', () => {
 
     it('a penalty Resolved by Separate Payment also unblocks, and is not deducted either', async () => {
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
-         VALUES (8, 2, 150.00, 'Resolved', 'Separate Payment')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
+         VALUES (8, 2, 150.00, 'Resolved', 'Separate Payment', 2, NOW())`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
@@ -605,8 +606,8 @@ describe('POST /api/deposits/:id/resolve', () => {
     // honoured, not about the gate, which has its own tests above.
     it('Full Refund while charges stand -> 422, naming both figures; row still Held', async () => {
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
-         VALUES (8, 3, 150.00, 'Resolved', 'Deposit Deduction')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
+         VALUES (8, 3, 150.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
@@ -624,8 +625,8 @@ describe('POST /api/deposits/:id/resolve', () => {
       // 20 x 150 = 3,000 penalty against a 13,000 deposit is still covered, so
       // push the charge past it: 16,000 owed - 13,000 kept = 3,000 uncovered.
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
-         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
+         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
@@ -644,8 +645,8 @@ describe('POST /api/deposits/:id/resolve', () => {
       // deposit is applied and the customer owes 4,000 — not the 3,000 the
       // suggestion assumed. The stored figure must follow the real refund.
       const [result] = await pool.query(
-        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method)
-         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction')`
+        `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
+         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
       );
       try {
         const res = await agent

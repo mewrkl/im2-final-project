@@ -229,14 +229,36 @@ CREATE TABLE Damage_Assessments (
   repair_cost        DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   charge_to_customer DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   assessed_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- A mis-filed assessment used to be permanent: the row could not be deleted
+  -- (the FK below is RESTRICT, on purpose) and there was no lifecycle column,
+  -- so a wrong severity or a wrong cost stood forever. 'Voided' supersedes a
+  -- row without erasing it. Terminal — there is no un-void (ADR-0031).
+  status             ENUM('Active','Voided') NOT NULL DEFAULT 'Active',
+  void_reason        VARCHAR(500)  NULL,
+  voided_by          INT           NULL,   -- Staff_Users.staff_id, from the session
+  voided_at          DATETIME      NULL,
   CONSTRAINT fk_damage_item FOREIGN KEY (rental_item_id)
       REFERENCES Rental_Items (rental_item_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record (repair_cost / charge_to_customer)
   CONSTRAINT fk_damage_staff FOREIGN KEY (assessed_by)
       REFERENCES Staff_Users (staff_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,
+  -- No referential action on voided_by, same MySQL restriction as
+  -- Late_Penalties.resolved_by: a column read by a CHECK cannot carry one
+  -- (errno 3823). The default still refuses to delete a staff account that
+  -- voided something.
+  CONSTRAINT fk_damage_voider FOREIGN KEY (voided_by)
+      REFERENCES Staff_Users (staff_id),
   CONSTRAINT chk_damage_repair CHECK (repair_cost >= 0),
-  CONSTRAINT chk_damage_charge CHECK (charge_to_customer >= 0)
+  CONSTRAINT chk_damage_charge CHECK (charge_to_customer >= 0),
+  -- A void always says who and why; an active row carries none of it.
+  -- CHAR_LENGTH(TRIM(...)) for the same reason as Late_Penalties' waiver
+  -- reason: '' satisfies IS NOT NULL and would leave a blank justification.
+  CONSTRAINT chk_damage_void_fields CHECK (
+    (status = 'Active' AND void_reason IS NULL AND voided_by IS NULL AND voided_at IS NULL) OR
+    (status = 'Voided' AND void_reason IS NOT NULL AND CHAR_LENGTH(TRIM(void_reason)) > 0
+                       AND voided_by IS NOT NULL AND voided_at IS NOT NULL)
+  )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
@@ -347,14 +369,47 @@ CREATE TABLE Late_Penalties (
   payment_method     ENUM('Cash','GCash') NULL,   -- set only when resolution_method = 'Separate Payment'
   reference_no       VARCHAR(50)   NULL,          -- payment reference for that payment; required server-side when payment_method = 'GCash'
   assessed_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- Who decided this penalty, and when. Set for BOTH outcomes, NULL while
+  -- Pending. Parallels Damage_Assessments.assessed_by: deciding a penalty
+  -- moves real money, so it should not be anonymous. Always taken from the
+  -- session, never from the request body.
+  resolved_by        INT           NULL,   -- Staff_Users.staff_id
+  resolved_at        DATETIME      NULL,
+  -- Why the penalty was written off. Required on 'Waived' and forbidden
+  -- otherwise, the same conditional shape resolution_method has for 'Resolved'.
+  -- A waiver is the one outcome that collects nothing, so it carries a reason.
+  waive_reason       VARCHAR(500)  NULL,
   CONSTRAINT fk_penalty_rental FOREIGN KEY (rental_id)
       REFERENCES Rentals (rental_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,   -- protect financial record
+  -- No ON DELETE/ON UPDATE clause here, unlike the other staff FKs: MySQL
+  -- rejects a referential action on any column a CHECK constraint reads
+  -- (errno 3823), and chk_penalty_resolution_stamp reads resolved_by. The
+  -- omitted actions cost nothing — the default still refuses to delete a staff
+  -- account that has decided a penalty, and staff_id is an AUTO_INCREMENT key
+  -- that is never updated, so the CASCADE had nothing to cascade.
+  CONSTRAINT fk_penalty_resolver FOREIGN KEY (resolved_by)
+      REFERENCES Staff_Users (staff_id),
   CONSTRAINT uq_penalty_rental  UNIQUE (rental_id),  -- 1:1 with rental (parallels Deposits)
   -- >= 1: a penalty row only exists for a genuinely late return, so
   -- penalty_amount is guaranteed > 0 whenever the rate is > 0.
   CONSTRAINT chk_penalty_days   CHECK (days_overdue >= 1),
-  CONSTRAINT chk_penalty_rate   CHECK (daily_penalty_rate >= 0)
+  CONSTRAINT chk_penalty_rate   CHECK (daily_penalty_rate >= 0),
+  -- Attribution is not optional: a decided penalty always names its decider,
+  -- an undecided one never does. Makes "who waived this?" unanswerable-by-NULL
+  -- impossible rather than merely discouraged.
+  CONSTRAINT chk_penalty_resolution_stamp CHECK (
+    (status =  'Pending' AND resolved_by IS NULL     AND resolved_at IS NULL) OR
+    (status <> 'Pending' AND resolved_by IS NOT NULL AND resolved_at IS NOT NULL)
+  ),
+  -- TRIM/CHAR_LENGTH, not just IS NOT NULL: '' is NOT NULL, so a
+  -- presence-only check would accept an attributed but unexplained waiver —
+  -- exactly the gap this constraint exists to close. Both functions are
+  -- deterministic, so this stays a legal CHECK (no errno 3814 risk).
+  CONSTRAINT chk_penalty_waive_reason CHECK (
+    (status =  'Waived' AND waive_reason IS NOT NULL AND CHAR_LENGTH(TRIM(waive_reason)) > 0) OR
+    (status <> 'Waived' AND waive_reason IS NULL)
+  )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------

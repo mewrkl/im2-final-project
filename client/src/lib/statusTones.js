@@ -61,7 +61,6 @@ export const STATUS_TONE = {
   Resolved: 'good',
   Good: 'good',
   Paid: 'good',
-  completed: 'good', // rentalSettlement query key
 
   // operational — ordinary states of business, nothing to act on.
   // Rented Out / Scheduled / Partial Refund deliberately moved here from
@@ -91,6 +90,11 @@ export const STATUS_TONE = {
   // Derived rental-row settlement label (lib/settlement.js)
   Unsettled: 'attention',
   unsettled: 'attention', // rentalSettlement query key
+  // Balance owed deliberately moved here from red: a receivable awaiting
+  // collection is money attention, not an emergency — red stays reserved
+  // for gear still in the wrong hands (Overdue) and losses.
+  'Balance owed': 'attention',
+  balance_owed: 'attention', // rentalSettlement query key
 
   // urgent — money being lost or a customer in the wrong
   Overdue: 'urgent',
@@ -98,8 +102,6 @@ export const STATUS_TONE = {
   Severe: 'urgent',
   'Total Loss': 'urgent',
   Lost: 'urgent',
-  'Balance owed': 'urgent',
-  balance_owed: 'urgent', // rentalSettlement query key
 
   // closed — terminal states that are not failures.
   // Retired deliberately moved here from red: a retired unit is
@@ -109,6 +111,10 @@ export const STATUS_TONE = {
   Retired: 'closed',
   Inactive: 'closed',
   'Written Off': 'closed',
+  // A fully settled rental is a closed ledger line, not a health signal —
+  // its card and count sit neutral. (The capital 'Completed' maintenance
+  // stage above keeps green until the cross-page sweep rules on it.)
+  completed: 'closed', // rentalSettlement query key
 };
 
 // The four mid-pipeline maintenance stages are all honest "attention",

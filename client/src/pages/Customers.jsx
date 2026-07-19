@@ -1,10 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { getCustomersSummary, listCustomers, setCustomerActive } from '../api/customers.js';
+import { listCustomers, setCustomerActive } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSummary } from '../hooks/useSummary.js';
+import { useSectionList } from '../hooks/useSectionList.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -15,10 +14,8 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import TextInput from '../components/form/TextInput.jsx';
-import ListSummary from '../components/ListSummary.jsx';
-import TrendTile from '../components/charts/TrendTile.jsx';
-import { toneOf } from '../lib/statusTones.js';
 import { COL } from '../lib/tableWidths.js';
+import { toneOf } from '../lib/statusTones.js';
 
 // Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
 const ACTIVE_FILTERS = [
@@ -27,55 +24,14 @@ const ACTIVE_FILTERS = [
   { value: 'inactive', label: 'Inactive' },
 ];
 
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// Builds the trailing 6 calendar months' 'YYYY-MM' keys ending at the local
-// current month — integer month/year math only, never a Date object mutated
-// across the boundary (mirrors Dashboard.jsx's localIsoDaysAgo rationale:
-// stay on the LOCAL calendar the DB server's CURDATE() also uses, never UTC).
-function lastSixMonthKeys() {
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth(); // 0-11
-  const keys = [];
-  for (let i = 5; i >= 0; i--) {
-    let month = currentMonth - i;
-    let year = currentYear;
-    while (month < 0) {
-      month += 12;
-      year -= 1;
-    }
-    keys.push(`${year}-${String(month + 1).padStart(2, '0')}`);
-  }
-  return keys;
-}
-
-function shortMonthLabel(key) {
-  const month = Number(String(key).slice(5, 7));
-  return MONTH_NAMES[month - 1] ?? key;
-}
-
-// The server only returns months that actually had a new customer
-// (db/customers.js's newPerMonth) — fills the other months in with zero so
-// the bar chart shows a real 6-month axis instead of a sparse one (same
-// rationale as Dashboard's fillLast30Days).
-function fillLastSixMonths(rows) {
-  const byMonth = new Map((rows ?? []).map((row) => [row.month, Number(row.count)]));
-  return lastSixMonthKeys().map((month) => ({ month, count: byMonth.get(month) ?? 0 }));
-}
-
-function NewCustomersTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  const value = payload[0].value;
-  return (
-    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
-      <p className="font-medium text-gray-900">{shortMonthLabel(label)}</p>
-      <p className="text-gray-600">
-        <span className="font-semibold text-gray-900">{value}</span> new customer{value === 1 ? '' : 's'}
-      </p>
-    </div>
-  );
-}
+// The closed bars carry these one-liners so the collapsed landing reads as
+// an index of the page rather than two bare words. Static by design: they
+// say what the section MEANS, which the count beside them can't, and they
+// need no extra request to stay true.
+const SECTION_SUMMARY = {
+  Active: 'Eligible to rent — can be booked into a new rental today',
+  Inactive: 'Deactivated — blocked from new rentals until reactivated',
+};
 
 function formatGovId(row) {
   if (!row.gov_id_type || !row.gov_id_last4) {
@@ -142,170 +98,26 @@ function buildColumns({ openEditModal, requestToggle }) {
   ];
 }
 
-// The "All customers" state: one viewport-filling bento, never a table
-// (instructor pattern — the table only renders once a filter or search is
-// active). Mounted only while showSummary is true, so the summary fetch
-// and the list fetch never run for a view that isn't showing.
-//
-// 4-column 'fill-chart-last' bento: a row of cards with Total as the hero
-// metric (an info tile, not a status — no accent dot), then the 6-month
-// trend absorbs the rest of the viewport.
-const SUMMARY_SKELETON = [
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'chart', colSpan: 4 },
-];
-
-function CustomersSummary({ refreshKey }) {
-  const { data, loading, error } = useSummary(getCustomersSummary, [refreshKey]);
-
-  const chartData = fillLastSixMonths(data?.new_per_month);
-  const hasNewCustomers = chartData.some((row) => row.count > 0);
-  const sixMonthTotal = chartData.reduce((sum, row) => sum + row.count, 0);
-
-  const tiles = data
-    ? [
-        // Info tiles (Total, New this month): not filterable views, so no
-        // `to` — SummaryCard renders a plain div instead of a Link.
-        { key: 'total', card: { label: 'Total customers', count: data.total, size: 'hero' } },
-        {
-          key: 'active',
-          card: {
-            label: 'Active',
-            count: data.active,
-            tone: data.active === 0 ? 'muted' : 'default',
-            accent: toneOf('Active'),
-            to: '/customers?active=active',
-          },
-        },
-        {
-          key: 'inactive',
-          card: {
-            label: 'Inactive',
-            count: data.inactive,
-            tone: data.inactive === 0 ? 'muted' : 'default',
-            accent: toneOf('Inactive'),
-            to: '/customers?active=inactive',
-          },
-        },
-        { key: 'new_this_month', card: { label: 'New this month', count: data.new_this_month } },
-        {
-          key: 'trend',
-          colSpan: 4,
-          content: (
-            <TrendTile label="New customers — last 6 months" total={sixMonthTotal} subLabel="joined">
-              {hasNewCustomers ? (
-                <ResponsiveContainer width="100%" height="100%" minHeight={180}>
-                  <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                    <XAxis
-                      dataKey="month"
-                      tickLine={false}
-                      axisLine={{ stroke: '#e2e8f0' }}
-                      tick={{ fontSize: 11, fill: '#64748b' }}
-                      tickFormatter={shortMonthLabel}
-                    />
-                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} tick={{ fontSize: 11, fill: '#64748b' }} />
-                    <Tooltip content={<NewCustomersTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <p className="py-8 text-center text-sm text-gray-500">No new customers in the last 6 months.</p>
-              )}
-            </TrendTile>
-          ),
-        },
-      ]
-    : [];
-
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      columns={4}
-      layout="fill-chart-last"
-      tiles={tiles}
-      skeleton={SUMMARY_SKELETON}
-    />
-  );
-}
-
-// The filtered/searched view: one full paginated table. `key`'d by the
-// parent on active+search+refreshKey, so a filter change or a post-save
-// bump both remount this component and trigger a fresh fetch — the same
-// `key={filter}` idiom Penalties.jsx uses, extended with the refresh signal
-// a create/edit/toggle needs to reach a table that isn't the one that
-// triggered it (e.g. saving from the summary view's Add-customer button).
-function CustomersTable({ active, search, openEditModal, requestToggle }) {
-  const navigate = useNavigate();
-  const isActiveParam = active === '' ? undefined : active === 'active';
-  const columns = buildColumns({ openEditModal, requestToggle });
-
-  const fetchCustomers = useCallback(
-    ({ page, pageSize }) => listCustomers(search, { isActive: isActiveParam, page, pageSize }),
-    [search, isActiveParam]
-  );
-  const {
-    rows: customers,
-    total,
-    page,
-    pageSize,
-    loading,
-    error: loadError,
-    setPage,
-    setPageSize,
-  } = usePaginatedList(fetchCustomers, { search, isActive: isActiveParam }, { persist: true });
-
-  const title = active === 'active' ? 'Active' : active === 'inactive' ? 'Inactive' : 'All results';
-
-  return (
-    <>
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
-      <TableSection title={title} loading={loading} fill>
-        <div className="flex flex-1 flex-col gap-3">
-          <Table
-            className="lg:flex-1"
-            columns={columns}
-            rows={customers}
-            rowKey="customer_id"
-            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
-            emptyMessage={search ? 'No customers match your search.' : 'No customers registered yet.'}
-          />
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-        </div>
-      </TableSection>
-    </>
-  );
-}
-
 export default function Customers() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Active/inactive filter is URL-derived (pill/card clicks push a history
-  // entry, so browser Back pops to the previous view).
+  // Active/inactive filter is URL-derived (pill clicks and "View all →"
+  // links push a history entry, so browser Back pops to the previous view).
   const active = ['active', 'inactive'].includes(searchParams.get('active')) ? searchParams.get('active') : '';
   // Search is also URL-derived for the deep-link/refresh cases, but the
   // input itself keeps local state for responsive typing; the debounced
   // write below uses `replace: true` so every keystroke doesn't spam the
-  // history stack the way a pill/card click's `push` is meant to.
+  // history stack the way a pill click's `push` is meant to.
   const search = searchParams.get('search') || '';
   const [searchInput, setSearchInput] = useState(search);
   const debounceRef = useRef(null);
+  const isActiveParam = active === '' ? undefined : active === 'active';
 
-  const showSummary = !active && !search;
-
-  // Bumped after a create/edit/activate-toggle so both the summary (its
-  // counts) and whichever table is currently mounted (its rows) refetch —
-  // the modals live here, not inside CustomersTable, precisely because a
-  // save can happen from the summary view (Add customer) where no table is
-  // mounted to reload itself.
+  // Bumped after a create/edit/activate-toggle so both the grouped sections
+  // and whichever table is mounted refetch — the modals live here, not
+  // inside a table component, precisely because a save can happen from the
+  // grouped view (Add customer) where no single table owns the rows.
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
@@ -384,8 +196,54 @@ export default function Customers() {
     setConfirmTarget(row);
   }
 
+  const columns = buildColumns({ openEditModal, requestToggle });
+  const goToCustomer = (row) => navigate(`/customers/${row.customer_id}`);
+
+  // Computed above the fetch hooks because it also GATES them: only the view
+  // actually on screen gets to spend requests. A search narrows the grouped
+  // sections rather than collapsing the page, so only `?active=` flips this.
+  const showAll = active === '';
+
+  // ---- "All" grouped sections ----------------------------------------------
+  // Same preview→drill model as the other list pages: a 5-row preview per
+  // section, each with its own "View all →" that flips the Active/Inactive
+  // pill to the full paginated table below. A search narrows BOTH sections
+  // rather than collapsing the page to one flat table.
+  const activeSection = useSectionList(
+    () => listCustomers(search, { isActive: true, page: 1, pageSize: 5 }),
+    [search, refreshKey],
+    { pageSize: 5, enabled: showAll }
+  );
+  const inactiveSection = useSectionList(
+    () => listCustomers(search, { isActive: false, page: 1, pageSize: 5 }),
+    [search, refreshKey],
+    { pageSize: 5, enabled: showAll }
+  );
+
+  // ---- single-facet full paginated view -------------------------------------
+  const fetchCustomers = useCallback(
+    ({ page, pageSize }) => listCustomers(search, { isActive: isActiveParam, page, pageSize }),
+    [search, isActiveParam]
+  );
+  const {
+    rows: customers,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    setPageSize,
+  } = usePaginatedList(
+    fetchCustomers,
+    { search, isActive: isActiveParam, refreshKey },
+    { persist: true, enabled: !showAll }
+  );
+
+  const listTitle = active === 'active' ? 'Active' : 'Inactive';
+
   return (
-    <div className="flex flex-col gap-5 lg:min-h-full">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold text-gray-900">Customers</h1>
@@ -411,16 +269,61 @@ export default function Customers() {
         </div>
       </div>
 
-      {showSummary ? (
-        <CustomersSummary refreshKey={refreshKey} />
+      {showAll ? (
+        // Collapsed on landing, one bar per section — gap-3, not gap-6:
+        // closed bars are a list and want to read as one.
+        <div className="flex flex-col gap-3">
+          <TableSection
+            collapsible
+            title="Active"
+            tone={toneOf('Active')}
+            summary={SECTION_SUMMARY.Active}
+            count={activeSection.loading ? undefined : activeSection.total}
+            onViewAll={activeSection.total > activeSection.rows.length ? () => setActiveFilter('active') : undefined}
+            loading={activeSection.loading}
+            error={activeSection.error}
+            columns={columns}
+            rows={activeSection.rows}
+            rowKey="customer_id"
+            onRowClick={goToCustomer}
+            emptyMessage="No active customers match this filter."
+          />
+          <TableSection
+            collapsible
+            title="Inactive"
+            tone={toneOf('Inactive')}
+            summary={SECTION_SUMMARY.Inactive}
+            count={inactiveSection.loading ? undefined : inactiveSection.total}
+            onViewAll={inactiveSection.total > inactiveSection.rows.length ? () => setActiveFilter('inactive') : undefined}
+            loading={inactiveSection.loading}
+            error={inactiveSection.error}
+            columns={columns}
+            rows={inactiveSection.rows}
+            rowKey="customer_id"
+            onRowClick={goToCustomer}
+            emptyMessage="No inactive customers match this filter."
+          />
+        </div>
       ) : (
-        <CustomersTable
-          key={`${active}|${search}|${refreshKey}`}
-          active={active}
-          search={search}
-          openEditModal={openEditModal}
-          requestToggle={requestToggle}
-        />
+        <>
+          {loadError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {loadError}
+            </div>
+          )}
+          <TableSection title={listTitle} count={loading ? undefined : total} loading={loading}>
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={columns}
+                rows={customers}
+                rowKey="customer_id"
+                onRowClick={goToCustomer}
+                emptyMessage={search ? 'No customers match your search.' : 'No customers registered yet.'}
+              />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </div>
+          </TableSection>
+        </>
       )}
 
       <CustomerFormModal

@@ -75,13 +75,17 @@ export async function overdue({ page, pageSize, search } = {}) {
 }
 
 /**
- * The summary/overview payload for the Rentals page's "All" state. Flips
- * first (ADR-0009 — the Overdue card must count exactly what the Overdue
- * table would show), then aggregates. Settlement card counts reuse
- * count(pool, { settlement }) — byte-identical to the filtered tables'
- * totals — while the money figures come from one settlementTotals query.
- * by_status zero-fills from ENUMS.rentalStatus in enum order; every query
- * separately awaited (ADR-0010); money stays DECIMAL strings.
+ * The summary/overview payload for the Rentals page's Overview state (and
+ * the tab counts every table view shows). Flips first (ADR-0009 — the
+ * Overdue card must count exactly what the Overdue table would show), then
+ * aggregates. Settlement counts reuse count(pool, { settlement }) —
+ * byte-identical to the filtered tables' totals — while the money figures
+ * come from one settlementTotals query. `unsettled` is the superset
+ * (deposit Held OR balance Outstanding — see db/rentals.js
+ * SETTLEMENT_CONDITIONS), so its count ⊇ balance_owed's and
+ * Active + Overdue + unsettled + completed = all rentals. by_status
+ * zero-fills from ENUMS.rentalStatus in enum order; every query separately
+ * awaited (ADR-0010); money stays DECIMAL strings.
  */
 export async function summary() {
   await rentalsDb.markOverdue(pool);
@@ -92,7 +96,7 @@ export async function summary() {
   const completedCount = await rentalsDb.count(pool, { settlement: 'completed' });
   const totals = await rentalsDb.settlementTotals(pool);
   const maxDays = await rentalsDb.maxDaysOverdue(pool);
-  const started = await rentalsDb.startedPerDay30(pool);
+  const completedMonth = await rentalsDb.completedThisMonth(pool);
 
   const byStatus = new Map(statusRows.map((row) => [row.status, row]));
   return {
@@ -103,10 +107,9 @@ export async function summary() {
     settlement: [
       { key: 'unsettled', count: unsettledCount, held_total: totals.held_total },
       { key: 'balance_owed', count: balanceOwedCount, outstanding_total: totals.outstanding_total },
-      { key: 'completed', count: completedCount },
+      { key: 'completed', count: completedCount, this_month: completedMonth },
     ],
     max_days_overdue: maxDays,
-    started_30d: started,
   };
 }
 

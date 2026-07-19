@@ -74,12 +74,25 @@ function escapeLikePrefix(term) {
 //
 // A Returned rental (the only closed state — ADR-0023 removed
 // Reserved/Cancelled, and deposits.service.js's RESOLVABLE_RENTAL_STATUSES
-// matches) is exactly one of: `unsettled` (its deposit is still Held),
-// `balance_owed` (the deposit was resolved but left an Outstanding
-// shortfall), or `completed` (neither). The three can't overlap: a Held
-// deposit's uncovered_status is structurally NULL
-// (`chk_deposit_uncovered_pair` — the pair is only written at resolution),
-// so unsettled ∩ balance_owed is empty by schema, not by luck.
+// matches) is `unsettled` until its money story fully closes: either the
+// deposit is still Held (never resolved) or it was resolved with an
+// Outstanding shortfall. That second subset is `balance_owed` — an
+// ESCALATION of unsettled, not a sibling — so unsettled ⊇ balance_owed,
+// and `completed` is everything else. Active + Overdue + unsettled +
+// completed therefore partitions ALL rentals.
+//
+// That partition is a property of THESE PREDICATES, not of any screen: the
+// Rentals page now also lists `balance_owed` as its own bar, so its
+// sections deliberately double-count and must never be summed. Read the
+// partition claim as "these four slices cover every rental exactly once",
+// nothing more.
+//
+// The Held/Outstanding branches can't both be true for one row: a Held
+// deposit's uncovered_status is NULL. That invariant is APP-enforced
+// (deposits.service.resolve writes uncovered_* only in the same UPDATE
+// that moves status off 'Held'), NOT schema-enforced —
+// `chk_deposit_uncovered_pair` only pairs the two uncovered columns'
+// NULLness and would not reject a Held+Outstanding row.
 //
 // Defined once here and consumed by BOTH buildConditions (so list() and
 // count() filter identically) and the summary queries — the card counts on
@@ -93,22 +106,25 @@ const OUTSTANDING_DEPOSIT_EXISTS = `EXISTS (
   SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.uncovered_status = 'Outstanding')`;
 
 export const SETTLEMENT_CONDITIONS = Object.freeze({
-  unsettled: `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS})`,
+  unsettled: `(${CLOSED_RENTAL_CONDITION} AND (${HELD_DEPOSIT_EXISTS} OR ${OUTSTANDING_DEPOSIT_EXISTS}))`,
   balance_owed: `(${CLOSED_RENTAL_CONDITION} AND ${OUTSTANDING_DEPOSIT_EXISTS})`,
   completed: `(${CLOSED_RENTAL_CONDITION} AND NOT ${HELD_DEPOSIT_EXISTS} AND NOT ${OUTSTANDING_DEPOSIT_EXISTS})`,
 });
 
-// Per-row twin of SETTLEMENT_CONDITIONS for list rows: which slice a
-// Returned rental falls in (NULL for Active/Overdue). Display-only — the
-// stored status stays the physical fact (gear came back); this is money
+// Per-row twin of SETTLEMENT_CONDITIONS for list rows: the most specific
+// state a Returned rental is in (NULL for Active/Overdue). Display-only —
+// the stored status stays the physical fact (gear came back); this is money
 // state derived from the Deposit at read time, the same
 // derive-don't-denormalize call as the filter itself (ADR-0022). Built
 // from the same fragments, so a row's badge can never disagree with the
-// ?settlement= slice that lists it.
+// ?settlement= slice that lists it. Outstanding is tested BEFORE Held so a
+// balance-owed row keeps its escalated badge inside the (superset)
+// unsettled slice — and so escalation would still win if the app-enforced
+// Held⇒no-uncovered invariant were ever violated.
 const SETTLEMENT_STATE_COLUMN = `CASE
     WHEN NOT (${CLOSED_RENTAL_CONDITION}) THEN NULL
-    WHEN ${HELD_DEPOSIT_EXISTS} THEN 'unsettled'
     WHEN ${OUTSTANDING_DEPOSIT_EXISTS} THEN 'balance_owed'
+    WHEN ${HELD_DEPOSIT_EXISTS} THEN 'unsettled'
     ELSE 'completed'
   END AS settlement_state`;
 
@@ -275,8 +291,9 @@ export async function summaryByStatus(executor) {
 /**
  * The two settlement money figures for the summary cards: deposit cash
  * still Held on closed rentals (the unsettled card's liability) and
- * uncovered shortfall still Outstanding (the balance-owed card's
- * receivable). Same CLOSED_RENTAL_CONDITION the SETTLEMENT_CONDITIONS
+ * uncovered shortfall still Outstanding (the receivable behind the
+ * unsettled card's escalation line and the balance-owed table view).
+ * Same CLOSED_RENTAL_CONDITION the SETTLEMENT_CONDITIONS
  * filters use; all money math in SQL (DECIMAL strings out, ADR-0006/0007).
  * The card COUNTS deliberately don't come from here — the service reuses
  * count(pool, { settlement }) so cards and tables share one query path.
@@ -309,21 +326,20 @@ export async function maxDaysOverdue(executor) {
 }
 
 /**
- * Rentals started per day over the trailing 30 days (today inclusive) for
- * the summary trend bar — the COUNT twin of the dashboard's revenue-by-day
- * query. Only days with rentals come back; the client zero-fills the axis
- * (same contract as revenueLast30Days). `day` is a 'YYYY-MM-DD' string
- * (dateStrings pool, ADR-0006).
+ * Fully-settled rentals whose return landed in the current calendar month —
+ * the Completed card's secondary line. Same `completed` fragment the
+ * ?settlement=completed filter uses, narrowed by month in SQL (no JS date
+ * math, ADR-0006). "This month" keys off actual_return_date: completion has
+ * no timestamp of its own — settlement is derived, not stamped.
  */
-export async function startedPerDay30(executor) {
+export async function completedThisMonth(executor) {
   const [rows] = await executor.query(
-    `SELECT DATE(r.rental_date) AS day, COUNT(*) AS count
+    `SELECT COUNT(*) AS count
        FROM Rentals r
-      WHERE r.rental_date >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
-      GROUP BY DATE(r.rental_date)
-      ORDER BY day`
+      WHERE ${SETTLEMENT_CONDITIONS.completed}
+        AND r.actual_return_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`
   );
-  return rows;
+  return rows[0].count;
 }
 
 /**
@@ -557,7 +573,7 @@ export default {
   summaryByStatus,
   settlementTotals,
   maxDaysOverdue,
-  startedPerDay30,
+  completedThisMonth,
   getById,
   listItems,
   getDeposit,

@@ -6,8 +6,9 @@ import * as maintenanceEventsDb from '../db/maintenanceEvents.js';
 import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
-import { positiveInt, boolean, MONEY_MAX } from '../shared/validate.js';
+import { positiveInt, boolean, requiredString, MONEY_MAX } from '../shared/validate.js';
 import { computeDamageCharge } from '../shared/damageTiers.js';
+import { isOpen } from '../shared/maintenanceStages.js';
 
 const MAX_DESCRIPTION_LENGTH = 500;
 
@@ -321,4 +322,96 @@ export async function create(sessionUser, payload = {}) {
   }
 }
 
-export default { list, getById, create };
+/**
+ * Void an assessment (ADR-0031) — the one reversal in the settlement chain.
+ *
+ * The chain is otherwise append-only on purpose (ADR-0007/0016/0017/0018),
+ * and this does not reopen it. It opens a single window that closes on its
+ * own: an assessment may be superseded only while the deposit it would have
+ * been deducted from is still `Held`. Past that point the shortfall is
+ * frozen and a void would silently falsify a settled record — the same
+ * reason create() refuses a late charge.
+ *
+ * Order: 404 -> validate reason (400/422) -> lock -> three 409 gates ->
+ * guarded UPDATE -> 0 rows means someone voided it first (409).
+ *
+ * Lock order is Rental_Items -> Deposits, a strict prefix of create()'s
+ * Rental_Items -> Deposits -> Inventory, so the two can never deadlock
+ * against each other (ADR-0015). No Inventory lock is needed because
+ * availability is never touched here — see the Total Loss gate below.
+ */
+export async function voidAssessment(sessionUser, id, payload = {}) {
+  const assessmentId = positiveInt(id, 'id');
+
+  // Trimmed before the emptiness test — whitespace-only is missing, not
+  // malformed, so it gets the same 422 rather than requiredString's 400.
+  if (typeof payload.void_reason !== 'string' || payload.void_reason.trim() === '') {
+    throw new AppError(422, 'void_reason is required to void an assessment — record why it was withdrawn');
+  }
+  const voidReason = requiredString(payload.void_reason, 'void_reason', MAX_DESCRIPTION_LENGTH);
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const existing = await damageDb.lockAssessment(conn, assessmentId);
+    if (!existing) {
+      throw new AppError(404, 'Damage assessment not found');
+    }
+    if (existing.status !== 'Active') {
+      throw new AppError(409, 'This assessment has already been voided');
+    }
+
+    // Same window, same reasoning, same wording as create()'s gate.
+    const deposit = await depositsDb.lockByRentalId(conn, existing.rental_id);
+    if (deposit && deposit.status !== 'Held') {
+      throw new AppError(
+        409,
+        "This rental's deposit is already settled — voiding now would contradict a shortfall that is already recorded"
+      );
+    }
+
+    // A Total Loss retired the unit, and retirement is deliberately one-way
+    // (manualAvailabilityTargets excludes it, and inventory.service refuses a
+    // Retired source). Voiding without un-retiring would leave a permanently
+    // dead unit with nothing on file explaining why, which is worse than the
+    // mis-filed assessment. Refusing keeps this feature honest about its
+    // scope: it corrects what a unit COST, not whether it still exists.
+    if (existing.severity === 'Total Loss') {
+      throw new AppError(
+        409,
+        'A total-loss assessment cannot be voided — it retired the unit, and retirement is not reversible'
+      );
+    }
+
+    // A spawned log has its own history and its own cancellation path, which
+    // already demands a reason and writes a Maintenance_Events row. Cancelling
+    // it from here would either duplicate that machinery or skip it. Make the
+    // ordering explicit instead: close the job, then withdraw the assessment.
+    if (existing.maintenance_id && isOpen(existing.maintenance_status)) {
+      throw new AppError(
+        409,
+        `Cancel maintenance log #${existing.maintenance_id} first — it was opened by this assessment and is still in progress`
+      );
+    }
+
+    const affectedRows = await damageDb.voidAssessment(conn, assessmentId, {
+      voidedBy: sessionUser.staff_id,
+      voidReason,
+    });
+    if (affectedRows === 0) {
+      throw new AppError(409, 'This assessment has already been voided');
+    }
+
+    const row = await damageDb.getById(conn, assessmentId);
+    await conn.commit();
+    return row;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export default { list, getById, create, voidAssessment };

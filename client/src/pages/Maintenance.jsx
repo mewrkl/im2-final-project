@@ -1,10 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { getMaintenanceSummary, listMaintenance } from '../api/maintenance.js';
+import { listMaintenance } from '../api/maintenance.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSummary } from '../hooks/useSummary.js';
-import { formatDate, formatMoney } from '../lib/format.js';
-import { STATUS_CHART_COLORS, toneOf } from '../lib/statusTones.js';
+import { useSectionList } from '../hooks/useSectionList.js';
+import { formatDate } from '../lib/format.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -16,10 +15,8 @@ import MaintenanceDetailModal from '../components/MaintenanceDetailModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
-import ListSummary from '../components/ListSummary.jsx';
-import Card from '../components/Card.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
-import StatusDonut from '../components/charts/StatusDonut.jsx';
+import { toneOf } from '../lib/statusTones.js';
 import { COL } from '../lib/tableWidths.js';
 
 // Derived from the enum rather than listed here: the pipeline gained four
@@ -27,15 +24,27 @@ import { COL } from '../lib/tableWidths.js';
 // original three (ADR-0004 — enum values live in one place).
 const ALL_FILTER = { value: '', label: 'All' };
 
-// One secondary line per status card — the money figure that matters for
-// that state, pre-formatted (the card renders it verbatim). Open work reports
-// what it has been QUOTED and finished work what it actually COST; putting
-// the wrong one on a card would read as money already spent on a job nobody
-// has invoiced yet.
-const CARD_SECONDARY = {
-  Scheduled: (row) => `${formatMoney(row.estimated_total)} quoted`,
-  'In Progress': (row) => `${formatMoney(row.estimated_total)} quoted`,
-  Completed: (row) => `${formatMoney(row.actual_total)} spent`,
+// The two stages a job STOPS at. Everything else is open work, so it gets a
+// full section; these get a capped preview that drills into its own filter.
+// Named, not positional, for the same reason maintenanceStages.js names
+// 'Cancelled': which stages are terminal is a business fact, not an option
+// source.
+const TERMINAL_STAGES = ['Completed', 'Cancelled'];
+
+// The closed bars carry these one-liners so the collapsed landing reads as
+// an index of the pipeline rather than seven bare words. Keyed by stage name
+// but looked up with `?.` — the stage list is DERIVED FROM THE ENUM
+// (ALL_FILTER above, ADR-0004), so a stage the pipeline grows later degrades
+// to no summary instead of crashing or rendering blank (TableSection already
+// treats an undefined `summary` as "none").
+const SECTION_SUMMARY = {
+  Scheduled: 'Booked, not yet started',
+  Diagnosing: 'Being inspected to find the fault',
+  'Awaiting Parts': 'Fault known — waiting on a part or supplier',
+  'In Progress': 'On the bench, being repaired or serviced',
+  Testing: 'Repair complete — verifying before release',
+  Completed: 'Released back to inventory',
+  Cancelled: 'Booked, then withdrawn without repair',
 };
 
 // A function of the pipeline, not a constant: the stage cell has to say how
@@ -119,145 +128,43 @@ const buildColumns = (stages) => [
   },
 ];
 
-// The "All" state: a viewport-filling bento, never a table (instructor
-// pattern — the table only renders once a status or the ?inventory= deep
-// link is chosen). Mounted only while showSummary is true, so the summary
-// fetch and the list fetch never run for a view that isn't showing.
-// `refreshKey` is in the deps so a log created from either view (the "Log
-// maintenance" button lives at the page level) refreshes whichever view is
-// currently mounted.
-//
-// 4-column 'fill-hero-first' bento: the by-status donut is the hero (2×2,
-// left) — zero stages are dropped from its slices, so it typically shows
-// the two-to-four stages that actually hold jobs while all seven cards
-// keep the full pipeline visible (zeros muted). Cards read in pipeline
-// order beside and below it; Completed doubles up to complete the
-// rectangle. Unlike Penalties, no status here is an "alarm" — a full
-// maintenance queue isn't itself bad, so the accents are dots only.
-const SUMMARY_SKELETON = [
-  { kind: 'chart', colSpan: 2, rowSpan: 2 },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card', colSpan: 2 },
-  { kind: 'card' },
-];
+// ONE stage's section in the grouped "All" stack, as its own component so
+// each instance owns exactly one useSectionList call. The stack is derived
+// from the enum, which is undefined until /api/enums lands — calling the
+// hook in a loop over that list would change the hook COUNT between renders
+// and break the rules of hooks. A component per stage keeps every instance's
+// hook order fixed and lets React add/remove whole sections instead.
+function StageSection({ status, inventoryFilter, refreshKey, columns, onSelect, onViewAll, terminal }) {
+  const pageSize = terminal ? 5 : 100;
+  const section = useSectionList(
+    () => listMaintenance({ status, inventory: inventoryFilter || undefined, page: 1, pageSize }),
+    [status, inventoryFilter, refreshKey, pageSize],
+    { pageSize }
+  );
 
-function MaintenanceSummary({ refreshKey }) {
-  const { data, loading, error } = useSummary(getMaintenanceSummary, [refreshKey]);
-
-  const statusRows = data?.by_status ?? [];
-  const donutData = statusRows.map((row) => ({ name: row.status, value: row.count }));
-
-  const tiles = data
-    ? [
-        {
-          key: 'by_status',
-          colSpan: 2,
-          rowSpan: 2,
-          content: (
-            <Card title="Logs by status" className="h-full">
-              <div className="min-h-0 flex-1">
-                <StatusDonut
-                  data={donutData}
-                  colors={STATUS_CHART_COLORS}
-                  centerSubLabel="logs"
-                  emptyMessage="No maintenance logs yet."
-                  height="100%"
-                />
-              </div>
-            </Card>
-          ),
-        },
-        ...statusRows.map((row) => ({
-          key: row.status,
-          colSpan: row.status === 'Completed' ? 2 : undefined,
-          card: {
-            label: row.status,
-            count: row.count,
-            secondary: CARD_SECONDARY[row.status]?.(row),
-            // Zero-record statuses stay visible but muted (still clickable —
-            // the empty filtered table is a real destination).
-            tone: row.count === 0 ? 'muted' : 'default',
-            accent: toneOf(row.status),
-            to: `/maintenance?status=${encodeURIComponent(row.status)}`,
-          },
-        })),
-      ]
-    : [];
+  // Open stages surface the drill-down only when they're actually truncated;
+  // terminal stages always do, since their history is unbounded by nature.
+  const viewAll = terminal ? section.total > 0 : section.total > section.rows.length;
 
   return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      columns={4}
-      layout="fill-hero-first"
-      tiles={tiles}
-      skeleton={SUMMARY_SKELETON}
+    <TableSection
+      collapsible
+      title={status}
+      tone={toneOf(status)}
+      summary={SECTION_SUMMARY[status]}
+      // Suppressed while loading, exactly as the closed bar's own count
+      // badge does — a collapsed "0" would assert an empty stage before its
+      // fetch has even landed.
+      count={section.loading ? undefined : section.total}
+      loading={section.loading}
+      error={section.error}
+      onViewAll={viewAll ? () => onViewAll(status) : undefined}
+      columns={columns}
+      rows={section.rows}
+      rowKey="maintenance_id"
+      onRowClick={(row) => onSelect(row.maintenance_id)}
+      emptyMessage={`No logs at ${status}.`}
     />
-  );
-}
-
-// The filtered view: one full paginated table, either for the selected
-// status (?status=) or — when only ?inventory= is active — every status for
-// that unit ("All results"). Owns the detail modal too — rows (and
-// therefore status transitions) only exist here, and keeping reload() local
-// means an update refreshes the very table it happened in without any
-// cross-view plumbing. `refreshKey` rides inside usePaginatedList's filters
-// object so a create from the page-level modal (which this table doesn't
-// own) still triggers a refetch here.
-function MaintenanceTable({ filter, inventoryFilter, refreshKey, onSelect }) {
-  const enums = useEnums();
-
-  // Rebuilt only when the pipeline itself changes (once, when enums land).
-  const stages = enums?.maintenanceStage;
-  const columns = useMemo(() => buildColumns(stages ?? []), [stages]);
-
-  const fetchLogs = useCallback(
-    ({ page, pageSize }) =>
-      listMaintenance({ status: filter || undefined, inventory: inventoryFilter || undefined, page, pageSize }),
-    [filter, inventoryFilter]
-  );
-  const {
-    rows: logs,
-    total,
-    page,
-    pageSize,
-    loading,
-    error: loadError,
-    setPage,
-    setPageSize,
-  } = usePaginatedList(
-    fetchLogs,
-    { status: filter, inventory: inventoryFilter, refreshKey },
-    { pageSize: 20, persist: true }
-  );
-
-  const title = filter || 'All results';
-
-  return (
-    <>
-      {loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
-      <TableSection title={title} loading={loading} fill>
-        <div className="flex flex-1 flex-col gap-3">
-          <Table
-            className="lg:flex-1"
-            columns={columns}
-            rows={logs}
-            rowKey="maintenance_id"
-            onRowClick={(row) => onSelect(row.maintenance_id)}
-            emptyMessage={filter ? `No maintenance logs match ${filter}.` : 'No maintenance logs found.'}
-          />
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-        </div>
-      </TableSection>
-    </>
   );
 }
 
@@ -265,26 +172,31 @@ export default function Maintenance() {
   const { showToast } = useToast();
   const enums = useEnums();
   const [searchParams, setSearchParams] = useSearchParams();
+  const stages = enums?.maintenanceStage;
+  const statuses = useMemo(() => enums?.maintenanceStatus ?? [], [enums]);
   const filters = useMemo(
-    () => [ALL_FILTER, ...(enums?.maintenanceStatus ?? []).map((value) => ({ value, label: value }))],
-    [enums]
+    () => [ALL_FILTER, ...statuses.map((value) => ({ value, label: value }))],
+    [statuses]
   );
+  // Rebuilt only when the pipeline itself changes (once, when enums land).
+  const columns = useMemo(() => buildColumns(stages ?? []), [stages]);
+
   // Both filters are DERIVED from the URL, not seeded into useState — pill
-  // and card clicks push a history entry via setSearchParams, so browser
-  // Back pops to the previous view (the summary), refresh keeps the current
+  // clicks and "View all →" links push a history entry via setSearchParams,
+  // so browser Back pops to the previous view, refresh keeps the current
   // one, and deep-links land pre-filtered. The old read-once-on-mount idiom
   // broke exactly the Back case (see Penalties.jsx).
   //
-  // ?inventory= is a deep-link hook (a future damage-log feature arrives at
-  // this page pre-filtered to one unit) — written/cleared independently via
-  // its own chip rather than folded into the status filter, so ?status= and
+  // ?inventory= is a deep-link hook (a damage assessment arrives at this page
+  // pre-filtered to one unit) — written/cleared independently via its own
+  // chip rather than folded into the status filter, so ?status= and
   // ?inventory= can coexist or either can stand alone.
   const filter = searchParams.get('status') || '';
   const inventoryFilter = searchParams.get('inventory') || '';
   // The open log is URL state too, for the same reason the filters are: a
   // damage assessment links straight to ?log=N, and that has to work from the
-  // summary view (where no table is even mounted) as well as a filtered one.
-  // Keeping it in the URL also means Back closes the modal.
+  // grouped view as well as a filtered one. Keeping it in the URL also means
+  // Back closes the modal.
   const selectedId = searchParams.get('log');
 
   function openDetail(id) {
@@ -325,10 +237,9 @@ export default function Maintenance() {
   }
 
   const [createOpen, setCreateOpen] = useState(false);
-  // Bumped on a successful create — passed into whichever view is currently
-  // mounted (the summary's useSummary deps, the table's usePaginatedList
-  // filters) so a log created from the page-level button refreshes the
-  // right one without either view needing to know about the other.
+  // Bumped on create/update, so the grouped "All" sections (each fetched via
+  // its own dep array) refetch — mirrors what `reload()` does for the
+  // single-status paginated view.
   const [refreshKey, setRefreshKey] = useState(0);
 
   function closeCreate(created) {
@@ -339,13 +250,39 @@ export default function Maintenance() {
     }
   }
 
-  // Summary only when neither filter is active — a bare ?inventory= deep
-  // link still needs a real table (every status for that unit), not the
-  // grouped previews the old layout used.
-  const showSummary = !filter && !inventoryFilter;
+  // The grouped stack only when neither filter is active — a bare
+  // ?inventory= deep link still needs a real table (every stage for that
+  // unit), not a stack of near-empty per-stage previews. Computed above the
+  // fetch hook because it also GATES it: the grouped stack's StageSections
+  // unmount when they're not showing, but this page-level table hook would
+  // otherwise keep fetching an unfiltered list nobody is looking at.
+  const showAll = !filter && !inventoryFilter;
+
+  // ---- single-status full paginated view -----------------------------------
+  const fetchLogs = useCallback(
+    ({ page, pageSize }) =>
+      listMaintenance({ status: filter || undefined, inventory: inventoryFilter || undefined, page, pageSize }),
+    [filter, inventoryFilter]
+  );
+  const {
+    rows: logs,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    setPageSize,
+  } = usePaginatedList(
+    fetchLogs,
+    { status: filter, inventory: inventoryFilter, refreshKey },
+    { pageSize: 20, persist: true, enabled: !showAll }
+  );
+
+  const listTitle = filter || 'All results';
 
   return (
-    <div className="flex flex-col gap-5 lg:min-h-full">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold text-gray-900">Maintenance</h1>
@@ -368,20 +305,50 @@ export default function Maintenance() {
         )}
       </div>
 
-      {showSummary ? (
-        <MaintenanceSummary refreshKey={refreshKey} />
+      {showAll ? (
+        // One section per stage, in pipeline order, straight off the enum —
+        // so a stage added to the pipeline shows up here without an edit,
+        // and none can be silently dropped. Collapsed on landing, one bar
+        // per stage — seven stacked tables was a wall of rows nobody read.
+        // gap-3, not gap-6 — closed bars are a list and want to read as one.
+        <div className="flex flex-col gap-3">
+          {statuses.map((status) => (
+            <StageSection
+              key={status}
+              status={status}
+              terminal={TERMINAL_STAGES.includes(status)}
+              inventoryFilter={inventoryFilter}
+              refreshKey={refreshKey}
+              columns={columns}
+              onSelect={openDetail}
+              onViewAll={setFilter}
+            />
+          ))}
+        </div>
       ) : (
-        <MaintenanceTable
-          key={`${filter}|${inventoryFilter}`}
-          filter={filter}
-          inventoryFilter={inventoryFilter}
-          refreshKey={refreshKey}
-          onSelect={openDetail}
-        />
+        <>
+          {loadError && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {loadError}
+            </div>
+          )}
+          <TableSection title={listTitle} loading={loading}>
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={columns}
+                rows={logs}
+                rowKey="maintenance_id"
+                onRowClick={(row) => openDetail(row.maintenance_id)}
+                emptyMessage={filter ? `No maintenance logs match ${filter}.` : 'No maintenance logs found.'}
+              />
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </div>
+          </TableSection>
+        </>
       )}
 
-      {/* Page-level, not inside the table: ?log= must open a log even from the
-          summary view, where MaintenanceTable is not mounted at all. */}
+      {/* Page-level, not inside the table: ?log= must open a log from the
+          grouped view too, where no single table owns the rows. */}
       <MaintenanceDetailModal
         maintenanceId={selectedId ? Number(selectedId) : null}
         open={selectedId !== null}

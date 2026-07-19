@@ -486,12 +486,34 @@ describe('RentalDetail — damage assessment affordance', () => {
   it('a returned-Damaged line with an existing assessment shows the summary affordance instead', async () => {
     rentalsApi.getRental.mockResolvedValue(RETURNED_DAMAGED_RENTAL);
     damageApi.listDamage.mockResolvedValue([
-      { assessment_id: 1, severity: 'Moderate', charge_to_customer: '500.00' },
+      { assessment_id: 1, severity: 'Moderate', charge_to_customer: '500.00', status: 'Active' },
     ]);
     renderDetail('4');
 
     expect(await screen.findByText('Rental #4')).toBeInTheDocument();
     expect(await screen.findByText('Moderate')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Record damage' })).not.toBeInTheDocument();
+  });
+
+  it('a line whose only assessment was VOIDED is assessable again', async () => {
+    // The client must agree with the server here: a voided assessment leaves
+    // the line unpriced, and deposit resolution stays blocked until it is
+    // refiled (ADR-0031). Showing the withdrawn charge as if it still stood
+    // would tell staff the line was handled while the server refused to settle.
+    rentalsApi.getRental.mockResolvedValue(RETURNED_DAMAGED_RENTAL);
+    damageApi.listDamage.mockResolvedValue([
+      {
+        assessment_id: 1,
+        severity: 'Moderate',
+        charge_to_customer: '500.00',
+        status: 'Voided',
+        void_reason: 'Filed against the wrong line.',
+      },
+    ]);
+    renderDetail('4');
+
+    expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Record damage' })).toBeInTheDocument();
+    expect(screen.queryByText('Moderate')).not.toBeInTheDocument();
   });
 });

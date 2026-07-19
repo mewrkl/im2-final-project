@@ -25,4 +25,10 @@ export async function create(req, res) {
   res.status(201).json(row);
 }
 
-export default { list, getById, create };
+/** POST /api/damage/:id/void — a state transition, not a deletion (the row is kept, superseded). */
+export async function voidAssessment(req, res) {
+  const row = await damageService.voidAssessment(req.session.user, req.params.id, req.body ?? {});
+  res.status(200).json(row);
+}
+
+export default { list, getById, create, voidAssessment };

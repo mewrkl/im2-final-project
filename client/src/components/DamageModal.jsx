@@ -8,7 +8,7 @@ import DamageBody from './DamageBody.jsx';
  * available as props before the body's own fetch resolves, so it's
  * computed here rather than threaded back up from the body's state.
  */
-export default function DamageModal({ open, onClose, onCreated, line, assessmentId }) {
+export default function DamageModal({ open, onClose, onCreated, onVoided, line, assessmentId }) {
   const viewMode = assessmentId != null;
   const title = viewMode ? `Damage assessment #${assessmentId}` : 'Record damage';
 
@@ -19,6 +19,7 @@ export default function DamageModal({ open, onClose, onCreated, line, assessment
         line={line}
         assessmentId={assessmentId}
         onCreated={onCreated}
+        onVoided={onVoided}
         onCancel={onClose}
       />
     </Modal>

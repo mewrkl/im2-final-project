@@ -122,7 +122,11 @@ export default function RentalSettle() {
                 eligible.map((item) => listDamage({ rentalItem: item.rental_item_id }).catch(() => [])),
               )
             )
-              .map((rows, index) => (rows[0] ? null : eligible[index]))
+              // An ACTIVE assessment is what makes a line assessed. A voided
+              // one leaves the line unpriced, so the wizard must offer the
+              // Damage step again — matching the server gate that would
+              // otherwise refuse the Deposit step later on.
+              .map((rows, index) => (rows.some((row) => row.status === 'Active') ? null : eligible[index]))
               .filter(Boolean);
 
       const built = [];
@@ -229,10 +233,15 @@ export default function RentalSettle() {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Link to={`/rentals/${id}`} className="text-sm font-medium text-accent-600 hover:text-accent-700">
-          ← Back to Rental #{id}
-        </Link>
-        <h1 className="mt-1 text-lg font-semibold text-gray-900">Settle rental #{id}</h1>
+        {/* Only while a step is in progress. Both finished states render
+            NothingOutstanding, which carries its own centred "Back to rental" —
+            two links to the same route read as two different destinations. */}
+        {current && (
+          <Link to={`/rentals/${id}`} className="text-sm font-medium text-accent-600 hover:text-accent-700">
+            ← Back to Rental #{id}
+          </Link>
+        )}
+        <h1 className={`${current ? 'mt-1 ' : ''}text-lg font-semibold text-gray-900`}>Settle rental #{id}</h1>
       </div>
 
       {steps.length === 0 ? (

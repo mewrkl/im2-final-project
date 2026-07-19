@@ -157,6 +157,12 @@ const CHARGES_FROM = `
          SELECT ri.rental_id, SUM(da.charge_to_customer) AS total_damage
            FROM Damage_Assessments da
            JOIN Rental_Items ri ON ri.rental_item_id = da.rental_item_id
+          -- A voided assessment is superseded, not merely annotated: its
+          -- charge must leave the refund arithmetic entirely (ADR-0031).
+          -- Because getSuggestion and computeUncovered both read this one
+          -- fragment, this single predicate keeps the figure staff see and
+          -- the shortfall actually stored from ever disagreeing.
+          WHERE da.status = 'Active'
           GROUP BY ri.rental_id
        ) dmg ON dmg.rental_id = d.rental_id
 `;

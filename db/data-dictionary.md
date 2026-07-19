@@ -116,7 +116,7 @@ Header row — one customer, one processing staff member, one or more line items
 | rental_date | DATETIME | NO | CURRENT_TIMESTAMP | — | Checkout timestamp |
 | expected_return_date | DATE | NO | — | CHECK >= DATE(rental_date) | Agreed return date; basis for billing (D8) and overdue detection (D5) |
 | actual_return_date | DATETIME | YES | NULL | CHECK NULL or >= rental_date | Set when the rental is returned; NULL while still out |
-| status | ENUM('Reserved','Active','Returned','Overdue','Cancelled') | NO | 'Active' | — | `Reserved`/`Cancelled` are inert v1 enum values (A2, no workflow yet). `Overdue` is a **while-out** state (D5): system-flipped when still out past `expected_return_date`; on return status always becomes `Returned` regardless of lateness — lateness is recorded via `Late_Penalties`, not by staying `Overdue`. |
+| status | ENUM('Active','Returned','Overdue') | NO | 'Active' | — | Three values only: `Reserved`/`Cancelled` were removed by ADR-0023 because no workflow could produce them. `Overdue` is a **while-out** state (D5): system-flipped when still out past `expected_return_date`; on return status always becomes `Returned` regardless of lateness — lateness is recorded via `Late_Penalties`, not by staying `Overdue`. **Settlement is not stored here**: whether a returned rental is Unsettled / Balance owed / Completed is derived from its `Deposits` row (ADR-0022, `SETTLEMENT_CONDITIONS` in `server/src/db/rentals.js`) — storing it would duplicate deposit truth into this column. |
 | total_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | **Frozen snapshot**: sum of `Rental_Items.line_subtotal`, computed and stored at checkout (D8) — never recomputed at return, so late days are never double-charged into the bill |
 | notes | VARCHAR(255) | YES | NULL | — | Free-text notes |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
@@ -187,7 +187,20 @@ Attaches to a returned rental line; may spawn a maintenance log.
 | description | VARCHAR(500) | NO | — | — | What was found |
 | repair_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Estimated/actual repair cost |
 | charge_to_customer | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Amount charged to the customer (deducted from deposit). **Server-computed** (ADR-0019) from the locked unit's `replacement_cost` × the severity tier percentage; rejected if a caller supplies it for a priced unit. An Administrator may substitute a figure via `charge_override`. Units with `replacement_cost = 0` are unpriced — nothing to compute from, so a manual charge is required instead |
-| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
+| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | When the assessment was filed (there is no `created_at`; this and `voided_at` are the only timestamps) |
+| status | ENUM('Active','Voided') | NO | 'Active' | — | `Voided` supersedes a mis-filed assessment without deleting it (ADR-0031). **Terminal — there is no un-void.** A voided row's charge leaves the deposit arithmetic, and its line counts as unassessed again |
+| void_reason | VARCHAR(500) | YES | NULL | — | Why the assessment was withdrawn. Required when `status = 'Voided'`, forbidden otherwise |
+| voided_by | INT | YES | NULL | FK → Staff_Users, **no referential action** | Administrator who withdrew it, from the session. The FK omits `ON UPDATE CASCADE` for the same MySQL reason as `Late_Penalties.resolved_by` (errno 3823) |
+| voided_at | DATETIME | YES | NULL | — | Stamped by `NOW()` in the guarded UPDATE |
+| — | — | — | — | CHECK (`chk_damage_void_fields`) | A voided row always carries a non-blank reason, a voider and a time; an active row carries none of them |
+
+**Voiding is Administrator-only and bounded** (ADR-0031): permitted only while
+the rental's deposit is still `Held`, and refused for a `Total Loss`
+assessment (it retired the unit) or while a spawned maintenance log is still
+open. There is deliberately **no UNIQUE on `rental_item_id`** — the "one
+*active* assessment per line" rule must admit many voided rows, and MySQL has
+no partial indexes, so the rule is enforced under the line's `FOR UPDATE` lock
+in `damage.service.js`.
 
 ---
 
@@ -267,7 +280,16 @@ Attaches to a rental that was returned late (1:1 with the rental).
 | resolution_method | ENUM('Deposit Deduction','Separate Payment') | YES | NULL | — | Set only when `status = 'Resolved'`; NULL while Pending or Waived |
 | payment_method | ENUM('Cash','GCash') | YES | NULL | — | Set only when `resolution_method = 'Separate Payment'` (business rule, service layer — not a DB constraint); NULL for Deposit Deduction, Waived, or Pending |
 | reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for that separate payment. Required server-side when `payment_method = 'GCash'`, optional when `'Cash'` |
-| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | **No `created_at` column** — `assessed_at` is the sole timestamp |
+| assessed_at | DATETIME | NO | CURRENT_TIMESTAMP | — | When the penalty was raised (there is no `created_at`; this and `resolved_at` are the only timestamps) |
+| resolved_by | INT | YES | NULL | FK → Staff_Users, **no referential action** | Who decided the penalty, for BOTH outcomes (ADR-0030). Always taken from the session, never the request body. The FK deliberately omits `ON UPDATE CASCADE`, unlike the other staff FKs: MySQL rejects a referential action on a column a CHECK constraint reads (errno 3823), and `chk_penalty_resolution_stamp` reads this column. Harmless — `staff_id` is never updated |
+| resolved_at | DATETIME | YES | NULL | — | When it was decided; stamped by `NOW()` in the guarded UPDATE, not by JS |
+| waive_reason | VARCHAR(500) | YES | NULL | — | Why the charge was written off. Required when `status = 'Waived'`, forbidden otherwise (ADR-0030) |
+| — | — | — | — | CHECK (`chk_penalty_resolution_stamp`) | A decided penalty always names its decider: `status = 'Pending'` ⇔ `resolved_by`/`resolved_at` are both NULL |
+| — | — | — | — | CHECK (`chk_penalty_waive_reason`) | `waive_reason IS NOT NULL` ⇔ `status = 'Waived'` |
+
+**Waiving is Administrator-only** (ADR-0030), enforced in
+`penalties.service.js` rather than as route middleware — one endpoint serves
+both outcomes, and collecting stays Staff-level.
 
 **No penalty row for a currently-out `Overdue` rental** — a penalty is only
 assessed once the rental is actually returned late; while still out and overdue

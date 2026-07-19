@@ -1,12 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getRentalsSummary, listRentals, listOverdueRentals } from '../api/rentals.js';
+import { listRentals, listOverdueRentals } from '../api/rentals.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSummary } from '../hooks/useSummary.js';
-import { formatDate, formatMoney } from '../lib/format.js';
-import { toneOf } from '../lib/statusTones.js';
+import { useSectionList } from '../hooks/useSectionList.js';
+import { formatDate } from '../lib/format.js';
 import { SETTLEMENT_LABELS, rentalDisplayStatus } from '../lib/settlement.js';
+import { toneOf } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -14,19 +13,39 @@ import FilterPills from '../components/FilterPills.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
-import ListSummary from '../components/ListSummary.jsx';
-import TrendTile from '../components/charts/TrendTile.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-// Two filter families share one pill row: lifecycle statuses (?status=) and
-// the settlement partition of closed rentals (?settlement= — lowercase
-// query-param keys, matching the server's ENUMS.rentalSettlement). The
-// server rejects combining the two, and setFilter below clears one when
-// setting the other.
+// Two mutually-exclusive facets share one pill row: lifecycle statuses
+// (?status=) and the settlement partition of closed rentals (?settlement=
+// — lowercase query-param keys, matching the server's
+// ENUMS.rentalSettlement). The server rejects combining the two, and
+// setFilter below clears the other whenever it sets one. '' is the All
+// sentinel: the status-grouped preview stack, never a summary or chart —
+// dashboard-style overviews are the Dashboard's job alone.
 const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'completed'];
+
+// Rows shown when a grouped section is opened — a taste of the newest, not
+// the queue itself. "View all →" is what leads to the full table.
+const PREVIEW_SIZE = 5;
+
+// The closed bars carry these one-liners so the collapsed landing reads as
+// an index of the page rather than four bare words. Static by design: they
+// say what the section MEANS, which the count beside them can't, and they
+// need no extra request to stay true.
+const SECTION_SUMMARY = {
+  Active: 'Out with customers right now',
+  Overdue: 'Past the date they were due back',
+  Unsettled: 'Returned — deposit still held or a balance still owed',
+  // Deliberately avoids the word "Unsettled": section bars are matched by
+  // their text, so repeating a sibling's title here makes every such lookup
+  // ambiguous. "the bar above" carries the nesting without the collision.
+  'Balance owed': 'Deposit resolved but money still owed — a subset of the bar above',
+  Completed: 'Settled and closed, nothing outstanding',
+};
+
 const FILTERS = [
   { value: '', label: 'All' },
   { value: 'Active', label: 'Active' },
@@ -56,7 +75,7 @@ const BASE_COLUMNS = [
     // rows from the generic list render just the badge. Returned rows wear
     // their derived settlement state instead of the bare word "Returned"
     // (lib/settlement.js) — the badge speaks the same vocabulary as the
-    // cards and pills.
+    // pills and the section headings.
     render: (row) => (
       <span className="inline-flex items-center gap-1.5">
         <StatusBadge value={rentalDisplayStatus(row)} />
@@ -71,258 +90,14 @@ const BASE_COLUMNS = [
   { key: 'deposit_amount', header: 'Deposit', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.deposit_amount} /> },
 ];
 
-// Formats a 'YYYY-MM-DD' string as local-calendar today minus N days, string
-// arithmetic only — same rationale as lib/format.js's todayIso: never
-// toISOString(), it reports the UTC calendar and lags a day behind PHT for
-// the first eight hours of every day. (Duplicated from Dashboard.jsx, which
-// is uncommitted owner WIP and must not be imported from yet.)
-function localIsoDaysAgo(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-// The server only returns days that actually had rentals (startedPerDay30)
-// — fill the other days with zero so the bar chart shows a real 30-day
-// axis instead of a sparse, misleadingly-short one.
-function fillLast30Days(rows) {
-  const byDay = new Map(rows.map((row) => [row.day, Number(row.count)]));
-  const days = [];
-  for (let n = 29; n >= 0; n--) {
-    const day = localIsoDaysAgo(n);
-    days.push({ day, count: byDay.get(day) ?? 0 });
-  }
-  return days;
-}
-
-function StartedTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
-      <p className="font-medium text-gray-900">{formatDate(label)}</p>
-      <p className="text-gray-600">
-        Rentals: <span className="font-semibold text-gray-900">{payload[0].value}</span>
-      </p>
-    </div>
-  );
-}
-
-// The "All" state: one viewport-filling bento — one card per lifecycle
-// status plus the settlement partition of closed rentals over the 30-day
-// intake trend — never a table. Card counts come from the same
-// server-side queries the filtered tables use (count() reuse / shared
-// GROUP BY), so a card and the table it opens can't disagree.
-//
-// 6-column bento, 'fill-chart-last': one row of cards (Balance owed
-// double-width — the hero metric, money still owed), then the trend tile
-// absorbs the rest of the viewport. Card accents come from statusTones
-// (only urgent tints a count), so Overdue/Balance-owed pop and nothing
-// else competes.
-const SUMMARY_SKELETON = [
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card' },
-  { kind: 'card', colSpan: 2 },
-  { kind: 'card' },
-  { kind: 'chart', colSpan: 6 },
-];
-
-function RentalsSummary() {
-  const { data, loading, error } = useSummary(getRentalsSummary);
-
-  const byStatus = new Map((data?.by_status ?? []).map((row) => [row.status, row]));
-  const bySettlement = new Map((data?.settlement ?? []).map((row) => [row.key, row]));
-  const statusCount = (status) => byStatus.get(status)?.count ?? 0;
-
-  const startedDays = useMemo(() => fillLast30Days(data?.started_30d ?? []), [data]);
-  const hasStarts = (data?.started_30d ?? []).length > 0;
-  const thirtyDayTotal = startedDays.reduce((sum, row) => sum + row.count, 0);
-
-  const tiles = data
-    ? [
-        {
-          key: 'Active',
-          card: {
-            label: 'Active',
-            count: statusCount('Active'),
-            secondary: `${formatMoney(byStatus.get('Active')?.total_amount)} out`,
-            tone: statusCount('Active') === 0 ? 'muted' : 'default',
-            accent: toneOf('Active'),
-            to: '/rentals?status=Active',
-          },
-        },
-        {
-          key: 'Overdue',
-          card: {
-            label: 'Overdue',
-            count: statusCount('Overdue'),
-            secondary: data.max_days_overdue != null ? `worst is ${data.max_days_overdue}d late` : undefined,
-            tone: statusCount('Overdue') === 0 ? 'muted' : 'default',
-            accent: toneOf('Overdue'),
-            to: '/rentals?status=Overdue',
-          },
-        },
-        {
-          key: 'unsettled',
-          card: {
-            label: 'Unsettled',
-            count: bySettlement.get('unsettled')?.count ?? 0,
-            secondary: `${formatMoney(bySettlement.get('unsettled')?.held_total)} held to settle`,
-            tone: (bySettlement.get('unsettled')?.count ?? 0) === 0 ? 'muted' : 'default',
-            accent: toneOf('Unsettled'),
-            to: '/rentals?settlement=unsettled',
-          },
-        },
-        {
-          // The hero metric: money still owed after settlement — the one
-          // number on this page that means losses if it isn't chased.
-          key: 'balance_owed',
-          colSpan: 2,
-          card: {
-            label: 'Balance owed',
-            count: bySettlement.get('balance_owed')?.count ?? 0,
-            secondary: `${formatMoney(bySettlement.get('balance_owed')?.outstanding_total)} still owed`,
-            tone: (bySettlement.get('balance_owed')?.count ?? 0) === 0 ? 'muted' : 'default',
-            accent: toneOf('Balance owed'),
-            size: 'hero',
-            to: '/rentals?settlement=balance_owed',
-          },
-        },
-        {
-          key: 'completed',
-          card: {
-            label: 'Completed',
-            count: bySettlement.get('completed')?.count ?? 0,
-            tone: (bySettlement.get('completed')?.count ?? 0) === 0 ? 'muted' : 'default',
-            accent: toneOf('Completed'),
-            to: '/rentals?settlement=completed',
-          },
-        },
-        {
-          key: 'trend',
-          colSpan: 6,
-          content: (
-            <TrendTile label="New rentals — last 30 days" total={thirtyDayTotal} subLabel="started">
-              {!hasStarts ? (
-                <p className="py-8 text-center text-sm text-gray-500">No rentals started in the last 30 days.</p>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%" minHeight={180}>
-                  <BarChart data={startedDays} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                    <XAxis
-                      dataKey="day"
-                      tickLine={false}
-                      axisLine={{ stroke: '#e2e8f0' }}
-                      tick={{ fontSize: 11, fill: '#64748b' }}
-                      tickFormatter={(value) => formatDate(value).replace(/, \d{4}$/, '')}
-                      interval={Math.max(0, Math.ceil(startedDays.length / 6) - 1)}
-                    />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      width={32}
-                      allowDecimals={false}
-                      tick={{ fontSize: 11, fill: '#64748b' }}
-                    />
-                    <Tooltip content={<StartedTooltip />} cursor={{ fill: '#f1f5f9' }} />
-                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </TrendTile>
-          ),
-        },
-      ]
-    : [];
-
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      columns={6}
-      layout="fill-chart-last"
-      tiles={tiles}
-      skeleton={SUMMARY_SKELETON}
-    />
-  );
-}
-
-// The filtered view: one full paginated table for the selected status,
-// settlement slice, or bare search ("All results"). Overdue keeps the
-// dedicated operational-queue endpoint (the only source of days_overdue)
-// but rides the same pagination machinery as every other view.
-function RentalsTable({ status, settlement, search }) {
-  const navigate = useNavigate();
-  const goToRental = (row) => navigate(`/rentals/${row.rental_id}`);
-
-  const isOverdueOnly = status === 'Overdue';
-  const fetchRentals = useCallback(
-    ({ page, pageSize }) =>
-      isOverdueOnly
-        ? listOverdueRentals({ search: search || undefined, page, pageSize })
-        : listRentals({
-            status: status || undefined,
-            settlement: settlement || undefined,
-            search: search || undefined,
-            page,
-            pageSize,
-          }),
-    [status, settlement, isOverdueOnly, search]
-  );
-  const singleList = usePaginatedList(
-    fetchRentals,
-    { status, settlement, search },
-    { pageSize: 20, persist: true }
-  );
-
-  const title = status || SETTLEMENT_LABELS[settlement] || 'All results';
-  const emptyMessage = search
-    ? 'No rentals match this search.'
-    : status
-      ? `No ${status.toLowerCase()} rentals.`
-      : `No ${title.toLowerCase()} rentals.`;
-
-  return (
-    <>
-      {singleList.error && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {singleList.error}
-        </div>
-      )}
-      <TableSection title={title} loading={singleList.loading} fill>
-        <div className="flex flex-1 flex-col gap-3">
-          <Table
-            className="lg:flex-1"
-            columns={BASE_COLUMNS}
-            rows={singleList.rows}
-            rowKey="rental_id"
-            onRowClick={goToRental}
-            emptyMessage={emptyMessage}
-          />
-          <Pagination
-            page={singleList.page}
-            pageSize={singleList.pageSize}
-            total={singleList.total}
-            onPageChange={singleList.setPage}
-            onPageSizeChange={singleList.setPageSize}
-          />
-        </div>
-      </TableSection>
-    </>
-  );
-}
-
 export default function Rentals() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   // Filter state is DERIVED from the URL, not seeded into useState — pill
-  // and card clicks push a history entry via setSearchParams, so browser
-  // Back pops to the previous view (the summary), refresh keeps the
-  // current one, and the dashboard's ?status= deep-links land
-  // pre-filtered. The old read-once-on-mount idiom broke the Back case.
+  // clicks push a history entry via setSearchParams, so browser Back pops
+  // to the previous view, refresh keeps the current one, and the
+  // dashboard's ?status= / ?settlement= deep-links land pre-filtered. The
+  // old read-once-on-mount idiom broke exactly the Back case.
   const status = searchParams.get('status') || '';
   const settlement = searchParams.get('settlement') || '';
   const search = (searchParams.get('search') || '').trim();
@@ -333,8 +108,8 @@ export default function Rentals() {
   const debounceRef = useRef(null);
 
   // One pill row, two params: statuses write ?status=, settlement keys
-  // write ?settlement=, each clearing the other (the server 400s the
-  // combination). Pill clicks PUSH so Back walks the view history.
+  // ?settlement= — each clearing the other (the server 400s status+
+  // settlement). Pill clicks PUSH so Back walks the views.
   function setFilter(value) {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -347,7 +122,7 @@ export default function Rentals() {
   }
 
   // Keystrokes REPLACE instead of push — typing "SN-1" must not bury the
-  // summary three history entries deep.
+  // All view three history entries deep.
   function handleSearchChange(value) {
     setSearchInput(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -360,17 +135,128 @@ export default function Rentals() {
           else next.delete('search');
           return next;
         },
-        { replace: true }
+        { replace: true },
       );
     }, 300);
   }
 
-  // Any active facet drops to the table (a summary can't represent "rows
-  // matching this search"); the summary owns the truly-empty state only.
-  const showSummary = !status && !settlement && !search;
+  const goToRental = (row) => navigate(`/rentals/${row.rental_id}`);
+
+  // A search still lands on the grouped stack — each section just filters
+  // itself — so All keeps its shape instead of collapsing to a flat table.
+  // Computed here, above the fetch hooks, because it also GATES them: only
+  // the view actually on screen gets to spend requests.
+  const showAll = !status && !settlement;
+
+  // ---- "All" grouped sections -------------------------------------------
+  // Reading order: the two open lifecycle states, then the settlement split
+  // of the closed ones. These sections DO NOT partition — `balance_owed` is
+  // a SUBSET of `unsettled` (ADR-0029), listed as its own bar directly under
+  // it so the settlement work queue is visible without opening a pill. The
+  // escalated rows therefore appear TWICE on this landing, once in each bar,
+  // badged 'Balance owed' in both.
+  //
+  // CONSEQUENCE: no surface may sum these section counts to a rental total.
+  // The partitioning set is Active + Overdue + unsettled + completed; Balance
+  // owed is a drill-down that double-counts by design.
+  //
+  // Every section is a 5-row PREVIEW, not a full queue: the sections are
+  // collapsed on landing, and an opened one is meant to answer "what's the
+  // latest here?" in a glance, with "View all →" carrying the operator to
+  // the real paginated table. Fetched even while collapsed, because the
+  // closed bar still states each section's true count — that index is the
+  // whole point of the landing.
+  const activeSection = useSectionList(
+    () => listRentals({ status: 'Active', search: search || undefined, page: 1, pageSize: PREVIEW_SIZE }),
+    [search],
+    { pageSize: PREVIEW_SIZE, enabled: showAll }
+  );
+  const overdueSection = useSectionList(
+    () => listOverdueRentals({ search: search || undefined, page: 1, pageSize: PREVIEW_SIZE }),
+    [search],
+    { pageSize: PREVIEW_SIZE, enabled: showAll }
+  );
+  const unsettledPreview = useSectionList(
+    () => listRentals({ settlement: 'unsettled', search: search || undefined, page: 1, pageSize: PREVIEW_SIZE }),
+    [search],
+    { pageSize: PREVIEW_SIZE, enabled: showAll }
+  );
+  const balanceOwedPreview = useSectionList(
+    () => listRentals({ settlement: 'balance_owed', search: search || undefined, page: 1, pageSize: PREVIEW_SIZE }),
+    [search],
+    { pageSize: PREVIEW_SIZE, enabled: showAll }
+  );
+  const completedPreview = useSectionList(
+    () => listRentals({ settlement: 'completed', search: search || undefined, page: 1, pageSize: PREVIEW_SIZE }),
+    [search],
+    { pageSize: PREVIEW_SIZE, enabled: showAll }
+  );
+
+  // One descriptor per bar, in reading order: open work first, then the
+  // settlement split of what's closed.
+  const SECTIONS = [
+    {
+      key: 'Active',
+      title: 'Active',
+      filterValue: 'Active',
+      section: activeSection,
+      emptyMessage: 'No active rentals right now.',
+    },
+    {
+      key: 'Overdue',
+      title: 'Overdue',
+      filterValue: 'Overdue',
+      section: overdueSection,
+      emptyMessage: 'No overdue rentals right now.',
+    },
+    {
+      key: 'unsettled',
+      title: 'Unsettled',
+      filterValue: 'unsettled',
+      section: unsettledPreview,
+      emptyMessage: 'Nothing left unsettled.',
+    },
+    {
+      key: 'balance_owed',
+      title: 'Balance owed',
+      filterValue: 'balance_owed',
+      section: balanceOwedPreview,
+      emptyMessage: 'Nobody owes beyond their deposit.',
+    },
+    {
+      key: 'completed',
+      title: 'Completed',
+      filterValue: 'completed',
+      section: completedPreview,
+      emptyMessage: 'No completed rentals yet.',
+    },
+  ];
+
+  // ---- single-facet full view --------------------------------------------
+  // Overdue keeps the dedicated operational-queue endpoint (the only source
+  // of `days_overdue`) instead of the generic `listRentals` — but goes
+  // through the same `usePaginatedList`/`Pagination` machinery as every
+  // other facet, rather than fetching every overdue rental unbounded.
+  const isOverdueOnly = status === 'Overdue';
+  const singleFetch = useCallback(
+    ({ page, pageSize }) =>
+      isOverdueOnly
+        ? listOverdueRentals({ search: search || undefined, page, pageSize })
+        : listRentals({
+            status: status || undefined,
+            settlement: settlement || undefined,
+            search: search || undefined,
+            page,
+            pageSize,
+          }),
+    [status, settlement, isOverdueOnly, search],
+  );
+  const singleList = usePaginatedList(singleFetch, { status, settlement, search }, { pageSize: 20, persist: true, enabled: !showAll });
+
+  const singleTitle = status || SETTLEMENT_LABELS[settlement] || 'All';
 
   return (
-    <div className="flex flex-col gap-5 lg:min-h-full">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold text-gray-900">Rentals</h1>
@@ -396,10 +282,68 @@ export default function Rentals() {
         </div>
       </div>
 
-      {showSummary ? (
-        <RentalsSummary />
+      {showAll ? (
+        // Collapsed on landing, one bar per section: four stacked tables was
+        // a wall of rows that buried the one queue the operator came for.
+        // gap-3, not gap-6 — closed bars are a list and want to read as one.
+        <div className="flex flex-col gap-3">
+          {SECTIONS.map(({ key, title, filterValue, section, emptyMessage }) => (
+            <TableSection
+              key={key}
+              collapsible
+              title={title}
+              // Toned by the FILTER VALUE, not the title: the settlement keys
+              // carry the tone the rows' own badges use ('completed' is a
+              // neutral closed ledger line, where the capitalised maintenance
+              // stage 'Completed' is green). One status, one color.
+              tone={toneOf(filterValue)}
+              summary={SECTION_SUMMARY[title]}
+              count={section.loading ? undefined : section.total}
+              loading={section.loading}
+              error={section.error}
+              // Every section previews at most PREVIEW_SIZE rows, so the drill
+              // to the full table is offered whenever there is anything at all
+              // to drill into — no truncation test to get subtly wrong.
+              onViewAll={section.total > 0 ? () => setFilter(filterValue) : undefined}
+              columns={BASE_COLUMNS}
+              rows={section.rows}
+              rowKey="rental_id"
+              onRowClick={goToRental}
+              emptyMessage={emptyMessage}
+            />
+          ))}
+        </div>
       ) : (
-        <RentalsTable key={`${status}|${settlement}`} status={status} settlement={settlement} search={search} />
+        <>
+          {singleList.error && (
+            <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+              {singleList.error}
+            </div>
+          )}
+          <TableSection
+            title={singleTitle}
+            count={singleList.loading ? undefined : singleList.total}
+            caption={search && !singleList.loading ? `Search results for "${search}" — ${singleList.total} found` : undefined}
+            loading={singleList.loading}
+          >
+            <div className="flex flex-col gap-3">
+              <Table
+                columns={BASE_COLUMNS}
+                rows={singleList.rows}
+                rowKey="rental_id"
+                onRowClick={goToRental}
+                emptyMessage={search ? 'No rentals match this search.' : `No ${singleTitle.toLowerCase()} rentals.`}
+              />
+              <Pagination
+                page={singleList.page}
+                pageSize={singleList.pageSize}
+                total={singleList.total}
+                onPageChange={singleList.setPage}
+                onPageSizeChange={singleList.setPageSize}
+              />
+            </div>
+          </TableSection>
+        </>
       )}
     </div>
   );

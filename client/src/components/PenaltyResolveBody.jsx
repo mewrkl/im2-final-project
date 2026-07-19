@@ -10,7 +10,9 @@ import Field from './form/Field.jsx';
 import Select from './form/Select.jsx';
 import TextInput from './form/TextInput.jsx';
 import FormActions from './form/FormActions.jsx';
+import TextArea from './form/TextArea.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 
 function Detail({ label, children }) {
   return (
@@ -37,6 +39,11 @@ function Detail({ label, children }) {
  */
 export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolved, cancelLabel }) {
   const { showToast } = useToast();
+  // Waiving writes off real money and cannot be re-assessed, so the server
+  // restricts it to administrators. Mirrored here for affordance only — the
+  // gate that matters is in penalties.service.js.
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'Administrator';
   const [penalty, setPenalty] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -47,6 +54,7 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
   const [resolutionMethod, setResolutionMethod] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
+  const [waiveReason, setWaiveReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   // Waiving is irreversible (the penalty is written off, not just resolved)
@@ -64,6 +72,7 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
     setResolutionMethod('');
     setPaymentMethod('');
     setReferenceNo('');
+    setWaiveReason('');
     setPenalty(null);
     setConfirming(false);
 
@@ -112,7 +121,7 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
                   }
                 : {}),
             }
-          : { status: 'Waived' };
+          : { status: 'Waived', waive_reason: waiveReason.trim() };
       const result = await resolvePenalty(penaltyId, body);
       showToast(action === 'resolve' ? 'Penalty resolved' : 'Penalty waived');
       onResolved?.(result);
@@ -126,6 +135,13 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
   function submit(event) {
     event.preventDefault();
     if (action === 'waive') {
+      if (!waiveReason.trim()) {
+        // Caught before the confirm pane rather than after it: the reason
+        // belongs with the decision, not as a hurdle once staff have already
+        // committed to it.
+        setFormError('Give a reason for waiving this penalty.');
+        return;
+      }
       setFormError('');
       setConfirming(true);
       return;
@@ -178,6 +194,15 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
               </Detail>
             )}
             <Detail label="Assessed at">{formatDate(penalty.assessed_at)}</Detail>
+            <Detail label={penalty.status === 'Waived' ? 'Waived by' : 'Resolved by'}>
+              {penalty.resolved_by_name || <span className="text-gray-400">—</span>}
+              {penalty.resolved_at ? ` · ${formatDate(penalty.resolved_at)}` : ''}
+            </Detail>
+            {penalty.waive_reason && (
+              <div className="sm:col-span-2">
+                <Detail label="Reason for waiving">{penalty.waive_reason}</Detail>
+              </div>
+            )}
           </>
         )}
       </dl>
@@ -188,6 +213,11 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
           <p className="text-sm text-gray-600">
             The {formatMoney(penalty.penalty_amount)} penalty will be written off and cannot be re-assessed.
           </p>
+          <div className="rounded-md bg-gray-50 px-3 py-2 ring-1 ring-inset ring-gray-200">
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Reason on record</p>
+            <p className="mt-0.5 text-sm text-gray-900">{waiveReason.trim()}</p>
+          </div>
+          <p className="text-sm text-gray-500">This will be recorded against your account.</p>
 
           {formError && (
             <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
@@ -224,16 +254,27 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
             >
               Resolve
             </button>
+            {/* Shown disabled to non-admins rather than hidden: a control that
+                silently vanishes reads as a bug, and staff need to know the
+                option exists so they can escalate to someone who has it. */}
             <button
               type="button"
               onClick={() => setAction('waive')}
+              disabled={!isAdmin}
+              title={isAdmin ? undefined : 'Waiving requires an administrator'}
               className={`rounded px-4 py-1.5 text-sm font-medium transition-colors ${
                 action === 'waive' ? 'bg-accent-600 text-white shadow-card' : 'text-gray-600 hover:text-gray-900'
-              }`}
+              } ${!isAdmin ? 'cursor-not-allowed opacity-40 hover:text-gray-600' : ''}`}
             >
               Waive
             </button>
           </div>
+
+          {!isAdmin && (
+            <p className="-mt-1 text-xs text-gray-500">
+              Waiving a penalty requires an administrator. You can still record a payment above.
+            </p>
+          )}
 
           {action === 'resolve' ? (
             <>
@@ -268,7 +309,17 @@ export default function PenaltyResolveBody({ penaltyId, open, onCancel, onResolv
               )}
             </>
           ) : (
-            <p className="text-sm text-gray-500">The penalty will be waived — no resolution method is recorded.</p>
+            <>
+              <p className="text-sm text-gray-500">The penalty will be waived — no resolution method is recorded.</p>
+              <Field label="Reason for waiving" required>
+                <TextArea
+                  maxLength={500}
+                  placeholder="Why is this charge being written off? e.g. storm closure delayed the return"
+                  value={waiveReason}
+                  onChange={(e) => setWaiveReason(e.target.value)}
+                />
+              </Field>
+            </>
           )}
 
           <FormActions

@@ -8,9 +8,12 @@ import * as inventoryApi from '../api/inventory.js';
 import { EnumsContext } from '../context/EnumsContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
 
+// getMaintenanceSummary is deliberately NOT mocked here: the page no longer
+// imports or calls it (the summary/bento landing was reverted back to the
+// stage-grouped table view), so a stray call would blow up with "is not a
+// function" instead of silently passing.
 vi.mock('../api/maintenance.js', () => ({
   listMaintenance: vi.fn(),
-  getMaintenanceSummary: vi.fn(),
   getMaintenance: vi.fn(),
   createMaintenance: vi.fn(),
   updateMaintenanceStatus: vi.fn(),
@@ -29,14 +32,59 @@ const ENUMS = {
   maintenanceCreateStatuses: ['Scheduled', 'In Progress'],
 };
 
-// Scheduled is deliberately zero: the summary must still render its card
-// (muted), and clicking it must still open the (empty) filtered table.
-const SUMMARY = {
-  by_status: [
-    { status: 'Scheduled', count: 0, estimated_total: '0.00', actual_total: '0.00' },
-    { status: 'In Progress', count: 1, estimated_total: '350.00', actual_total: '0.00' },
-    { status: 'Completed', count: 2, estimated_total: '1300.00', actual_total: '1450.00' },
-  ],
+// One row per pipeline stage, so the grouped "All" view has something to show
+// in every section. Cost fields are varied on purpose: SCHEDULED has neither
+// figure (nothing quoted yet), DIAGNOSING has only an estimate, COMPLETED has
+// both (billed on quote) — exercising all three branches of the Cost column.
+const SCHEDULED_ROW = {
+  maintenance_id: 10,
+  inventory_id: 20,
+  serial_number: 'CN-EOSR5-020',
+  model: 'EOS R5',
+  brand: 'Canon',
+  maintenance_type: 'Preventive',
+  status: 'Scheduled',
+  description: 'Firmware check',
+  estimated_cost: null,
+  actual_cost: null,
+  performed_by: null,
+  started_at: null,
+  completed_at: null,
+  created_at: '2026-07-18 08:00:00',
+};
+
+const DIAGNOSING_ROW = {
+  maintenance_id: 11,
+  inventory_id: 21,
+  serial_number: 'SN-A7IV-021',
+  model: 'A7 IV',
+  brand: 'Sony',
+  maintenance_type: 'Corrective',
+  status: 'Diagnosing',
+  description: 'Shutter fault',
+  estimated_cost: '375.00',
+  actual_cost: null,
+  performed_by: 'Juan Cruz',
+  started_at: '2026-07-17 09:00:00',
+  completed_at: null,
+  created_at: '2026-07-17 08:30:00',
+};
+
+const AWAITING_PARTS_ROW = {
+  maintenance_id: 12,
+  inventory_id: 22,
+  serial_number: 'GD-AD200-022',
+  model: 'AD200Pro',
+  brand: 'Godox',
+  maintenance_type: 'Corrective',
+  status: 'Awaiting Parts',
+  description: 'Battery door replacement',
+  estimated_cost: '220.00',
+  actual_cost: null,
+  performed_by: 'Juan Cruz',
+  started_at: '2026-07-16 09:00:00',
+  completed_at: null,
+  created_at: '2026-07-16 08:30:00',
 };
 
 const IN_PROGRESS_ROW = {
@@ -57,6 +105,23 @@ const IN_PROGRESS_ROW = {
   created_at: '2026-07-06 09:00:00',
 };
 
+const TESTING_ROW = {
+  maintenance_id: 13,
+  inventory_id: 23,
+  serial_number: 'NK-D850-023',
+  model: 'D850',
+  brand: 'Nikon',
+  maintenance_type: 'Calibration',
+  status: 'Testing',
+  description: 'AF calibration check',
+  estimated_cost: '150.00',
+  actual_cost: null,
+  performed_by: 'Juan Cruz',
+  started_at: '2026-07-15 09:00:00',
+  completed_at: null,
+  created_at: '2026-07-15 08:30:00',
+};
+
 const COMPLETED_ROW = {
   maintenance_id: 3,
   inventory_id: 3,
@@ -74,6 +139,33 @@ const COMPLETED_ROW = {
   completed_at: '2026-05-05 12:00:00',
   created_at: '2026-05-05 08:00:00',
 };
+
+const CANCELLED_ROW = {
+  maintenance_id: 14,
+  inventory_id: 24,
+  serial_number: 'MF055-024',
+  model: 'MT055 Aluminum Tripod',
+  brand: 'Manfrotto',
+  maintenance_type: 'Corrective',
+  status: 'Cancelled',
+  description: 'Booked in error',
+  estimated_cost: null,
+  actual_cost: null,
+  performed_by: null,
+  started_at: null,
+  completed_at: null,
+  created_at: '2026-07-14 08:00:00',
+};
+
+const ALL_STAGE_ROWS = [
+  SCHEDULED_ROW,
+  DIAGNOSING_ROW,
+  AWAITING_PARTS_ROW,
+  IN_PROGRESS_ROW,
+  TESTING_ROW,
+  COMPLETED_ROW,
+  CANCELLED_ROW,
+];
 
 const LOG_2_DETAIL = {
   ...IN_PROGRESS_ROW,
@@ -105,9 +197,10 @@ const LOG_1_DAMAGE_DETAIL = {
   assessment_charge_to_customer: '500.00',
 };
 
-// The real server filters by `status` (+ optional `inventory`); the page
-// issues one listMaintenance() call for whichever table is currently shown.
-function mockListMaintenance(rows = [IN_PROGRESS_ROW, COMPLETED_ROW]) {
+// The real server filters by `status` (+ optional `inventory`); each
+// StageSection/paginated view issues its own listMaintenance() call scoped
+// to what it's showing.
+function mockListMaintenance(rows = ALL_STAGE_ROWS) {
   maintenanceApi.listMaintenance.mockImplementation(({ status, inventory, page = 1, pageSize = 20 } = {}) => {
     let filtered = rows;
     if (status) filtered = filtered.filter((r) => r.status === status);
@@ -133,6 +226,26 @@ function BackButton() {
   );
 }
 
+// Each grouped section's disclosure is an `<h2><button aria-expanded
+// aria-controls>…</button></h2>` — the button's own text includes the
+// title, count, and summary, so it can't be matched by an exact role name.
+// The plain-text filter pill for the same word has no `aria-expanded`
+// attribute, which is what disambiguates the two.
+function sectionToggle(title) {
+  return screen
+    .getAllByRole('button')
+    .find((btn) => btn.hasAttribute('aria-expanded') && within(btn).queryByText(title));
+}
+
+function sectionEl(title) {
+  return sectionToggle(title).closest('section');
+}
+
+async function openSection(user, title) {
+  await user.click(sectionToggle(title));
+  return sectionEl(title);
+}
+
 function renderPage(initialEntry = '/maintenance') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -153,103 +266,162 @@ describe('Maintenance page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListMaintenance();
-    maintenanceApi.getMaintenanceSummary.mockResolvedValue(SUMMARY);
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_2_DETAIL);
     inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
   });
 
-  it('the All state is a summary — status cards with counts, no table, and no list fetch', async () => {
+  it('the All view lands as seven collapsed bars, in enum order — counts and summaries fetched, no rows in the DOM', async () => {
     const { container } = renderPage();
 
-    const inProgressCard = await screen.findByRole('link', { name: /In Progress/ });
-    expect(inProgressCard).toHaveAttribute('href', '/maintenance?status=In%20Progress');
-    expect(within(inProgressCard).getByText('1')).toBeInTheDocument();
-    // Open work reports what it was QUOTED, not what it has cost — nothing has
-    // been billed on an unfinished job.
-    expect(within(inProgressCard).getByText('₱350.00 quoted')).toBeInTheDocument();
+    // Counts arrive asynchronously; the bars themselves are on screen at
+    // once, closed.
+    expect(await within(sectionToggle('Scheduled')).findByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Diagnosing')).getByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Cancelled')).getByText('1')).toBeInTheDocument();
 
-    const completedCard = screen.getByRole('link', { name: /Completed/ });
-    expect(completedCard).toHaveAttribute('href', '/maintenance?status=Completed');
-    // Finished work reports what it actually COST. The fixture's two totals
-    // differ on purpose (est. 1,300 vs actual 1,450), so a card that read the
-    // wrong field would show 1,300 and fail here rather than passing by luck.
-    expect(within(completedCard).getByText('₱1,450.00 spent')).toBeInTheDocument();
+    const headings = screen.getAllByRole('heading', { level: 2 });
+    expect(headings).toHaveLength(7);
+    ENUMS.maintenanceStatus.forEach((status, i) => {
+      expect(within(headings[i]).getByText(status)).toBeInTheDocument();
+    });
 
-    expect(container.querySelector('table')).not.toBeInTheDocument();
-    expect(maintenanceApi.listMaintenance).not.toHaveBeenCalled();
-    expect(maintenanceApi.getMaintenanceSummary).toHaveBeenCalled();
+    expect(screen.getByText('Booked, not yet started')).toBeInTheDocument();
+    expect(screen.getByText('Being inspected to find the fault')).toBeInTheDocument();
+    expect(screen.getByText('Fault known — waiting on a part or supplier')).toBeInTheDocument();
+    expect(screen.getByText('On the bench, being repaired or serviced')).toBeInTheDocument();
+    expect(screen.getByText('Repair complete — verifying before release')).toBeInTheDocument();
+    expect(screen.getByText('Released back to inventory')).toBeInTheDocument();
+    expect(screen.getByText('Booked, then withdrawn without repair')).toBeInTheDocument();
+
+    for (const title of ENUMS.maintenanceStatus) {
+      expect(sectionToggle(title)).toHaveAttribute('aria-expanded', 'false');
+    }
+    expect(container.querySelectorAll('table').length).toBe(0);
+    expect(screen.queryByText('CN-EOSR5-020')).not.toBeInTheDocument();
+    expect(screen.queryByText('MF055-024')).not.toBeInTheDocument();
+
+    // Every section fetches on landing regardless of its closed state — the
+    // closed bar's own count still has to be true.
+    for (const status of ENUMS.maintenanceStatus) {
+      expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status }));
+    }
   });
 
-  it('a zero-count status still shows its card — muted but clickable', async () => {
+  it('an open (non-terminal) stage only offers "View all" once its rows are actually truncated', async () => {
+    maintenanceApi.listMaintenance.mockImplementation(({ status, page = 1, pageSize = 20 } = {}) => {
+      if (status === 'Scheduled') return Promise.resolve({ rows: [SCHEDULED_ROW], total: 1, page, pageSize });
+      if (status === 'Diagnosing') return Promise.resolve({ rows: [DIAGNOSING_ROW], total: 150, page, pageSize });
+      return Promise.resolve({ rows: [], total: 0, page, pageSize });
+    });
+    const user = userEvent.setup();
     renderPage();
-    const scheduledCard = await screen.findByRole('link', { name: /Scheduled/ });
-    expect(scheduledCard).toHaveAttribute('href', '/maintenance?status=Scheduled');
-    expect(within(scheduledCard).getByText('0')).toHaveClass('text-gray-400');
+    await within(sectionToggle('Scheduled')).findByText('1');
+
+    const scheduledSection = await openSection(user, 'Scheduled');
+    expect(within(scheduledSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
+
+    const diagnosingSection = await openSection(user, 'Diagnosing');
+    expect(within(diagnosingSection).getByRole('button', { name: 'View all →' })).toBeInTheDocument();
   });
 
-  it('clicking a stat card switches to the filtered table — only then is the list fetched', async () => {
+  it('a terminal stage (Completed/Cancelled) offers "View all" whenever it has any rows, even untruncated', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Completed')).findByText('1');
+
+    const completedSection = await openSection(user, 'Completed');
+    expect(within(completedSection).getByRole('button', { name: 'View all →' })).toBeInTheDocument();
+
+    const cancelledSection = await openSection(user, 'Cancelled');
+    expect(within(cancelledSection).getByRole('button', { name: 'View all →' })).toBeInTheDocument();
+  });
+
+  it('clicking "View all" on a stage section switches to that stage\'s single paginated table', async () => {
     const user = userEvent.setup();
     const { container } = renderPage();
+    await within(sectionToggle('Completed')).findByText('1');
 
-    await user.click(await screen.findByRole('link', { name: /In Progress/ }));
+    const completedSection = await openSection(user, 'Completed');
+    await user.click(within(completedSection).getByRole('button', { name: 'View all →' }));
 
-    expect(await screen.findByText('GDSL60-009')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Completed' })).toBeInTheDocument();
     expect(container.querySelector('table')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/maintenance?status=In%20Progress');
-    expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'In Progress' }));
+    expect(screen.queryByText('CN-EOSR5-020')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/maintenance?status=Completed');
   });
 
-  it('browser Back from a filtered table returns to the summary', async () => {
+  it('the Cost column shows actual cost, else an estimate tagged "est.", else "Awaiting quote"', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage();
+    renderPage();
+    await within(sectionToggle('Scheduled')).findByText('1');
 
-    await user.click(await screen.findByRole('link', { name: /In Progress/ }));
-    await screen.findByText('GDSL60-009');
+    const scheduledSection = await openSection(user, 'Scheduled');
+    const scheduledRow = within(scheduledSection).getByText('CN-EOSR5-020').closest('tr');
+    expect(within(scheduledRow).getByText('Awaiting quote')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'back-probe' }));
+    // MoneyCell splits the peso sign and amount into separate spans (same
+    // idiom as Deposits.test.jsx), so the amount is checked without the ₱.
+    const diagnosingSection = await openSection(user, 'Diagnosing');
+    const diagnosingRow = within(diagnosingSection).getByText('SN-A7IV-021').closest('tr');
+    expect(within(diagnosingRow).getByText('375.00')).toBeInTheDocument();
+    expect(within(diagnosingRow).getByText('est.')).toBeInTheDocument();
 
-    expect(await screen.findByRole('link', { name: /Completed/ })).toBeInTheDocument();
-    expect(container.querySelector('table')).not.toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent(/\/maintenance$/);
+    const completedSection = await openSection(user, 'Completed');
+    const completedRow = within(completedSection).getByText('NK-Z6M3-003').closest('tr');
+    expect(within(completedRow).getByText('500.00')).toBeInTheDocument();
+    expect(within(completedRow).queryByText('est.')).not.toBeInTheDocument();
   });
 
-  it('the All pill from a filtered table returns to the summary too', async () => {
+  it('the Stage column pairs the badge with a pipeline position, and a Cancelled row gets no counter', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage('/maintenance?status=Completed');
-    await screen.findByText('NK-Z6M3-003');
+    renderPage();
+    await within(sectionToggle('Scheduled')).findByText('1');
 
-    await user.click(screen.getByRole('button', { name: 'All' }));
+    const scheduledSection = await openSection(user, 'Scheduled');
+    const scheduledRow = within(scheduledSection).getByText('CN-EOSR5-020').closest('tr');
+    expect(within(scheduledRow).getByText('1 of 6')).toBeInTheDocument();
 
-    expect(await screen.findByRole('link', { name: /In Progress/ })).toBeInTheDocument();
-    expect(container.querySelector('table')).not.toBeInTheDocument();
+    const completedSection = await openSection(user, 'Completed');
+    const completedRow = within(completedSection).getByText('NK-Z6M3-003').closest('tr');
+    expect(within(completedRow).getByText('6 of 6')).toBeInTheDocument();
+
+    const cancelledSection = await openSection(user, 'Cancelled');
+    const cancelledRow = within(cancelledSection).getByText('MF055-024').closest('tr');
+    expect(within(cancelledRow).queryByText(/of 6/)).not.toBeInTheDocument();
   });
 
-  it('a ?status= deep link renders the filtered table directly and never fetches the summary', async () => {
+  it('a ?status= deep link renders only the filtered table, never the grouped stage sections', async () => {
     const { container } = renderPage('/maintenance?status=Completed');
 
     expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
     expect(container.querySelector('table')).toBeInTheDocument();
-    expect(maintenanceApi.getMaintenanceSummary).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: 'Scheduled' })).not.toBeInTheDocument();
+    expect(maintenanceApi.listMaintenance).toHaveBeenCalledTimes(1);
     expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ status: 'Completed' }));
   });
 
-  it('an ?inventory= deep link with no status shows the full "All results" table, not the summary', async () => {
+  it('an ?inventory= deep link with no status shows every stage for that unit in one "All results" table', async () => {
     mockListMaintenance([{ ...IN_PROGRESS_ROW, inventory_id: 9 }]);
     const { container } = renderPage('/maintenance?inventory=9');
     await screen.findByText('GDSL60-009');
 
     expect(container.querySelector('table')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Scheduled/ })).not.toBeInTheDocument();
-    expect(maintenanceApi.getMaintenanceSummary).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: 'Scheduled' })).not.toBeInTheDocument();
     expect(maintenanceApi.listMaintenance).toHaveBeenCalledWith(expect.objectContaining({ inventory: '9' }));
     expect(screen.getByText('Filtered to unit #9')).toBeInTheDocument();
   });
 
-  it('a summary fetch failure shows the banner, never a blank page', async () => {
-    maintenanceApi.getMaintenanceSummary.mockRejectedValue(new Error('boom'));
-    renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
+  it('clearing the ?inventory= chip returns to the grouped stage view', async () => {
+    mockListMaintenance([{ ...IN_PROGRESS_ROW, inventory_id: 9 }]);
+    const user = userEvent.setup();
+    renderPage('/maintenance?inventory=9');
+    await screen.findByText('GDSL60-009');
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+
+    expect(await within(sectionToggle('Scheduled')).findByText('Scheduled')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).not.toHaveTextContent('inventory=9');
   });
 
   it('an open log offers the next stage, the completion form, and a cancel path', async () => {
@@ -350,19 +522,21 @@ describe('Maintenance page', () => {
     );
   });
 
-  it('?log= opens that log from the summary view, where no table is mounted', async () => {
-    // The damage detail links here with a specific log number. The summary
-    // view renders no table at all, so a modal owned by the table could never
-    // have opened for this URL — it used to link to ?inventory= and land on a
-    // unit-filtered list instead of the log it named.
+  it('?log= opens that log from the grouped stage view, which stays mounted underneath', async () => {
+    // The damage detail links here with a specific log number. The modal is
+    // page-level (not owned by any one table), so it has to open over the
+    // grouped "All" view too — it used to only work by linking to
+    // ?inventory= and landing on a unit-filtered list instead of the log
+    // it named.
     maintenanceApi.getMaintenance.mockResolvedValue(LOG_1_DAMAGE_DETAIL);
     renderPage('/maintenance?log=1');
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Maintenance #1')).toBeInTheDocument();
     await waitFor(() => expect(maintenanceApi.getMaintenance).toHaveBeenCalledWith(1));
-    // Still the summary — the deep link opened a log without changing the view.
-    expect(maintenanceApi.listMaintenance).not.toHaveBeenCalled();
+    // The grouped stage sections are still there underneath — ?log= didn't
+    // switch the view to a filtered table.
+    expect(sectionToggle('Scheduled')).toBeInTheDocument();
   });
 
   it('closing the detail modal clears ?log= from the URL', async () => {

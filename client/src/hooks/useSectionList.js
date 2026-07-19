@@ -18,7 +18,7 @@ import { ApiError } from '../api/client.js';
  * `fetcher()` must return the shared `{ rows, total, page, pageSize }`
  * shape. Re-fetches whenever `deps` changes.
  */
-export function useSectionList(fetcher, deps, { pageSize = 100 } = {}) {
+export function useSectionList(fetcher, deps, { pageSize = 100, enabled = true } = {}) {
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -29,6 +29,12 @@ export function useSectionList(fetcher, deps, { pageSize = 100 } = {}) {
   const requestIdRef = useRef(0);
 
   useEffect(() => {
+    // `enabled: false` parks the section without unmounting it — the list
+    // pages keep these calls alive while a single filtered table is on
+    // screen, and a section that fetched anyway would spend a request per
+    // status on rows nobody is looking at. Flipping back to true refetches.
+    if (!enabled) return undefined;
+
     let unmounted = false;
     const requestId = ++requestIdRef.current;
     setLoading(true);
@@ -54,7 +60,7 @@ export function useSectionList(fetcher, deps, { pageSize = 100 } = {}) {
       unmounted = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, enabled]);
 
   return { rows, total, loading, error };
 }

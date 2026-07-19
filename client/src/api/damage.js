@@ -14,3 +14,8 @@ export function getDamage(id) {
 export function createDamage(body) {
   return apiFetch('/damage', { method: 'POST', body });
 }
+
+/** Supersedes an assessment (admin-only, ADR-0031). Not a DELETE — the row is kept. */
+export function voidDamage(id, body) {
+  return apiFetch(`/damage/${id}/void`, { method: 'POST', body });
+}

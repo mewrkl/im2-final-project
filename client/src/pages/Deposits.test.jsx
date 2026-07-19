@@ -9,7 +9,6 @@ import { ToastProvider } from '../context/ToastContext.jsx';
 
 vi.mock('../api/deposits.js', () => ({
   listDeposits: vi.fn(),
-  getDepositsSummary: vi.fn(),
   getDeposit: vi.fn(),
   getDepositSuggestion: vi.fn(),
   resolveDeposit: vi.fn(),
@@ -19,21 +18,6 @@ vi.mock('../api/deposits.js', () => ({
 const ENUMS = {
   depositStatus: ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'],
   depositMethod: ['Cash', 'GCash'],
-};
-
-// Partial Refund is deliberately zero: the summary must still render its
-// card (muted), and clicking it must still open the (empty) filtered table.
-const SUMMARY = {
-  by_status: [
-    { status: 'Held', count: 1, amount_total: '15000.00', refund_total: '0.00', retained_total: '0.00' },
-    { status: 'Full Refund', count: 2, amount_total: '30000.00', refund_total: '30000.00', retained_total: '0.00' },
-    { status: 'Partial Refund', count: 0, amount_total: '0.00', refund_total: '0.00', retained_total: '0.00' },
-    { status: 'Forfeited', count: 1, amount_total: '23000.00', refund_total: '0.00', retained_total: '23000.00' },
-  ],
-  by_collection_method: [
-    { method: 'Cash', count: 2 },
-    { method: 'GCash', count: 2 },
-  ],
 };
 
 const HELD_ROW = {
@@ -94,6 +78,8 @@ const SUGGESTION = {
 
 // A resolved deposit still carrying an Outstanding balance — the row the
 // "Balance owed" filter and the dashboard's deep-link both exist to surface.
+// Also Forfeited, so it lands in the Forfeited preview/table alongside
+// FORFEITED_ROW — a realistic multi-row terminal section.
 const OUTSTANDING_BALANCE_ROW = {
   deposit_id: 3,
   rental_id: 3,
@@ -109,8 +95,9 @@ const OUTSTANDING_BALANCE_ROW = {
   uncovered_status: 'Outstanding',
 };
 
-// The real server filters by `status`/`uncovered`; the table view issues one
-// listDeposits() call for the active filter combination.
+// The real server filters by `status`/`uncovered`; the grouped "All" view
+// issues one listDeposits() call per section (Held + each terminal preview),
+// and the single-status view issues one more for whatever filter is active.
 function mockListDeposits() {
   depositsApi.listDeposits.mockImplementation(({ status, uncovered, page = 1, pageSize = 20 } = {}) => {
     let rows = [HELD_ROW, FORFEITED_ROW, OUTSTANDING_BALANCE_ROW];
@@ -137,6 +124,26 @@ function BackButton() {
   );
 }
 
+// Each grouped section's disclosure is an `<h2><button aria-expanded
+// aria-controls>…</button></h2>` — the button's own text includes the
+// title, count, and summary, so it can't be matched by an exact role name.
+// The plain-text filter pill for the same word has no `aria-expanded`
+// attribute, which is what disambiguates the two.
+function sectionToggle(title) {
+  return screen
+    .getAllByRole('button')
+    .find((btn) => btn.hasAttribute('aria-expanded') && within(btn).queryByText(title));
+}
+
+function sectionEl(title) {
+  return sectionToggle(title).closest('section');
+}
+
+async function openSection(user, title) {
+  await user.click(sectionToggle(title));
+  return sectionEl(title);
+}
+
 function renderPage(initialEntry = '/deposits') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -153,112 +160,187 @@ function renderPage(initialEntry = '/deposits') {
   );
 }
 
-describe('Deposits page', () => {
+describe('Deposits page — grouped "All" view', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListDeposits();
-    depositsApi.getDepositsSummary.mockResolvedValue(SUMMARY);
     depositsApi.getDeposit.mockResolvedValue(DEPOSIT_2_DETAIL);
     depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION);
   });
 
-  it('the All state is a summary — four status cards with counts + money secondaries, no table, no list fetch, and no balance-owed language anywhere', async () => {
+  it('the All view lands as four collapsed bars — counts and summaries fetched, no rows or tables in the DOM', async () => {
     const { container } = renderPage();
 
-    const heldCard = await screen.findByRole('link', { name: /Held/ });
-    expect(heldCard).toHaveAttribute('href', '/deposits?status=Held');
-    expect(within(heldCard).getByText('1')).toBeInTheDocument();
-    expect(within(heldCard).getByText('₱15,000.00 held')).toBeInTheDocument();
+    expect(await within(sectionToggle('Held')).findByText('1')).toBeInTheDocument();
+    expect(within(sectionToggle('Full Refund')).getByText('0')).toBeInTheDocument();
+    expect(within(sectionToggle('Partial Refund')).getByText('0')).toBeInTheDocument();
+    expect(within(sectionToggle('Forfeited')).getByText('2')).toBeInTheDocument();
 
-    const fullRefundCard = await screen.findByRole('link', { name: /Full Refund/ });
-    expect(within(fullRefundCard).getByText('₱30,000.00 refunded')).toBeInTheDocument();
+    expect(screen.getByText('Money the shop is holding — not yet refunded, forfeited, or split')).toBeInTheDocument();
+    expect(screen.getByText('Paid back to the customer in full')).toBeInTheDocument();
+    expect(screen.getByText('Split — part returned, part kept against charges')).toBeInTheDocument();
+    expect(screen.getByText('Kept by the shop in full')).toBeInTheDocument();
 
-    const forfeitedCard = await screen.findByRole('link', { name: /Forfeited/ });
-    expect(within(forfeitedCard).getByText('₱23,000.00 retained')).toBeInTheDocument();
-
-    expect(container.querySelector('table')).not.toBeInTheDocument();
-    expect(depositsApi.listDeposits).not.toHaveBeenCalled();
-    expect(depositsApi.getDepositsSummary).toHaveBeenCalled();
-
-    // HARD rule: no uncovered/balance-owed card, field, or figure on the
-    // summary — that presentation was relocated onto the dashboard.
-    expect(screen.queryByText(/uncovered/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/balance/i)).not.toBeInTheDocument();
+    for (const title of ['Held', 'Full Refund', 'Partial Refund', 'Forfeited']) {
+      expect(sectionToggle(title)).toHaveAttribute('aria-expanded', 'false');
+    }
+    expect(container.querySelectorAll('table').length).toBe(0);
+    expect(screen.queryByText('Ana Reyes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Mark Villanueva')).not.toBeInTheDocument();
   });
 
-  it('a zero-count status still shows its card — muted but clickable', async () => {
+  it('renders Held in full plus a preview for each terminal status, with no single table on screen', async () => {
+    const { container } = renderPage();
+
+    const heldSection = await openSection(userEvent.setup(), 'Held');
+    expect(within(heldSection).getByText('Ana Reyes')).toBeInTheDocument();
+
+    // Both Forfeited-status rows land in that one preview section.
+    const forfeitedSection = await openSection(userEvent.setup(), 'Forfeited');
+    expect(within(forfeitedSection).getByText('Mark Villanueva')).toBeInTheDocument();
+    expect(within(forfeitedSection).getByText('Rico Alonzo')).toBeInTheDocument();
+
+    expect(screen.queryByText('No deposits are currently Held.')).not.toBeInTheDocument();
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held', page: 1, pageSize: 100 }));
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited', page: 1, pageSize: 5 }));
+    void container;
+  });
+
+  it('a zero-row terminal section (Partial Refund) shows its empty message and no "View all" link', async () => {
+    const user = userEvent.setup();
     renderPage();
-    const partialCard = await screen.findByRole('link', { name: /Partial Refund/ });
-    expect(partialCard).toHaveAttribute('href', '/deposits?status=Partial%20Refund');
-    expect(within(partialCard).getByText('0')).toHaveClass('text-gray-400');
+    await within(sectionToggle('Held')).findByText('1');
+
+    const partialSection = await openSection(user, 'Partial Refund');
+    expect(within(partialSection).getByText('No deposits are Partial Refund yet.')).toBeInTheDocument();
+    expect(within(partialSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
   });
 
-  it('clicking a stat card switches to the filtered table — only then is the list fetched', async () => {
+  it('the Held section has no "View all" link when its queue isn\'t truncated (1 row of 1 total)', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage();
+    renderPage();
+    await within(sectionToggle('Held')).findByText('1');
 
-    await user.click(await screen.findByRole('link', { name: /Held/ }));
-
-    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
-    expect(container.querySelector('table')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Held');
-    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held' }));
+    const heldSection = await openSection(user, 'Held');
+    expect(within(heldSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
   });
 
-  it('browser Back from a filtered table returns to the summary', async () => {
+  it('a non-empty terminal preview (Forfeited, 2 rows) shows "View all", and clicking it drops to the single paginated Forfeited table', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage();
+    renderPage();
+    await within(sectionToggle('Forfeited')).findByText('2');
 
-    await user.click(await screen.findByRole('link', { name: /Held/ }));
-    await screen.findByText('Ana Reyes');
+    const forfeitedSection = await openSection(user, 'Forfeited');
+    await user.click(within(forfeitedSection).getByRole('button', { name: 'View all →' }));
 
-    await user.click(screen.getByRole('button', { name: 'back-probe' }));
-
-    expect(await screen.findByRole('link', { name: /Forfeited/ })).toBeInTheDocument();
-    expect(container.querySelector('table')).not.toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent(/\/deposits$/);
+    expect(await screen.findByRole('heading', { name: 'Forfeited', level: 2 })).toBeInTheDocument();
+    expect(sectionToggle('Held')).toBeUndefined();
+    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Forfeited');
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited' }));
   });
 
-  it('the All pill from a filtered table returns to the summary too', async () => {
+  it('clicking a row inside the grouped Held section opens the resolve modal directly', async () => {
     const user = userEvent.setup();
-    const { container } = renderPage('/deposits?status=Forfeited');
-    await screen.findByText('Mark Villanueva');
+    renderPage();
+    const heldSection = await openSection(user, 'Held');
+    await user.click(within(heldSection).getByText('Ana Reyes'));
 
-    // Two "All" pills are on screen in the table view (status row + the
-    // table-only balance row) — the status row is first.
-    await user.click(screen.getAllByRole('button', { name: 'All' })[0]);
-
-    expect(await screen.findByRole('link', { name: /Held/ })).toBeInTheDocument();
-    expect(container.querySelector('table')).not.toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Resolve deposit' })).toBeInTheDocument();
   });
 
-  it('a ?status= deep link renders the filtered table directly and never fetches the summary', async () => {
+  it('resolving a deposit from the grouped view refetches the Held section (refreshKey bump)', async () => {
+    const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Full Refund', refund_amount: '23000.00' });
+    renderPage();
+    const heldSection = await openSection(user, 'Held');
+    await user.click(within(heldSection).getByText('Ana Reyes'));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(1, { status: 'Full Refund' }));
+
+    await waitFor(() => {
+      const heldCalls = depositsApi.listDeposits.mock.calls.filter(([arg]) => arg.status === 'Held');
+      expect(heldCalls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+});
+
+describe('Deposits page — single filtered table view', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListDeposits();
+    depositsApi.getDeposit.mockResolvedValue(DEPOSIT_2_DETAIL);
+    depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION);
+  });
+
+  it('a ?status= deep link renders the filtered table directly', async () => {
     const { container } = renderPage('/deposits?status=Forfeited');
 
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
     expect(container.querySelector('table')).toBeInTheDocument();
-    expect(depositsApi.getDepositsSummary).not.toHaveBeenCalled();
     expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited' }));
   });
 
-  // This is the dashboard tile's contract: the "Outstanding balances" tile
-  // deep-links to ?uncovered=Outstanding with no status= at all, and that
-  // must land straight on the table — never the summary, which carries no
-  // balance-owed concept at all.
-  it('a ?uncovered= deep link with no status renders the table directly and never fetches the summary', async () => {
+  it('a ?uncovered= deep link with no status renders the table directly', async () => {
     renderPage('/deposits?uncovered=Outstanding');
 
     expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
     expect(depositsApi.listDeposits).toHaveBeenCalledWith(
       expect.objectContaining({ status: '', uncovered: 'Outstanding' }),
     );
-    expect(depositsApi.getDepositsSummary).not.toHaveBeenCalled();
   });
 
-  it('a summary fetch failure shows the banner, never a blank page', async () => {
-    depositsApi.getDepositsSummary.mockRejectedValue(new Error('boom'));
-    renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
+  it('the table renders the Balance owed column (amount + status badge), rental status, refund amount, and resolved date', async () => {
+    renderPage('/deposits?uncovered=Outstanding');
+
+    const row = (await screen.findByText('Rico Alonzo')).closest('tr');
+    expect(within(row).getByText('₱3,200.00')).toBeInTheDocument();
+    expect(within(row).getByText('Outstanding')).toBeInTheDocument();
+    expect(within(row).getByText('Returned')).toBeInTheDocument();
+    // MoneyCell splits the peso sign and amount into separate spans.
+    expect(within(row).getByText('0.00')).toBeInTheDocument(); // refund_amount
+  });
+
+  it('a Held deposit\'s "Balance owed" and "Refunded" columns render the empty placeholder', async () => {
+    renderPage('/deposits?status=Held');
+
+    const row = (await screen.findByText('Ana Reyes')).closest('tr');
+    // Two dashes: refund_amount and uncovered_amount are both null for a
+    // still-Held deposit.
+    expect(within(row).getAllByText('—').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('browser Back from a filtered table returns to the grouped "All" view', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    // Drill in via the Forfeited status pill.
+    await within(sectionToggle('Held')).findByText('1');
+    await user.click(screen.getByRole('button', { name: 'Forfeited' }));
+    await screen.findByText('Mark Villanueva');
+
+    await user.click(screen.getByRole('button', { name: 'back-probe' }));
+
+    await within(sectionToggle('Held')).findByText('1');
+    expect(screen.getByTestId('location')).toHaveTextContent(/\/deposits$/);
+    void container;
+  });
+
+  it('the All status pill from a filtered table returns to the grouped view', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage('/deposits?status=Forfeited');
+    await screen.findByText('Mark Villanueva');
+
+    // Two "All" pills are on screen in the table view (status row + the
+    // balance-owed row) — the status row is first.
+    await user.click(screen.getAllByRole('button', { name: 'All' })[0]);
+
+    await within(sectionToggle('Held')).findByText('1');
+    void container;
   });
 
   it('opening a Held row from the filtered table shows the resolve form with the mocked suggestion breakdown', async () => {
@@ -335,54 +417,84 @@ describe('Deposits page', () => {
 
     await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(1, { status: 'Forfeited' }));
   });
+
+  it('successfully resolving a deposit from the filtered table reloads it', async () => {
+    const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...DEPOSIT_2_DETAIL, status: 'Full Refund', refund_amount: '23000.00' });
+    renderPage('/deposits?status=Held');
+    await user.click(await screen.findByText('Ana Reyes'));
+
+    depositsApi.listDeposits.mockClear();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() => expect(depositsApi.resolveDeposit).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held' })),
+    );
+  });
 });
 
-describe('Deposits page — Balance owed (uncovered) filter (table view only)', () => {
+describe('Deposits page — Balance owed (uncovered) filter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListDeposits();
-    depositsApi.getDepositsSummary.mockResolvedValue(SUMMARY);
     depositsApi.getDeposit.mockResolvedValue(DEPOSIT_2_DETAIL);
     depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION);
   });
 
-  it('the Balance owed pills are absent from the summary but appear once a status filter drops into the table', async () => {
-    const user = userEvent.setup();
+  it('the Balance owed pill row offers Paid and Written Off, but NOT Outstanding', async () => {
     renderPage();
-    await screen.findByRole('link', { name: /Held/ });
-    expect(screen.queryByRole('button', { name: 'Outstanding' })).not.toBeInTheDocument();
+    await within(sectionToggle('Held')).findByText('1');
 
-    await user.click(screen.getByRole('link', { name: /Held/ }));
-    await screen.findByText('Ana Reyes');
-    expect(screen.getByRole('button', { name: 'Outstanding' })).toBeInTheDocument();
+    expect(screen.getByText('Balance owed', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Paid' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Written Off' })).toBeInTheDocument();
+    // Outstanding is settlement WORK, and settlement work is single-homed on
+    // the Rentals page (?settlement=balance_owed). Paid/Written Off stay
+    // because Rentals cannot tell them apart — both are simply "no
+    // Outstanding balance" to its `completed` predicate.
+    expect(screen.queryByRole('button', { name: 'Outstanding' })).not.toBeInTheDocument();
   });
 
-  it('clicking the Outstanding balance pill from the table view writes ?uncovered= to the URL and drills through to a row', async () => {
+  it('clicking a balance pill composes ?uncovered= onto the active status filter', async () => {
     const user = userEvent.setup();
-    // Rico's fixture row is a Forfeited deposit with an Outstanding balance
-    // (OUTSTANDING_BALANCE_ROW), so start from the Forfeited table — the
-    // pill composes uncovered= onto whatever status filter is already active.
     renderPage('/deposits?status=Forfeited');
     await screen.findByText('Mark Villanueva');
 
-    await user.click(screen.getByRole('button', { name: 'Outstanding' }));
+    await user.click(screen.getByRole('button', { name: 'Written Off' }));
 
-    expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Forfeited&uncovered=Outstanding');
-    expect(depositsApi.listDeposits).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'Forfeited', uncovered: 'Outstanding' }),
+    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Forfeited&uncovered=Written+Off');
+    await waitFor(() =>
+      expect(depositsApi.listDeposits).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'Forfeited', uncovered: 'Written Off' }),
+      ),
     );
   });
 
-  it('a deep-link URL with ?uncovered=Outstanding (no status) pre-selects the pill, leaves the status pill on All, and returns rows', async () => {
+  it('a deep-link to ?uncovered=Outstanding still filters, with no balance pill selected', async () => {
+    // The pill was removed, but the param must keep working: the server still
+    // honours it, and old bookmarks/deep-links must not break. FilterPills
+    // does a `===` compare, so no option matches and none is pressed — a
+    // valid state, not a broken one.
     renderPage('/deposits?uncovered=Outstanding');
 
     expect(await screen.findByText('Rico Alonzo')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Outstanding' })).toHaveAttribute('aria-pressed', 'true');
+    for (const name of ['Paid', 'Written Off']) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    }
     // The status pill must read "All", not any specific status — an explicit
     // uncovered= with no status= must not be misrepresented as defaulting
     // to anything.
     const statusAllPill = screen.getAllByRole('button', { name: 'All' })[0];
     expect(statusAllPill).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('an active uncovered= filter alone (status still All) drops to the single table, not the grouped view', async () => {
+    renderPage('/deposits?uncovered=Outstanding');
+
+    await screen.findByText('Rico Alonzo');
+    expect(screen.queryByRole('heading', { name: 'Held' })).not.toBeInTheDocument();
   });
 });
