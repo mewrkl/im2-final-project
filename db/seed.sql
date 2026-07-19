@@ -415,3 +415,43 @@ INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_r
   (3, 18, 3, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-02-08 14:30:00'),
   (4, 19, 5, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-01-19 10:30:00'),
   (5, 20, 4, 150.00, 'Waived',   NULL,                NULL, NULL, '2025-12-09 11:15:00');
+
+-- ---------------------------------------------------------------------
+-- Rentals 31-33 -- the three settlement/summary states the seed lacked,
+-- so every list-page summary card and dashboard attention class has live
+-- rows to show. All three are penalty-driven (no new damage/lost lines,
+-- so no unit leaves 'Available'); units 34/37/40 were previously unused
+-- by any rental and return 'Good'. Never customer 2 (see the note above
+-- rentals 9-30).
+--  31: Returned 2 days late, penalty still PENDING, deposit still Held --
+--      the "Penalty pending" attention class and an `unsettled` slice row.
+--  32: Returned 8 days late; the 1,200.00 penalty outran a staff-reduced
+--      400.00 deposit -> Forfeited with an 800.00 shortfall the customer
+--      then PAID in cash (uncovered_status 'Paid' + balance_method).
+--  33: Returned 12 days late; the 1,800.00 penalty outran the 600.00
+--      deposit -> Forfeited with a 1,200.00 shortfall management WROTE
+--      OFF (uncovered_status 'Written Off', balance pair NULL -- nothing
+--      was collected, chk_deposit_uncovered_pair still satisfied).
+-- ---------------------------------------------------------------------
+INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes) VALUES
+  (31, 16, 1, '2026-07-05 09:00:00', '2026-07-08', '2026-07-10 15:00:00', 'Returned', 2100.00, 'Returned 2 days late; penalty not yet decided'),
+  (32, 17, 2, '2026-06-15 09:00:00', '2026-06-18', '2026-06-26 11:00:00', 'Returned',  300.00, 'Returned 8 days late'),
+  (33, 18, 1, '2026-05-01 09:00:00', '2026-05-04', '2026-05-16 10:00:00', 'Returned',  270.00, 'Returned 12 days late');
+
+INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, checkout_condition, returned_at, return_condition, line_subtotal) VALUES
+  (30, 31, 34, 700.00, 'Good condition', '2026-07-10 15:00:00', 'Good', 2100.00),
+  (31, 32, 37, 100.00, 'Good condition', '2026-06-26 11:00:00', 'Good',  300.00),
+  (32, 33, 40,  90.00, 'Good condition', '2026-05-16 10:00:00', 'Good',  270.00);
+
+--  Deposits 29/30 are the small-deposit shortfall pair: both carry the
+--  staff-override note pattern deposit 2 established, since the suggested
+--  deposit would normally have covered these penalties.
+INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
+  (28, 31, 3500.00, 'Held',      NULL, 'Cash',  NULL,                NULL, NULL, NULL,                  NULL,    NULL,          NULL,   NULL, NULL),
+  (29, 32,  400.00, 'Forfeited', 0.00, 'Cash',  NULL,                NULL, NULL, '2026-06-26 11:45:00',  800.00, 'Paid',        'Cash', NULL, 'Staff override: reduced deposit; late penalty of 1,200.00 outran it, 800.00 balance paid in cash'),
+  (30, 33,  600.00, 'Forfeited', 0.00, 'GCash', 'GCASH-2026-000033', NULL, NULL, '2026-05-16 10:45:00', 1200.00, 'Written Off', NULL,   NULL, 'Staff override: reduced deposit; late penalty of 1,800.00 outran it, 1,200.00 balance written off');
+
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at) VALUES
+  (6, 31,  2, 150.00, 'Pending',  NULL,                NULL, NULL, '2026-07-10 15:30:00'),
+  (7, 32,  8, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-06-26 11:30:00'),
+  (8, 33, 12, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-16 10:30:00');
