@@ -14,7 +14,7 @@ import PenaltyResolveModal from '../components/PenaltyResolveModal.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import ListSummary from '../components/ListSummary.jsx';
 import Card from '../components/Card.jsx';
-import StatusDonut from '../components/charts/StatusDonut.jsx';
+import HorizontalMoneyBars from '../components/charts/HorizontalMoneyBars.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 const FILTERS = [
@@ -32,9 +32,9 @@ const CARD_SECONDARY = {
   Waived: (row) => `${formatMoney(row.amount_total)} written off`,
 };
 
-// Whole-peso money for donut legends and center totals — centavos add
-// noise at glance size (same rationale as the dashboard's axis formatter).
-const donutMoney = new Intl.NumberFormat('en-PH', {
+// Whole-peso money for the by-status bars — centavos add noise at glance
+// size (same rationale as the dashboard's axis formatter).
+const wholePeso = new Intl.NumberFormat('en-PH', {
   style: 'currency',
   currency: 'PHP',
   maximumFractionDigits: 0,
@@ -75,49 +75,59 @@ function buildColumns(navigate) {
   ];
 }
 
-// The "All" state: stat cards + one amount-weighted donut, never a table
-// (instructor pattern — the table only renders once a status is chosen).
-// Mounted only while no filter is active, so the summary fetch and the
-// list fetch never run for a view that isn't showing.
+// The "All" state: one bento grid — a card per status over one full-width,
+// short amounts tile — never a table (instructor pattern — the table only
+// renders once a status is chosen). Mounted only while no filter is
+// active, so the summary fetch and the list fetch never run for a view
+// that isn't showing. The old amount-weighted donut is now three
+// horizontal bars: same amounts, but each one reads on a single line and
+// the tile is ~120px tall instead of a half-empty 220px well.
+const SUMMARY_SKELETON = [
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'chart', colSpan: 3 },
+];
+
 function PenaltiesSummary() {
   const { data, loading, error } = useSummary(getPenaltiesSummary);
 
-  const cards = (data?.by_status ?? []).map((row) => ({
-    key: row.status,
-    label: row.status,
-    count: row.count,
-    secondary: CARD_SECONDARY[row.status]?.(row),
-    // Zero-record statuses stay visible but muted (still clickable — the
-    // empty filtered table is a real destination); a nonzero Pending count
-    // is the page's one alarm.
-    tone: row.count === 0 ? 'muted' : row.status === 'Pending' ? 'alert' : 'default',
-    to: `/penalties?status=${encodeURIComponent(row.status)}`,
-  }));
+  const statusRows = data?.by_status ?? [];
+  const barData = statusRows.map((row) => ({ name: row.status, value: Number(row.amount_total) }));
 
-  const donutData = (data?.by_status ?? []).map((row) => ({ name: row.status, value: Number(row.amount_total) }));
+  const tiles = data
+    ? [
+        ...statusRows.map((row) => ({
+          key: row.status,
+          card: {
+            label: row.status,
+            count: row.count,
+            secondary: CARD_SECONDARY[row.status]?.(row),
+            // Zero-record statuses stay visible but muted (still clickable —
+            // the empty filtered table is a real destination); a nonzero
+            // Pending count is the page's one alarm.
+            tone: row.count === 0 ? 'muted' : row.status === 'Pending' ? 'alert' : 'default',
+            to: `/penalties?status=${encodeURIComponent(row.status)}`,
+          },
+        })),
+        {
+          key: 'amounts_by_status',
+          colSpan: 3,
+          content: (
+            <Card title="Penalty amounts by status">
+              <HorizontalMoneyBars
+                data={barData}
+                colors={STATUS_CHART_COLORS}
+                formatValue={(value) => wholePeso.format(value)}
+                emptyMessage="No penalties yet."
+              />
+            </Card>
+          ),
+        },
+      ]
+    : [];
 
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      cards={cards}
-      columns={3}
-      skeletonCount={3}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title="Penalty amounts by status">
-            <StatusDonut
-              data={donutData}
-              colors={STATUS_CHART_COLORS}
-              formatValue={(value) => donutMoney.format(value)}
-              centerSubLabel="assessed"
-              emptyMessage="No penalties yet."
-            />
-          </Card>
-        </div>
-      }
-    />
-  );
+  return <ListSummary loading={loading} error={error} columns={3} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
 }
 
 // The filtered view: one full paginated table for the selected status.

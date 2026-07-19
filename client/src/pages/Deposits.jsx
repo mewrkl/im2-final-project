@@ -15,7 +15,7 @@ import DepositResolveModal from '../components/DepositResolveModal.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import ListSummary from '../components/ListSummary.jsx';
 import Card from '../components/Card.jsx';
-import StatusDonut from '../components/charts/StatusDonut.jsx';
+import HorizontalMoneyBars from '../components/charts/HorizontalMoneyBars.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 const FILTERS = [
@@ -52,9 +52,9 @@ const CARD_SECONDARY = {
   Forfeited: (row) => `${formatMoney(row.retained_total)} retained`,
 };
 
-// Whole-peso money for the donut legend and center total — centavos add
-// noise at glance size (same rationale as the dashboard's axis formatter).
-const donutMoney = new Intl.NumberFormat('en-PH', {
+// Whole-peso money for the by-status bars — centavos add noise at glance
+// size (same rationale as the dashboard's axis formatter).
+const wholePeso = new Intl.NumberFormat('en-PH', {
   style: 'currency',
   currency: 'PHP',
   maximumFractionDigits: 0,
@@ -119,82 +119,108 @@ function buildColumns(navigate) {
   ];
 }
 
-// The "All" state: stat cards + a money-weighted donut + a collection-method
-// bar chart, never a table (instructor pattern — the table only renders once
-// a status or balance filter is chosen). Mounted only while neither filter is
-// active, so the summary fetch and the list fetch never run for a view that
-// isn't showing.
+// The "All" state: one bento grid — stat cards over two half-width chart
+// tiles, never a table (instructor pattern — the table only renders once
+// a status or balance filter is chosen). Mounted only while neither filter
+// is active, so the summary fetch and the list fetch never run for a view
+// that isn't showing. The old money-weighted donut is now horizontal bars:
+// same amounts, but label, bar, and exact figure sit on one line instead
+// of slices plus a separate legend.
 //
 // HARD rule: this view carries NO uncovered/balance-owed card, field, or
 // figure — that presentation was deliberately relocated onto the dashboard
 // (ADR-0013). `?uncovered=` survives only as the table view's filter.
+const SUMMARY_SKELETON = [
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'chart', colSpan: 2 },
+  { kind: 'chart', colSpan: 2 },
+];
+
 function DepositsSummary() {
   const { data, loading, error } = useSummary(getDepositsSummary);
 
-  const cards = (data?.by_status ?? []).map((row) => ({
-    key: row.status,
-    label: row.status,
-    count: row.count,
-    secondary: CARD_SECONDARY[row.status]?.(row),
-    // Zero-record statuses stay visible but muted (still clickable — the
-    // empty filtered table is a real destination).
-    tone: row.count === 0 ? 'muted' : 'default',
-    to: `/deposits?status=${encodeURIComponent(row.status)}`,
-  }));
+  const statusRows = data?.by_status ?? [];
+  const barData = statusRows.map((row) => ({ name: row.status, value: Number(row.amount_total) }));
 
-  const donutData = (data?.by_status ?? []).map((row) => ({ name: row.status, value: Number(row.amount_total) }));
-
-  const methodRows = data?.by_collection_method ?? [];
+  // A NULL collection_method (rows predating the method column) still
+  // holds real deposits — chart it as its own labeled bar instead of
+  // silently dropping it from the total.
+  const methodRows = (data?.by_collection_method ?? []).map((row) =>
+    row.method == null ? { ...row, method: 'Unrecorded' } : row
+  );
   const methodTotal = methodRows.reduce((sum, row) => sum + Number(row.count), 0);
 
-  return (
-    <ListSummary
-      loading={loading}
-      error={error}
-      cards={cards}
-      columns={4}
-      skeletonCount={4}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title="Deposit value by status">
-            <StatusDonut
-              data={donutData}
-              colors={STATUS_CHART_COLORS}
-              formatValue={(value) => donutMoney.format(value)}
-              centerSubLabel="in deposits"
-              emptyMessage="No deposits yet."
-            />
-          </Card>
-          <Card title="Collection method">
-            {methodTotal === 0 ? (
-              <p className="py-8 text-center text-sm text-gray-500">No deposits yet.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={methodRows} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                  <XAxis
-                    dataKey="method"
-                    tickLine={false}
-                    axisLine={{ stroke: '#e2e8f0' }}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                  />
-                  <YAxis
-                    tickLine={false}
-                    axisLine={false}
-                    width={32}
-                    allowDecimals={false}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                  />
-                  <Tooltip cursor={{ fill: '#f1f5f9' }} />
-                  <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </Card>
-        </div>
-      }
-    />
-  );
+  const tiles = data
+    ? [
+        ...statusRows.map((row) => ({
+          key: row.status,
+          card: {
+            label: row.status,
+            count: row.count,
+            secondary: CARD_SECONDARY[row.status]?.(row),
+            // Zero-record statuses stay visible but muted (still clickable —
+            // the empty filtered table is a real destination).
+            tone: row.count === 0 ? 'muted' : 'default',
+            to: `/deposits?status=${encodeURIComponent(row.status)}`,
+          },
+        })),
+        {
+          key: 'value_by_status',
+          colSpan: 2,
+          content: (
+            <Card title="Deposit value by status" className="h-full">
+              {/* justify-center so the compact bar list sits balanced in a
+                  tile whose height the taller method chart dictates. */}
+              <div className="flex flex-1 flex-col justify-center">
+                <HorizontalMoneyBars
+                  data={barData}
+                  colors={STATUS_CHART_COLORS}
+                  formatValue={(value) => wholePeso.format(value)}
+                  emptyMessage="No deposits yet."
+                />
+              </div>
+            </Card>
+          ),
+        },
+        {
+          key: 'collection_method',
+          colSpan: 2,
+          content: (
+            <Card title="Collection method" className="h-full">
+              {methodTotal === 0 ? (
+                <p className="py-8 text-center text-sm text-gray-500">No deposits yet.</p>
+              ) : (
+                <ResponsiveContainer width="100%" height={160}>
+                  <BarChart data={methodRows} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                    <XAxis
+                      dataKey="method"
+                      tickLine={false}
+                      axisLine={{ stroke: '#e2e8f0' }}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={32}
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                    />
+                    <Tooltip cursor={{ fill: '#f1f5f9' }} />
+                    <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </Card>
+          ),
+        },
+      ]
+    : [];
+
+  return <ListSummary loading={loading} error={error} columns={4} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
 }
 
 // The filtered view: one full paginated table for the selected status and/or
