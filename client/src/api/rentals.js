@@ -1,9 +1,15 @@
 import { apiFetch } from './client.js';
 
-/** Returns `{ rows, total, page, pageSize }`. */
-export function listRentals({ status, customer, search, page, pageSize } = {}) {
+/**
+ * Returns `{ rows, total, page, pageSize }`. `status` and `settlement`
+ * are mutually exclusive filters (the server rejects the combination) —
+ * settlement partitions CLOSED rentals by deposit state
+ * (unsettled | balance_owed | completed).
+ */
+export function listRentals({ status, settlement, customer, search, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
+  if (settlement) params.set('settlement', settlement);
   if (customer) params.set('customer', customer);
   if (search) params.set('search', search);
   if (page) params.set('page', page);

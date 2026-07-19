@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import app from '../src/app.js';
 import pool from '../src/db/pool.js';
+import * as rentalsDb from '../src/db/rentals.js';
 import sessionStore from '../src/shared/sessionStore.js';
 
 let agent;
@@ -193,6 +194,69 @@ describe('GET /api/rentals', () => {
     const res = await agent.get('/api/rentals?search=Mark Villan&status=Overdue&pageSize=100');
     expect(res.status).toBe(200);
     expect(res.body.rows.every((r) => r.status === 'Overdue' && r.customer_name.toLowerCase().startsWith('mark villan'))).toBe(true);
+  });
+});
+
+describe('GET /api/rentals?settlement=', () => {
+  it('400 on an unknown settlement value, and 400 when combined with status', async () => {
+    const unknown = await agent.get('/api/rentals?settlement=bogus');
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toContain('settlement');
+
+    const combined = await agent.get('/api/rentals?status=Returned&settlement=completed');
+    expect(combined.status).toBe(400);
+    expect(combined.body.error).toContain('cannot be combined');
+  });
+
+  it('every settlement slice contains only closed (Returned/Cancelled) rentals', async () => {
+    for (const value of ['unsettled', 'balance_owed', 'completed']) {
+      const res = await agent.get(`/api/rentals?settlement=${value}&pageSize=100`);
+      expect(res.status).toBe(200);
+      expect(res.body.rows.every((r) => r.status === 'Returned' || r.status === 'Cancelled')).toBe(true);
+    }
+  });
+
+  it('a freshly returned rental with its deposit still Held is unsettled — and in no other slice', async () => {
+    const checkout = await checkoutFresh([39], 3);
+    const [lineRows] = await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [
+      checkout.rental_id,
+    ]);
+    const returned = await agent.post(`/api/rentals/${checkout.rental_id}/return`).send({
+      items: [{ rental_item_id: lineRows[0].rental_item_id, return_condition: 'Good' }],
+    });
+    expect(returned.status).toBe(200);
+
+    // Presence-by-id (parallel-suite rule) with a big page.
+    const unsettled = await agent.get('/api/rentals?settlement=unsettled&pageSize=100');
+    expect(unsettled.body.rows.some((r) => r.rental_id === checkout.rental_id)).toBe(true);
+
+    const balanceOwed = await agent.get('/api/rentals?settlement=balance_owed&pageSize=100');
+    expect(balanceOwed.body.rows.some((r) => r.rental_id === checkout.rental_id)).toBe(false);
+
+    const completed = await agent.get('/api/rentals?settlement=completed&pageSize=100');
+    expect(completed.body.rows.some((r) => r.rental_id === checkout.rental_id)).toBe(false);
+  });
+
+  it('the three slices partition the closed rentals exactly (single consistent snapshot)', async () => {
+    // All five counts inside one REPEATABLE READ transaction: the first
+    // read pins an InnoDB snapshot, so a concurrent suite committing a
+    // return between the counts cannot skew the equality. Read-only —
+    // rolled back, and markOverdue is deliberately not involved (the
+    // partition is defined over closed rentals; the Active/Overdue flip
+    // can't move a row in or out of it).
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const unsettled = await rentalsDb.count(conn, { settlement: 'unsettled' });
+      const balanceOwed = await rentalsDb.count(conn, { settlement: 'balance_owed' });
+      const completed = await rentalsDb.count(conn, { settlement: 'completed' });
+      const returned = await rentalsDb.count(conn, { status: 'Returned' });
+      const cancelled = await rentalsDb.count(conn, { status: 'Cancelled' });
+      expect(unsettled + balanceOwed + completed).toBe(returned + cancelled);
+      await conn.rollback();
+    } finally {
+      conn.release();
+    }
   });
 });
 

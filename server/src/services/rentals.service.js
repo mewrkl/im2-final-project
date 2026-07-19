@@ -33,18 +33,27 @@ const RETURN_MAX_ATTEMPTS = 3;
 // reads in the customers and inventory services). No transactions here.
 
 /**
- * `status`/`customer` arrive from the controller as raw (possibly
- * undefined) query-string values; validated here. `search` (already
- * trimmed) prefix-matches customer name or the rental #.
+ * `status`/`customer`/`settlement` arrive from the controller as raw
+ * (possibly undefined) query-string values; validated here. `search`
+ * (already trimmed) prefix-matches customer name or the rental #.
+ * `settlement` filters closed rentals by their deposit's settlement state
+ * (db/rentals.js SETTLEMENT_CONDITIONS); combining it with `status` is
+ * rejected — the pairs are contradictory (`status=Active&settlement=
+ * completed` can match nothing) or redundant, so there is no valid use.
  * Returns the paginated `{ rows, total, page, pageSize }` shape.
  */
-export async function list({ status, customer, search, page, pageSize } = {}) {
+export async function list({ status, customer, search, settlement, page, pageSize } = {}) {
   const validatedStatus = status !== undefined ? enumOf(status, ENUMS.rentalStatus, 'status') : undefined;
+  const validatedSettlement =
+    settlement !== undefined ? enumOf(settlement, ENUMS.rentalSettlement, 'settlement') : undefined;
+  if (validatedStatus && validatedSettlement) {
+    throw new AppError(400, 'status and settlement cannot be combined');
+  }
   const customerId = customer !== undefined ? positiveInt(customer, 'customer') : undefined;
   const pagination = parsePagination({ page, pageSize });
 
   await rentalsDb.markOverdue(pool);
-  const filters = { status: validatedStatus, customerId, search };
+  const filters = { status: validatedStatus, customerId, search, settlement: validatedSettlement };
   const rows = await rentalsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
   const total = await rentalsDb.count(pool, filters);
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };

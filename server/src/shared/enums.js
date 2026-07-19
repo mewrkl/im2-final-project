@@ -24,6 +24,14 @@ const raw = {
 // business rule and the client's status-change dialog share one source.
 raw.manualAvailabilityTargets = ['Under Maintenance', 'Retired'];
 
+// rentalSettlement is likewise derived, not a DB ENUM: the three-way
+// partition of CLOSED rentals (Returned/Cancelled) by what their deposit
+// still owes — deposit Held (unsettled), resolved with an Outstanding
+// shortfall (balance_owed), or fully done (completed). Lowercase keys, not
+// display labels, because these are query-param values (?settlement=), and
+// the predicates live in db/rentals.js's SETTLEMENT_CONDITIONS.
+raw.rentalSettlement = ['unsettled', 'balance_owed', 'completed'];
+
 // Deep-freeze: the top-level object AND every array value.
 for (const key of Object.keys(raw)) {
   Object.freeze(raw[key]);

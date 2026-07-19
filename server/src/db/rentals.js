@@ -70,17 +70,55 @@ function escapeLikePrefix(term) {
   return term.replace(/[\\%_]/g, '\\$&');
 }
 
+// ---- Settlement partition (?settlement= filter + rentals summary) ---------
+//
+// A CLOSED rental (Returned or Cancelled — the same pair
+// deposits.service.js's RESOLVABLE_RENTAL_STATUSES resolves) is exactly one
+// of: `unsettled` (its deposit is still Held), `balance_owed` (the deposit
+// was resolved but left an Outstanding shortfall), or `completed` (neither —
+// includes a header-only Cancelled rental with no deposit at all). The three
+// can't overlap: a Held deposit's uncovered_status is structurally NULL
+// (`chk_deposit_uncovered_pair` — the pair is only written at resolution),
+// so unsettled ∩ balance_owed is empty by schema, not by luck.
+//
+// Defined once here and consumed by BOTH buildConditions (so list() and
+// count() filter identically) and the summary queries — the card counts on
+// the Rentals page and the filtered tables they open share this single
+// source. EXISTS subqueries (own alias d2, never LIST_JOIN's `d`) so the
+// ungrouped count() stays cardinality-safe with no extra join.
+const CLOSED_RENTAL_CONDITION = `r.status IN ('Returned', 'Cancelled')`;
+const HELD_DEPOSIT_EXISTS = `EXISTS (
+  SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.status = 'Held')`;
+const OUTSTANDING_DEPOSIT_EXISTS = `EXISTS (
+  SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.uncovered_status = 'Outstanding')`;
+
+export const SETTLEMENT_CONDITIONS = Object.freeze({
+  unsettled: `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS})`,
+  balance_owed: `(${CLOSED_RENTAL_CONDITION} AND ${OUTSTANDING_DEPOSIT_EXISTS})`,
+  completed: `(${CLOSED_RENTAL_CONDITION} AND NOT ${HELD_DEPOSIT_EXISTS} AND NOT ${OUTSTANDING_DEPOSIT_EXISTS})`,
+});
+
 // Shared condition builder — list(), count(), and listOverdue() must never
-// drift on what `search` means. Only references r./c. columns, so it's
-// equally valid against the grouped list query, the ungrouped count query
-// below, and listOverdue()'s own status-pinned WHERE clause.
-function buildConditions({ status, customerId, search } = {}) {
+// drift on what `search` means. Only references r./c. columns (settlement
+// adds self-contained EXISTS subqueries), so it's equally valid against the
+// grouped list query, the ungrouped count query below, and listOverdue()'s
+// own status-pinned WHERE clause.
+function buildConditions({ status, customerId, search, settlement } = {}) {
   const conditions = [];
   const params = [];
 
   if (status) {
     conditions.push('r.status = ?');
     params.push(status);
+  }
+  if (settlement) {
+    const condition = SETTLEMENT_CONDITIONS[settlement];
+    if (!condition) {
+      // The service validates against ENUMS.rentalSettlement before this
+      // runs — reaching here is a programming error, not bad user input.
+      throw new Error(`Unknown settlement filter: ${settlement}`);
+    }
+    conditions.push(condition);
   }
   if (customerId) {
     conditions.push('r.customer_id = ?');
@@ -117,8 +155,8 @@ function buildFilter(filters) {
  * depends on this); when provided, `LIMIT ? OFFSET ?` is appended after
  * ORDER BY.
  */
-export async function list(executor, { status, customerId, search } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ status, customerId, search });
+export async function list(executor, { status, customerId, search, settlement } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search, settlement });
   const allParams = [...params];
 
   let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount
@@ -143,8 +181,8 @@ export async function list(executor, { status, customerId, search } = {}, { limi
  * `list` would produce, without re-deriving item_count. Same WHERE builder
  * as list(), so the two can't drift on which rentals match.
  */
-export async function count(executor, { status, customerId, search } = {}) {
-  const { where, params } = buildFilter({ status, customerId, search });
+export async function count(executor, { status, customerId, search, settlement } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search, settlement });
   const [rows] = await executor.query(
     `SELECT COUNT(*) AS total FROM Rentals r JOIN Customers c ON c.customer_id = r.customer_id ${where}`,
     params

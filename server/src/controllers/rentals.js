@@ -21,8 +21,16 @@ export async function list(req, res) {
   const status = typeof req.query.status === 'string' && req.query.status !== '' ? req.query.status : undefined;
   const customer = typeof req.query.customer === 'string' && req.query.customer !== '' ? req.query.customer : undefined;
   const search = typeof req.query.search === 'string' && req.query.search.trim() !== '' ? req.query.search.trim() : undefined;
+  const settlement = typeof req.query.settlement === 'string' && req.query.settlement !== '' ? req.query.settlement : undefined;
 
-  const result = await rentalsService.list({ status, customer, search, page: req.query.page, pageSize: req.query.pageSize });
+  const result = await rentalsService.list({
+    status,
+    customer,
+    search,
+    settlement,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  });
   res.status(200).json(result);
 }
 
