@@ -2,6 +2,7 @@ import pool from '../db/pool.js';
 import * as damageDb from '../db/damage.js';
 import * as depositsDb from '../db/deposits.js';
 import * as maintenanceDb from '../db/maintenance.js';
+import * as maintenanceEventsDb from '../db/maintenanceEvents.js';
 import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
@@ -271,7 +272,7 @@ export async function create(sessionUser, payload = {}) {
       // assessor expects the repair to run, recorded before anyone has
       // opened the unit. What the job actually costs is recorded when the
       // log completes, and the two are worth comparing.
-      await maintenanceDb.insertLog(conn, {
+      const maintenanceId = await maintenanceDb.insertLog(conn, {
         inventoryId: line.inventory_id,
         maintenanceType: 'Corrective',
         status: 'Scheduled',
@@ -279,6 +280,16 @@ export async function create(sessionUser, payload = {}) {
         estimatedCost: repairCost,
         performedBy: null,
         assessmentId,
+      });
+      // A spawned log gets the same creation event as one opened by hand, so
+      // its history starts where the job did rather than at whatever moved it
+      // first. Attributed to the assessor — they are who put it there.
+      await maintenanceEventsDb.insertEvent(conn, {
+        maintenanceId,
+        fromStage: null,
+        toStage: 'Scheduled',
+        note: description,
+        recordedBy: sessionUser.staff_id,
       });
       await inventoryDb.markUnderMaintenance(conn, line.inventory_id);
     }

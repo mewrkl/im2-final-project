@@ -1,5 +1,6 @@
 import pool from '../db/pool.js';
 import * as maintenanceDb from '../db/maintenance.js';
+import * as maintenanceEventsDb from '../db/maintenanceEvents.js';
 import * as inventoryDb from '../db/inventory.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
@@ -96,12 +97,19 @@ export async function summary() {
   };
 }
 
+/**
+ * A log plus its full stage history. The events ride a second query rather
+ * than a join onto getLogById: a one-to-many join would fan the log's own
+ * columns out across a row per event, and every other caller of getLogById
+ * wants exactly one row.
+ */
 export async function getById(id) {
   const row = await maintenanceDb.getLogById(pool, id);
   if (!row) {
     throw new AppError(404, 'Maintenance log not found');
   }
-  return row;
+  const events = await maintenanceEventsDb.listEvents(pool, id);
+  return { ...row, events };
 }
 
 /**
@@ -109,7 +117,7 @@ export async function getById(id) {
  * the transaction opens; unit eligibility is checked against the
  * FOR-UPDATE-locked row inside it.
  */
-export async function create(payload = {}) {
+export async function create(sessionUser, payload = {}) {
   const inventoryId = positiveInt(payload.inventory_id, 'inventory_id');
   const maintenanceType = enumOf(payload.maintenance_type, ENUMS.maintenanceType, 'maintenance_type');
 
@@ -159,11 +167,23 @@ export async function create(payload = {}) {
       performedBy,
     });
 
+    // Opening a log is itself an event (from_stage NULL) — without it the
+    // history would start at the first move and the tracker could not say
+    // when the job was booked in, or by whom.
+    await maintenanceEventsDb.insertEvent(conn, {
+      maintenanceId,
+      fromStage: null,
+      toStage: status,
+      note: description,
+      recordedBy: sessionUser.staff_id,
+    });
+
     await inventoryDb.markUnderMaintenance(conn, inventoryId);
 
     const row = await maintenanceDb.getLogById(conn, maintenanceId);
+    const events = await maintenanceEventsDb.listEvents(conn, maintenanceId);
     await conn.commit();
-    return row;
+    return { ...row, events };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -187,7 +207,7 @@ export async function create(payload = {}) {
  * Inventory); the explicit FOR UPDATE only lengthens the window in which the
  * log row was already exclusively locked by its own UPDATE.
  */
-export async function advanceStage(id, body = {}) {
+export async function advanceStage(sessionUser, id, body = {}) {
   const toStage = enumOf(body.status, ENUMS.maintenanceStatus, 'status');
 
   // Required on completion, and only then: finishing a job is the moment its
@@ -223,6 +243,16 @@ export async function advanceStage(id, body = {}) {
 
     await maintenanceDb.updateStage(conn, id, toStage, actualCost);
 
+    // Inside the same transaction as the move it describes, so the history
+    // can never disagree with the log's own stage.
+    await maintenanceEventsDb.insertEvent(conn, {
+      maintenanceId: id,
+      fromStage: existing.status,
+      toStage,
+      note,
+      recordedBy: sessionUser.staff_id,
+    });
+
     // Both terminal stages release the unit. Cancelling has to free it too —
     // the work is over either way, and a cancelled log that held its unit
     // would strand it 'Under Maintenance' with no exit, since the only manual
@@ -232,8 +262,9 @@ export async function advanceStage(id, body = {}) {
     }
 
     const row = await maintenanceDb.getLogById(conn, id);
+    const events = await maintenanceEventsDb.listEvents(conn, id);
     await conn.commit();
-    return row;
+    return { ...row, events };
   } catch (err) {
     await conn.rollback();
     throw err;

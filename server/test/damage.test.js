@@ -209,6 +209,18 @@ describe('POST /api/damage', () => {
     expect(logRows[0].estimated_cost).toBe('1200.00');
     expect(logRows[0].actual_cost).toBeNull();
     expect(logRows[0].assessment_id).toBe(res.body.assessment_id);
+
+    // The spawned log opens its history like any other, attributed to the
+    // assessor — this path writes the log directly rather than through
+    // maintenance.service, so it has to remember the event on its own.
+    const [eventRows] = await pool.query(
+      'SELECT from_stage, to_stage, recorded_by FROM Maintenance_Events WHERE maintenance_id = ?',
+      [res.body.maintenance_id]
+    );
+    expect(eventRows).toHaveLength(1);
+    expect(eventRows[0].from_stage).toBeNull();
+    expect(eventRows[0].to_stage).toBe('Scheduled');
+    expect(eventRows[0].recorded_by).toBeTruthy();
   });
 
   it('atomicity: spawn on a Rented Out unit -> 409, nothing written (unit was re-rented before the damage was recorded)', async () => {

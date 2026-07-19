@@ -21,6 +21,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 DELETE FROM Late_Penalties;
+DELETE FROM Maintenance_Events;
 DELETE FROM Maintenance_Logs;
 DELETE FROM Damage_Assessments;
 DELETE FROM Deposits;
@@ -442,6 +443,43 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
   (6, 38, NULL, 'Corrective', 'Awaiting Parts', 'Autofocus motor intermittent; replacement part on order from supplier', 2400.00, NULL, 'Authorized Service Center', '2026-07-14 11:00:00', NULL),
   (7, 37, NULL, 'Cleaning',   'Cancelled',      'Deep clean scheduled in error -- unit was already cleaned at return',      NULL, NULL, NULL,                        NULL,                  NULL);
+
+-- ---------------------------------------------------------------------
+-- Maintenance_Events -- the stage history behind the seven logs above.
+--
+-- Every log gets a creation event (from_stage NULL) plus one row per move
+-- since, and the timestamps agree with the log's own started_at /
+-- completed_at -- the tracker reads both, so a seed where they disagreed
+-- would render a history that contradicts the badge beside it.
+--
+-- Logs 1 and 3 skipped stages on their way to Completed, which is legal and
+-- deliberate here: the tracker has to show a skipped stage differently from
+-- one that was worked, and without a seeded example that rendering is only
+-- reachable by hand.
+-- ---------------------------------------------------------------------
+INSERT INTO Maintenance_Events (maintenance_id, from_stage, to_stage, note, recorded_by, recorded_at) VALUES
+  -- Log 1 (unit 11): booked in from the damage assessment, worked, closed.
+  (1, NULL,          'Scheduled',      'Spawned from damage assessment 1',                       2, '2026-06-13 16:45:00'),
+  (1, 'Scheduled',   'In Progress',    'Part in stock, starting repair',                         2, '2026-06-13 17:00:00'),
+  (1, 'In Progress', 'Completed',      'Leg-lock replaced and tested; part cost above quote',    2, '2026-06-16 12:00:00'),
+  -- Log 2 (unit 9): open, currently mid-repair.
+  (2, NULL,          'Scheduled',      'Routine cleaning booked',                                2, '2026-07-06 09:00:00'),
+  (2, 'Scheduled',   'In Progress',    'Bench free, starting clean',                             2, '2026-07-06 10:00:00'),
+  -- Log 3 (unit 3): straight from booked to done -- a same-visit service.
+  (3, NULL,          'Scheduled',      'Annual preventive service booked with the service centre', 1, '2026-05-05 08:00:00'),
+  (3, 'Scheduled',   'Completed',      'Sensor cleaned and firmware updated in one visit',         1, '2026-05-05 12:00:00'),
+  -- Log 4 (unit 35): spawned from assessment 3, still being repaired.
+  (4, NULL,          'Scheduled',      'Spawned from damage assessment 3',                       2, '2026-06-05 16:35:00'),
+  (4, 'Scheduled',   'In Progress',    'Replacement leg-lock fitted, reassembling',              2, '2026-06-05 17:00:00'),
+  -- Log 5 (unit 36): booked only; nothing has happened yet.
+  (5, NULL,          'Scheduled',      'Autofocus calibration booked for next service window',   1, '2026-07-10 09:00:00'),
+  -- Log 6 (unit 38): the mid-pipeline example -- diagnosed, now waiting on a part.
+  (6, NULL,             'Scheduled',      'Reported by staff after a customer complaint',       1, '2026-07-13 15:00:00'),
+  (6, 'Scheduled',      'Diagnosing',     'Sent to the service centre for assessment',          1, '2026-07-14 11:00:00'),
+  (6, 'Diagnosing',     'Awaiting Parts', 'Autofocus motor confirmed faulty; part ordered',     1, '2026-07-16 14:20:00'),
+  -- Log 7 (unit 37): cancelled before any work -- note records why.
+  (7, NULL,          'Scheduled',      'Deep clean booked',                                      2, '2026-07-15 10:00:00'),
+  (7, 'Scheduled',   'Cancelled',      'Unit was already cleaned at return; booking duplicated', 2, '2026-07-15 16:40:00');
 
 -- ---------------------------------------------------------------------
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)

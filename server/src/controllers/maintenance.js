@@ -19,9 +19,10 @@ export async function summary(req, res) {
   res.status(200).json(result);
 }
 
+/** POST /api/maintenance — `req.session.user` is the trusted actor for the log's creation event; never the body. */
 export async function create(req, res) {
   const body = req.body ?? {};
-  const row = await maintenanceService.create(body);
+  const row = await maintenanceService.create(req.session.user, body);
   res.status(201).json(row);
 }
 
@@ -35,7 +36,7 @@ export async function getById(req, res) {
 export async function updateStatus(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const body = req.body ?? {};
-  const row = await maintenanceService.advanceStage(id, body);
+  const row = await maintenanceService.advanceStage(req.session.user, id, body);
   res.status(200).json(row);
 }
 

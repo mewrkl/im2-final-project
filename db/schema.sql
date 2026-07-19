@@ -3,9 +3,9 @@
 --  schema.sql  --  MySQL 8.x  --  InnoDB / utf8mb4
 --
 --  Idempotent & re-runnable: drops all objects in FK-safe order, then
---  recreates them. 10 domain tables, all in 3NF, every child table carries
+--  recreates them. 11 domain tables, all in 3NF, every child table carries
 --  explicit FK constraints, plus 2 supplemental tables (Settings config,
---  sessions store) that are NOT part of the graded 10. Money =
+--  sessions store) that are NOT part of the graded 11. Money =
 --  DECIMAL(10,2). Surrogate PKs named <entity>_id. Enumerated states
 --  constrained with ENUM.
 --
@@ -20,6 +20,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS sessions;
 DROP TABLE IF EXISTS Settings;
 DROP TABLE IF EXISTS Late_Penalties;
+DROP TABLE IF EXISTS Maintenance_Events;
 DROP TABLE IF EXISTS Maintenance_Logs;
 DROP TABLE IF EXISTS Damage_Assessments;
 DROP TABLE IF EXISTS Deposits;
@@ -285,7 +286,51 @@ CREATE TABLE Maintenance_Logs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
--- 10. Late_Penalties  --  attaches to an overdue rental
+-- 10. Maintenance_Events  --  append-only stage history for one log.
+--     One row per stage change, plus one for the log's creation
+--     (from_stage NULL). This is what makes a log's progress legible:
+--     Maintenance_Logs carries only where a job is NOW, so without this
+--     table "why has this been Awaiting Parts for a week, and who moved
+--     it there" is unanswerable.
+--
+--     A separate table rather than more columns on Maintenance_Logs: an
+--     event has its own identity, actor and timestamp, so folding the
+--     history into the parent as repeating stage_1/stage_2 columns is
+--     precisely the 1NF violation 3NF is meant to rule out. It also means
+--     lengthening the pipeline needs no schema change here.
+--
+--     Append-only by construction, not by trigger: db/maintenanceEvents.js
+--     exposes only an insert and a read, and this schema deliberately
+--     avoids triggers (see the data dictionary's design notes).
+-- ---------------------------------------------------------------------
+CREATE TABLE Maintenance_Events (
+  event_id       INT AUTO_INCREMENT PRIMARY KEY,
+  maintenance_id INT           NOT NULL,
+  -- NULL only on the log's creation event -- there was no prior stage.
+  from_stage     ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled') NULL,
+  to_stage       ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled') NOT NULL,
+  note           VARCHAR(500)  NULL,      -- required by the service when to_stage = 'Cancelled'
+  recorded_by    INT           NOT NULL,  -- Staff_Users.staff_id, from the session (never the request body)
+  recorded_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- CASCADE, against this schema's usual RESTRICT/SET NULL policy (ADR-0008):
+  -- an event is a child audit row with no meaning apart from its log, not a
+  -- financial record worth protecting a parent for. RESTRICT here would also
+  -- make deleting a log impossible, which every maintenance test fixture does
+  -- in teardown.
+  CONSTRAINT fk_mevent_log FOREIGN KEY (maintenance_id)
+      REFERENCES Maintenance_Logs (maintenance_id)
+      ON DELETE CASCADE ON UPDATE CASCADE,
+  -- RESTRICT: who did the work is the point of an audit row, so a staff
+  -- member with history cannot be deleted out from under it.
+  CONSTRAINT fk_mevent_staff FOREIGN KEY (recorded_by)
+      REFERENCES Staff_Users (staff_id)
+      ON DELETE RESTRICT ON UPDATE CASCADE,
+  -- A no-op move is not an event.
+  CONSTRAINT chk_event_stage_change CHECK (from_stage IS NULL OR from_stage <> to_stage)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------
+-- 11. Late_Penalties  --  attaches to an overdue rental
 --      penalty_amount = days_overdue * daily_penalty_rate
 -- ---------------------------------------------------------------------
 CREATE TABLE Late_Penalties (
@@ -313,7 +358,7 @@ CREATE TABLE Late_Penalties (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
--- 11. Settings  --  supplemental single-row config (admin-editable).
+-- 12. Settings  --  supplemental single-row config (admin-editable).
 --     NOT part of the graded 10-table 3NF domain set. Holds the
 --     configurable daily penalty rate plus shop identity (name/address/
 --     phone) shown on printable receipts. Seed exactly one row via
@@ -332,7 +377,7 @@ CREATE TABLE Settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
--- 12. sessions  --  supplemental express-session store (ADR-0003).
+-- 13. sessions  --  supplemental express-session store (ADR-0003).
 --     NOT part of the graded 10-table 3NF domain set. Owned here (not
 --     auto-created by the app) so ALL schema comes from committed .sql
 --     files; express-mysql-session is configured createDatabaseTable:false.
@@ -353,6 +398,8 @@ CREATE INDEX idx_inventory_availability ON Inventory (availability);
 CREATE INDEX idx_rentals_status         ON Rentals (status);
 CREATE INDEX idx_rentals_dates          ON Rentals (rental_date, expected_return_date);
 CREATE INDEX idx_maint_status           ON Maintenance_Logs (status);
+-- Composite: every read of this table is "one log's history, oldest first".
+CREATE INDEX idx_maint_events_log       ON Maintenance_Events (maintenance_id, recorded_at);
 CREATE INDEX idx_customers_name         ON Customers (last_name, first_name);
 CREATE INDEX idx_customers_phone        ON Customers (phone);
 

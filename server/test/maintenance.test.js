@@ -30,6 +30,10 @@ beforeAll(async () => {
     'illegal',
     'cancel',
     'mixedTerminal',
+    'events',
+    'eventsWalk',
+    'eventsReject',
+    'eventsCascade',
   ];
   for (const name of names) {
     const [result] = await pool.query(
@@ -429,6 +433,109 @@ describe('GET /api/maintenance', () => {
 
     const junk = await agent.get('/api/maintenance?pageSize=-5');
     expect(junk.status).toBe(400);
+  });
+});
+
+describe('Maintenance_Events — stage history', () => {
+  it('creating a log opens its history with a from-nothing event, attributed to the session user', async () => {
+    const unitId = UNIT_IDS.events;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Preventive', description: 'Annual service' });
+    expect(created.status).toBe(201);
+    const id = created.body.maintenance_id;
+
+    expect(created.body.events).toHaveLength(1);
+    expect(created.body.events[0].from_stage).toBeNull();
+    expect(created.body.events[0].to_stage).toBe('Scheduled');
+    // Attribution comes from the session, never the body — the whole point of
+    // an audit row is that the caller cannot choose its actor.
+    expect(created.body.events[0].recorded_by_name).toBeTruthy();
+
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('every stage change appends exactly one event, in order, carrying its note', async () => {
+    const unitId = UNIT_IDS.eventsWalk;
+    const created = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Corrective' });
+    const id = created.body.maintenance_id;
+
+    await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Diagnosing', note: 'Sent for assessment' });
+    const final = await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Completed', actual_cost: 300 });
+
+    expect(final.status).toBe(200);
+    const events = final.body.events;
+    expect(events).toHaveLength(3);
+    expect(events.map((e) => [e.from_stage, e.to_stage])).toEqual([
+      [null, 'Scheduled'],
+      ['Scheduled', 'Diagnosing'],
+      ['Diagnosing', 'Completed'],
+    ]);
+    expect(events[1].note).toBe('Sent for assessment');
+    // No note supplied on the last move — recorded as absent rather than ''.
+    expect(events[2].note).toBeNull();
+
+    await deleteLog(id);
+  });
+
+  it('a rejected move writes no event — the history cannot record something that did not happen', async () => {
+    const unitId = UNIT_IDS.eventsReject;
+    const created = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Cleaning' });
+    const id = created.body.maintenance_id;
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Testing' });
+    const backwards = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Diagnosing' });
+    expect(backwards.status).toBe(409);
+
+    const after = await agent.get(`/api/maintenance/${id}`);
+    expect(after.body.events).toHaveLength(2);
+    expect(after.body.events.some((e) => e.to_stage === 'Diagnosing')).toBe(false);
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Cancelled', note: 'cleanup' });
+    await deleteLog(id);
+  });
+
+  it('deleting a log takes its events with it (CASCADE)', async () => {
+    const unitId = UNIT_IDS.eventsCascade;
+    const created = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Cleaning' });
+    const id = created.body.maintenance_id;
+
+    const [before] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Events WHERE maintenance_id = ?', [id]);
+    expect(before[0].n).toBeGreaterThan(0);
+
+    // The FK is CASCADE precisely so this works: every maintenance fixture in
+    // the suite deletes its logs in teardown, and RESTRICT would make that
+    // impossible once events exist.
+    await deleteLog(id);
+
+    const [after] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Events WHERE maintenance_id = ?', [id]);
+    expect(after[0].n).toBe(0);
+
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('seed integrity: every seeded log ends on the stage its last event recorded', async () => {
+    // The log carries where a job is now; the events carry how it got there.
+    // If a seed row disagreed with its own history, the tracker would render
+    // a timeline that contradicts the badge beside it.
+    const [rows] = await pool.query(
+      `SELECT m.maintenance_id, m.status AS log_stage, e.to_stage AS latest
+         FROM Maintenance_Logs m
+         JOIN Maintenance_Events e ON e.event_id = (
+           SELECT e2.event_id FROM Maintenance_Events e2
+            WHERE e2.maintenance_id = m.maintenance_id
+            ORDER BY e2.recorded_at DESC, e2.event_id DESC LIMIT 1)
+        WHERE m.maintenance_id <= 7`
+    );
+    expect(rows).toHaveLength(7);
+    for (const row of rows) {
+      expect(row.latest).toBe(row.log_stage);
+    }
   });
 });
 
