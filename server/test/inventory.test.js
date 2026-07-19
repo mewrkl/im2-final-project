@@ -29,6 +29,11 @@ describe('GET /api/inventory', () => {
     expect(res.status).toBe(401);
   });
 
+  it('/summary 401 without a session', async () => {
+    const res = await request(app).get('/api/inventory/summary');
+    expect(res.status).toBe(401);
+  });
+
   it('200 unfiltered -> paginated shape, at least all seeded units carrying category_name', async () => {
     const res = await agent.get('/api/inventory?pageSize=100');
     expect(res.status).toBe(200);
@@ -86,6 +91,36 @@ describe('GET /api/inventory', () => {
 
     const junk = await agent.get('/api/inventory?pageSize=abc');
     expect(junk.status).toBe(400);
+  });
+});
+
+describe('GET /api/inventory/summary', () => {
+  it('ships every enum availability in enum order, counts as numbers', async () => {
+    const res = await agent.get('/api/inventory/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.by_availability.map((row) => row.availability)).toEqual([
+      'Available',
+      'Rented Out',
+      'Under Maintenance',
+      'Retired',
+    ]);
+    for (const row of res.body.by_availability) {
+      expect(typeof row.count).toBe('number');
+    }
+  });
+
+  it('each card count equals the filtered list total it links to (one source of truth)', async () => {
+    // Retired is the lowest-churn availability across the parallel suites —
+    // it's a terminal, one-way state (a unit never leaves Retired once set),
+    // touched only by the Lost-item paths in damage.test.js/rentals.test.js,
+    // unlike Available/Rented Out/Under Maintenance which flip back and
+    // forth on nearly every checkout/return/maintenance test.
+    const summary = await agent.get('/api/inventory/summary');
+    const retiredCard = summary.body.by_availability.find((row) => row.availability === 'Retired');
+
+    const list = await agent.get('/api/inventory?availability=Retired&pageSize=100');
+    expect(list.status).toBe(200);
+    expect(retiredCard.count).toBe(list.body.total);
   });
 });
 

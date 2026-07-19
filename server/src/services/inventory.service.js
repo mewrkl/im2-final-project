@@ -17,6 +17,22 @@ export async function list({ availability, categoryId, search, page, pageSize } 
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
+/**
+ * Card data for the summary/overview view: one entry per availability
+ * value, zero-filled from ENUMS.availability in enum order (ADR-0004) so a
+ * status with no units still ships a card (count 0).
+ */
+export async function summary() {
+  const rows = await inventoryDb.summaryByAvailability(pool);
+  const byAvailability = new Map(rows.map((row) => [row.availability, row]));
+  return {
+    by_availability: ENUMS.availability.map((availability) => {
+      const row = byAvailability.get(availability);
+      return { availability, count: row?.count ?? 0 };
+    }),
+  };
+}
+
 export async function getById(id) {
   const row = await inventoryDb.getById(pool, id);
   if (!row) {
@@ -152,4 +168,4 @@ export async function history(id) {
   return rentalsDb.listForInventory(pool, id);
 }
 
-export default { list, getById, getBySerial, create, update, setAvailability, history };
+export default { list, summary, getById, getBySerial, create, update, setAvailability, history };

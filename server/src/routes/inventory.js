@@ -10,6 +10,9 @@ router.use(requireAuth);
 
 router.get('/', asyncHandler(inventoryController.list));
 router.post('/', asyncHandler(inventoryController.create));
+// Route order matters: /summary must be declared before /by-serial/:serial
+// and /:id, or Express matches the literal string "summary" as that param.
+router.get('/summary', asyncHandler(inventoryController.summary));
 router.get('/by-serial/:serial', asyncHandler(inventoryController.getBySerial));
 router.get('/:id', asyncHandler(inventoryController.getById));
 router.put('/:id', asyncHandler(inventoryController.update));

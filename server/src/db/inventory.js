@@ -77,6 +77,29 @@ export async function count(executor, { availability, categoryId, search } = {})
   return rows[0].total;
 }
 
+/**
+ * Per-availability counts for the summary/overview view. Targets the same
+ * table buildFilter's `availability` clause does, so each status's `count`
+ * here equals count(executor, { availability: status }) exactly — the total
+ * the filtered table shows. Absent statuses are zero-filled by the service
+ * (enum order, ADR-0004). `ORDER BY FIELD(...)` pins enum order in SQL too,
+ * though the service re-orders anyway when zero-filling.
+ *
+ * This deliberately duplicates db/dashboard.js's fleetByAvailability — that
+ * file is uncommitted owner WIP and must not be imported-from or edited yet
+ * (see the owner's note on the summary-overview conversions). Unify the two
+ * once the WIP lands.
+ */
+export async function summaryByAvailability(executor) {
+  const [rows] = await executor.query(
+    `SELECT i.availability, COUNT(*) AS count
+       FROM Inventory i
+      GROUP BY i.availability
+      ORDER BY FIELD(i.availability, 'Available', 'Rented Out', 'Under Maintenance', 'Retired')`
+  );
+  return rows;
+}
+
 /** Single unit by id (joined shape), or undefined if no such row. */
 export async function getById(executor, id) {
   const [rows] = await executor.query(
@@ -275,6 +298,7 @@ export async function revertFromMaintenance(executor, id) {
 export default {
   list,
   count,
+  summaryByAvailability,
   getById,
   findBySerial,
   create,

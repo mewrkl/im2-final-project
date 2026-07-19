@@ -92,6 +92,11 @@ export async function list(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await inventoryService.summary();
+  res.status(200).json(result);
+}
+
 export async function getById(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const row = await inventoryService.getById(id);
@@ -130,4 +135,4 @@ export async function history(req, res) {
   res.status(200).json(rows);
 }
 
-export default { list, getById, getBySerial, create, update, setAvailability, history };
+export default { list, summary, getById, getBySerial, create, update, setAvailability, history };
