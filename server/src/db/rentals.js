@@ -98,6 +98,20 @@ export const SETTLEMENT_CONDITIONS = Object.freeze({
   completed: `(${CLOSED_RENTAL_CONDITION} AND NOT ${HELD_DEPOSIT_EXISTS} AND NOT ${OUTSTANDING_DEPOSIT_EXISTS})`,
 });
 
+// Per-row twin of SETTLEMENT_CONDITIONS for list rows: which slice a
+// Returned rental falls in (NULL for Active/Overdue). Display-only — the
+// stored status stays the physical fact (gear came back); this is money
+// state derived from the Deposit at read time, the same
+// derive-don't-denormalize call as the filter itself (ADR-0022). Built
+// from the same fragments, so a row's badge can never disagree with the
+// ?settlement= slice that lists it.
+const SETTLEMENT_STATE_COLUMN = `CASE
+    WHEN NOT (${CLOSED_RENTAL_CONDITION}) THEN NULL
+    WHEN ${HELD_DEPOSIT_EXISTS} THEN 'unsettled'
+    WHEN ${OUTSTANDING_DEPOSIT_EXISTS} THEN 'balance_owed'
+    ELSE 'completed'
+  END AS settlement_state`;
+
 // Shared condition builder — list(), count(), and listOverdue() must never
 // drift on what `search` means. Only references r./c. columns (settlement
 // adds self-contained EXISTS subqueries), so it's equally valid against the
@@ -159,7 +173,8 @@ export async function list(executor, { status, customerId, search, settlement } 
   const { where, params } = buildFilter({ status, customerId, search, settlement });
   const allParams = [...params];
 
-  let sql = `SELECT ${LIST_COLUMNS}, COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount
+  let sql = `SELECT ${LIST_COLUMNS}, ${SETTLEMENT_STATE_COLUMN},
+       COUNT(ri.rental_item_id) AS item_count, MAX(d.amount) AS deposit_amount
      ${LIST_JOIN}
      ${where}
      GROUP BY r.rental_id, c.customer_id

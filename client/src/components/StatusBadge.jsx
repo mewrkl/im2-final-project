@@ -31,6 +31,10 @@ const TONE_BY_VALUE = {
   'Due today': 'amber',
   'Awaiting settlement': 'amber',
   'Penalty pending': 'amber',
+  // Derived rental-row settlement label (lib/settlement.js) — same state
+  // the dashboard calls 'Awaiting settlement' above; unify the two words
+  // once the in-flight dashboard work lands.
+  Unsettled: 'amber',
   // red
   Overdue: 'red',
   Forfeited: 'red',

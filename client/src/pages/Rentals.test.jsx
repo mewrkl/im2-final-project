@@ -34,6 +34,7 @@ const ACTIVE_ROW = {
   expected_return_date: '2026-07-22',
   actual_return_date: null,
   status: 'Active',
+  settlement_state: null,
   item_count: 2,
   total_amount: '2600.00',
   deposit_amount: '2000.00',
@@ -46,6 +47,7 @@ const OVERDUE_ROW = {
   expected_return_date: '2026-07-12',
   actual_return_date: null,
   status: 'Overdue',
+  settlement_state: null,
   item_count: 1,
   total_amount: '2400.00',
   deposit_amount: '3000.00',
@@ -59,6 +61,7 @@ const UNSETTLED_ROW = {
   expected_return_date: '2026-07-08',
   actual_return_date: '2026-07-08 15:00:00',
   status: 'Returned',
+  settlement_state: 'unsettled',
   item_count: 1,
   total_amount: '1800.00',
   deposit_amount: '2000.00',
@@ -160,11 +163,16 @@ describe('Rentals page', () => {
     await user.click(await screen.findByRole('link', { name: /Unsettled/ }));
 
     expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
-    expect(container.querySelector('table')).toBeInTheDocument();
+    const table = container.querySelector('table');
+    expect(table).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=unsettled');
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(
       expect.objectContaining({ settlement: 'unsettled', status: undefined }),
     );
+    // The row's badge wears the derived settlement state, not the stored
+    // "Returned" — same vocabulary as the card that opened this view.
+    expect(within(table).getByText('Unsettled')).toBeInTheDocument();
+    expect(within(table).queryByText('Returned')).not.toBeInTheDocument();
   });
 
   it('the Overdue view still rides the dedicated overdue endpoint and shows day counts', async () => {
@@ -203,11 +211,12 @@ describe('Rentals page', () => {
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Active' }));
   });
 
-  it('?status=Returned (no pill anymore) still works as a deep link', async () => {
-    renderPage('/rentals?status=Returned');
+  it('?status=Returned (no pill anymore) still works as a deep link, rows badged by settlement state', async () => {
+    const { container } = renderPage('/rentals?status=Returned');
     expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Returned' })).toBeInTheDocument();
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Returned' }));
+    expect(within(container.querySelector('table')).getByText('Unsettled')).toBeInTheDocument();
   });
 
   it('a ?search= deep link (no status) shows the flat All-results table, not the summary', async () => {

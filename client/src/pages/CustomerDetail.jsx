@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getCustomer, listCustomerRentals } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
 import { formatDate } from '../lib/format.js';
+import { rentalDisplayStatus } from '../lib/settlement.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
@@ -28,7 +29,9 @@ const RENTAL_COLUMNS = [
     width: COL.date,
     render: (row) => (row.actual_return_date ? formatDate(row.actual_return_date) : <span className="text-gray-400">— out</span>),
   },
-  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  // Returned rows wear their derived settlement state, same as the Rentals
+  // table (lib/settlement.js) — one vocabulary everywhere rentals list.
+  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={rentalDisplayStatus(row)} /> },
   { key: 'item_count', header: 'Items', align: 'center', width: COL.count },
   { key: 'total_amount', header: 'Subtotal', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_amount} /> },
 ];

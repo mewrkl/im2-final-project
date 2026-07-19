@@ -209,12 +209,22 @@ describe('GET /api/rentals?settlement=', () => {
     expect(combined.body.error).toContain('cannot be combined');
   });
 
-  it('every settlement slice contains only closed (Returned) rentals', async () => {
+  it('every settlement slice contains only closed (Returned) rentals, each row badged with that same slice', async () => {
     for (const value of ['unsettled', 'balance_owed', 'completed']) {
       const res = await agent.get(`/api/rentals?settlement=${value}&pageSize=100`);
       expect(res.status).toBe(200);
       expect(res.body.rows.every((r) => r.status === 'Returned')).toBe(true);
+      // The per-row derived state is built from the same SQL fragments as
+      // the filter, so it must agree with the slice that returned the row.
+      expect(res.body.rows.every((r) => r.settlement_state === value)).toBe(true);
     }
+  });
+
+  it('non-closed rows carry a NULL settlement_state', async () => {
+    const res = await agent.get('/api/rentals?status=Active&pageSize=100');
+    expect(res.status).toBe(200);
+    expect(res.body.rows.length).toBeGreaterThan(0);
+    expect(res.body.rows.every((r) => r.settlement_state === null)).toBe(true);
   });
 
   it('a freshly returned rental with its deposit still Held is unsettled — and in no other slice', async () => {

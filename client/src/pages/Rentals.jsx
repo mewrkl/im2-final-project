@@ -5,6 +5,7 @@ import { getRentalsSummary, listRentals, listOverdueRentals } from '../api/renta
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
 import { formatDate, formatMoney } from '../lib/format.js';
+import { SETTLEMENT_LABELS, rentalDisplayStatus } from '../lib/settlement.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -25,11 +26,6 @@ import { COL } from '../lib/tableWidths.js';
 // server rejects combining the two, and setFilter below clears one when
 // setting the other.
 const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'completed'];
-const SETTLEMENT_LABELS = {
-  unsettled: 'Unsettled',
-  balance_owed: 'Balance owed',
-  completed: 'Completed',
-};
 const FILTERS = [
   { value: '', label: 'All' },
   { value: 'Active', label: 'Active' },
@@ -56,10 +52,13 @@ const BASE_COLUMNS = [
     width: COL.status,
     truncate: false, // badge + day-count composite — a truncating wrapper could clip it
     // Only the overdue endpoint (listOverdueRentals) supplies days_overdue;
-    // rows from the generic list render just the badge.
+    // rows from the generic list render just the badge. Returned rows wear
+    // their derived settlement state instead of the bare word "Returned"
+    // (lib/settlement.js) — the badge speaks the same vocabulary as the
+    // cards and pills.
     render: (row) => (
       <span className="inline-flex items-center gap-1.5">
-        <StatusBadge value={row.status} />
+        <StatusBadge value={rentalDisplayStatus(row)} />
         {row.days_overdue != null && (
           <span className="text-xs font-semibold text-red-700">{row.days_overdue}d</span>
         )}
