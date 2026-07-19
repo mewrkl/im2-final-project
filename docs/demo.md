@@ -171,9 +171,10 @@ and the availability flip — all in one transaction.*
    open. Now type `NK-Z6M3-003` and click **Look up** → it resolves, adds
    as line 2, and the modal closes on its own. Click **Next**.
 4. **Dates & payment** step: set Expected return date to **today**, set
-   Deposit method to **Cash**. Point out the deposit is auto-summed to
-   **₱16,500.00** (₱3,500 + ₱13,000) — leave it unoverridden. Click
-   **Next**.
+   Deposit method to **Cash** — leave the **Reference no.** field blank
+   (it's Optional for Cash, required only for GCash). Point out the deposit
+   is auto-summed to **₱16,500.00** (₱3,500 + ₱13,000) — leave it
+   unoverridden. Click **Next**.
 5. **Confirm** step: click **Confirm & check out**.
 
 Both units flip to **Rented Out** on the Inventory page.
@@ -259,20 +260,28 @@ assessment can spawn a maintenance job.*
    line that came back damaged. Point at the stepper: **Damage → Penalty →
    Deposit**, built from what this rental actually needs, nothing else.
 2. Fill in:
-   - Severity: **Moderate**
+   - Severity: **Minor**
    - Description: `Sensor unit visibly scratched, needs inspection`
    - Repair cost: `1200.00`
-   - Charge to customer: `800.00`
+   - **Charge to customer** is not a field you type — on a priced unit it's
+     a read-only figure the app computes from the unit's replacement cost.
+     The moment you pick **Minor** it shows **₱12,500.00**, with the caption
+     **"Minor — 10% of ₱125,000.00 replacement cost"** underneath. (Only an
+     Administrator sees an "Override computed charge" checkbox; a Staff
+     presenter cannot and need not touch the number.)
    - Check **Send unit to maintenance**
 3. Click **Record damage** → the Nikon flips to **Under Maintenance**, and
    the walkthrough moves itself on to **Penalty**.
 
 **What the audience just saw:** two different numbers, kept apart on
-purpose — ₱1,200.00 is what the repair will cost the shop, ₱800.00 is what
-the customer is charged, and only the second one ever reaches the deposit.
-The same record also opened a maintenance job and pulled the unit out of
-circulation on its own. And nothing had to be remembered: the walkthrough
-knew a penalty was still pending and went there next.
+purpose — ₱1,200.00 is what the repair will cost the shop (a figure staff
+still enter), while ₱12,500.00 is what the customer is charged, and that
+one the app computed itself as a fixed percentage of the unit's
+replacement cost rather than leaving it to a typed guess. Only the second
+number ever reaches the deposit. The same record also opened a maintenance
+job and pulled the unit out of circulation on its own. And nothing had to
+be remembered: the walkthrough knew a penalty was still pending and went
+there next.
 
 ### 9. Deposits + Penalties — the money close (5 script steps below)
 
@@ -283,13 +292,16 @@ out the penalty and the damage charge.*
    the action on **Resolve**, set Resolution method to **Deposit
    Deduction**, and click **Resolve penalty** → it moves on to **Deposit**.
 2. Read the suggestion out loud: Deposit amount ₱16,500.00 − Penalty due
-   ₱300.00 − Damage charges ₱800.00 = **Suggested refund ₱15,400.00**.
+   ₱300.00 − Damage charges ₱12,500.00 = **Suggested refund ₱3,700.00**.
 3. Point out that **Partial Refund** is already chosen and the refund
-   amount pre-filled at **₱15,400.00** — and that **Full Refund** is
-   greyed out, because the screen itself says "this rental carries
-   ₱300.00 in penalty and ₱800.00 in damage charges" — ₱1,100.00 between
-   the two, by the presenter's own arithmetic.
-4. Set Refund method to **Cash**.
+   amount pre-filled at **₱3,700.00** — and that **Full Refund** is
+   greyed out, because the screen itself says "Full Refund is unavailable —
+   this rental carries ₱300.00 in penalty and ₱12,500.00 in damage
+   charges" — ₱12,800.00 between the two, by the presenter's own
+   arithmetic, still comfortably under the ₱16,500.00 deposit so the refund
+   stays positive.
+4. Set **Method** to **Cash**, and leave the **Reference no.** field blank
+   (Optional for Cash).
 5. Click **Resolve deposit** → the walkthrough shows **Settlement
    complete** — "Nothing is outstanding on this rental." Click **← Back
    to rental**.
@@ -302,9 +314,9 @@ Returned, the masked gov-ID; the two line items and their subtotals
 totaling ₱1,400.00; the Deposit section showing ₱16,500.00 Cash; then a
 **Settlement** block with the return condition per line (Good / Damaged),
 the **Late penalty** line — "2 day(s) overdue × ₱150.00/day = ₱300.00" —
-the **Damage charges** line for the Nikon (₱800.00, the description, and
+the **Damage charges** line for the Nikon (₱12,500.00, the description, and
 "Repair cost: ₱1,200.00" underneath it), and the **Deposit resolution**
-line: ₱16,500.00 − ₱300.00 (penalty) − ₱800.00 (damage) = **₱15,400.00**.
+line: ₱16,500.00 − ₱300.00 (penalty) − ₱12,500.00 (damage) = **₱3,700.00**.
 
 **What the audience just saw:** the penalty resolved by deducting from the
 deposit, and the deposit itself resolved to a Partial Refund whose amount

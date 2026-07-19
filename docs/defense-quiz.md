@@ -48,7 +48,7 @@ Answers are on a separate page: `docs/defense-quiz-answers.md`. Every answer the
 
 20. Answer 9 in the current quiz says "no separate replacement_value column exists." But `db/schema.sql` line 59 shows `Inventory.replacement_cost`. Which is it?
 
-21. D11 added `replacement_cost` and it pre-fills the loss charge — so why not just auto-charge it and skip the staff step?
+21. ADR-0019 makes the damage charge computed from `replacement_cost` on a priced unit — but D11 said that charge is "never auto-charged" and staff-overridable. Isn't that a contradiction?
 
 22. Why does `Deposits` carry `uncovered_amount` and `uncovered_status` directly, instead of a proper `Customer_Charges` receivables table?
 

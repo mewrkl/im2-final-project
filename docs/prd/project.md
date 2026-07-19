@@ -158,10 +158,12 @@ requirement (FR table) or objective.
   **[Decided, D7 — amended]** `deposit_amount` is the per-unit security deposit and
   `replacement_cost` is what the shop pays to replace the unit. They are different
   numbers: a deposit is what a customer will plausibly hand over, not what the gear is
-  worth. Lost/Total-Loss charges remain staff-entered in
-  `Damage_Assessments.charge_to_customer`; `replacement_cost` anchors that figure by
-  pre-filling it, and is never charged automatically. (D7 originally concluded that no
-  replacement column was needed — see D11.)
+  worth. Damage/loss charges land in `Damage_Assessments.charge_to_customer`; on a
+  priced unit that figure is computed server-side as a fixed percentage of
+  `replacement_cost` per severity tier (ADR-0019), and only an Administrator may
+  override it — a unit with no `replacement_cost` on file still takes a manual charge.
+  (D7 originally concluded that no replacement column was needed — see D11; ADR-0019
+  later made the charge computed rather than merely anchored/pre-filled.)
 - **Availability status** — `Available / Rented Out / Under Maintenance / Retired`. System
   **auto-sets** to *Rented Out* on checkout and reverts to *Available* on confirmed return.
   Staff can manually flag **Retired** only — a unit enters *Under Maintenance* solely by
@@ -227,13 +229,20 @@ requirement (FR table) or objective.
   staff actually chose. Staff later mark it *Paid* or *Written Off*. Collection itself is
   outside the system (§4 — these are ledger entries, not real money movement), but what is
   owed is no longer lost.
-- **Method** — constrained to **Cash / GCash** (`ENUM`).
+- **Payment method + reference** — every money movement on a deposit records its
+  method (`ENUM('Cash','GCash')`) and an optional reference number:
+  `collection_method`/`reference_no` at checkout (money in),
+  `refund_method`/`refund_reference_no` at resolution (money out), and
+  `balance_method`/`balance_reference_no` when an uncovered balance is later paid.
+  The reference number is required server-side whenever the paired method is `GCash`.
 - **Held/unresolved-deposit report** — list all deposits still *Held* so the admin can
   monitor current financial liability.
 
 ### 5.7 Damage Assessments (`Damage_Assessments`) — attaches to a returned line
 - **Documentation** — on identifying damage during return inspection, create an assessment:
-  severity, description, estimated repair cost, deposit-deduction amount, assessing staff.
+  severity, description, estimated repair cost, the customer charge (`charge_to_customer`
+  — computed server-side from `replacement_cost` per severity tier on a priced unit, ADR-0019,
+  not staff-entered; manual only when the unit has no `replacement_cost`), and assessing staff.
 - **Damage → maintenance linkage** — an assessment may trigger creation of a corresponding
   maintenance log for the damaged unit.
 
@@ -398,11 +407,11 @@ Written as verifiable checks. **DB criteria are the graded core.**
 | D4 | Receipt/agreement printing | **Reversed — built on browser print; no printer integration** (revised 2026-07-15) | Originally deferred as absent from the functional requirements. Reversed: staff need a document to hand the customer at checkout and at return. Built as a printable rental receipt (shop header, line items, and once settled the deposit/penalty/damage reconciliation), printable QR labels for inventory units, and printable versions of the five reports (shop header, report name, the filter range it was run under, generated-on date; charts are screen-only, replaced on paper by the same rollup figures as tables). All three go through the browser's own print dialog on a shared print stylesheet — the fallback this decision had already named as available — so no printer driver or printing library was added. The no-hardware-integration half of the deferral stands (see Non-Goals). |
 | D5 | `Rentals.status = 'Overdue'` meaning | **While-out state** | Overdue = still out past `expected_return_date` (system-flipped). On return, status always becomes `Returned`; lateness is recorded via `Late_Penalties`. |
 | D6 | Partial returns | **Not in v1** | A rental's items are returned together, in one transaction; per-line `returned_at` shares a timestamp, per-line condition still recorded individually. |
-| D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** *(amended by D11)* | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. Lost/Total-Loss charges are staff-entered in `Damage_Assessments.charge_to_customer`. **Amended:** the separation of deposit from replacement value stands, but D7's further conclusion that no replacement column was needed did not — see D11. |
+| D7 | Deposit amount / "replacement value" | **`Inventory.deposit_amount` is the per-unit deposit** *(amended by D11, ADR-0019)* | "Replacement value" was a naming error. Rental deposit = sum of rented units' `deposit_amount`s, staff-overridable at checkout. Lost/Total-Loss charges were staff-entered in `Damage_Assessments.charge_to_customer`. **Amended:** the separation of deposit from replacement value stands, but D7's further conclusion that no replacement column was needed did not — see D11; and the charge is no longer staff-entered on a priced unit — ADR-0019 made it computed from `replacement_cost`. |
 | D8 | Billing day count | **Expected duration, minimum 1 day** | `line_subtotal` = (`rental_date` → `expected_return_date`, min 1 day) × snapshot `daily_rate`, set **at checkout**. Late days monetized only via the late penalty — no double-charging. |
 | D9 | Per-line checkout condition | **Add `Rental_Items.checkout_condition`** | Schema delta **applied** — each line snapshots the condition it left in, for dispute evidence. |
 | D10 | Customer account status | **Add `Customers.is_active` (default 1)** | Schema delta **applied**, plus business rule: block checkout for inactive customers. |
-| D11 | Anchoring the Lost/Total-Loss charge | **Add `Inventory.replacement_cost`** *(amends D7)* | D7 was right that a deposit is not a replacement value, but wrong that the column was therefore unnecessary: a staff-typed loss charge had nothing to anchor to, so "where did ₱50,000 come from?" had no answer on record. `replacement_cost` pre-fills `charge_to_customer` and is staff-overridable; the assessment's `charge_to_customer` remains the snapshot (ADR-0007), so no second snapshot column is needed. Never auto-charged. Schema delta **applied**. |
+| D11 | Anchoring the Lost/Total-Loss charge | **Add `Inventory.replacement_cost`** *(amends D7; behaviour later superseded by ADR-0019)* | D7 was right that a deposit is not a replacement value, but wrong that the column was therefore unnecessary: a staff-typed loss charge had nothing to anchor to, so "where did ₱50,000 come from?" had no answer on record. The assessment's `charge_to_customer` remains the snapshot (ADR-0007), so no second snapshot column is needed. **Superseded in behaviour by ADR-0019:** D11 originally only *pre-filled* `charge_to_customer` and left it staff-overridable ("never auto-charged"); ADR-0019 changed that — on a priced unit the charge is now *computed* from `replacement_cost` (a fixed percentage per severity tier), staff cannot override it, and only an Administrator may. Schema delta **applied**. |
 | D12 | Balance owed beyond the deposit | **Add `Deposits.uncovered_amount` + `uncovered_status`** | A loss can cost more than the deposit held. The shortfall was computed and shown but never stored, so the money owed vanished on resolution. Recorded on the Deposits row — already the settlement record and 1:1 with the rental — rather than in a new receivable table, keeping the domain table count unchanged at the time (10; a later, unrelated decision — ADR-0025 — added Maintenance_Events as an 11th). Give-up: no partial payments, one shortfall per rental. Schema delta **applied**. See the ADR on customer liability beyond the deposit. |
 | D13 | Settling a deposit on a rental still out | **Rental must be closed out first (Returned/Cancelled)** | Reverses the earlier allowance of Forfeiting an `Overdue` rental's deposit. That path was a dead end: units stayed `Rented Out` forever and no assessment could be filed on an unreturned line, so the shop kept the money with no record of what was lost. A customer who never returns is now closed out through the return flow with the missing units marked `Lost`. |
 
@@ -466,3 +475,25 @@ Written as verifiable checks. **DB criteria are the graded core.**
     of `Maintenance_Logs`, `ON DELETE CASCADE` (a documented exception to the RESTRICT/SET
     NULL policy, since an audit row has no meaning apart from its parent). **This makes the
     graded domain set 11 tables, not 10.** *(ADR-0025)*
+15. **APPLIED.** Added the D12 shortfall columns on `Deposits`: `uncovered_amount
+    DECIMAL(10,2) NULL` and `uncovered_status ENUM('Outstanding','Paid','Written Off') NULL`,
+    with `chk_deposit_uncovered CHECK (uncovered_amount IS NULL OR uncovered_amount > 0)` and
+    `chk_deposit_uncovered_pair CHECK ((uncovered_amount IS NULL) = (uncovered_status IS
+    NULL))` — records the balance a customer still owes when penalty + damage exceed the
+    deposit; the refund itself never goes negative (`chk_deposit_refund`). *(D12 / ADR-0012)*
+16. **APPLIED.** Added money-in payment references: `Deposits.reference_no VARCHAR(50) NULL`
+    (payment reference for the checkout deposit; pairs with `collection_method`) and, on
+    `Late_Penalties`, `payment_method ENUM('Cash','GCash') NULL` + `reference_no VARCHAR(50)
+    NULL` (set only when `resolution_method = 'Separate Payment'`). A reference number is
+    required server-side whenever its paired method is `GCash`.
+17. **APPLIED.** Added the balance-settlement columns on `Deposits`: `balance_method
+    ENUM('Cash','GCash') NULL` + `balance_reference_no VARCHAR(50) NULL`, set only when
+    `uncovered_status` moves to `Paid`; reference required server-side when `balance_method =
+    'GCash'`. *(D12 / ADR-0012 follow-on)*
+18. **APPLIED — behavioural, no DDL.** `Damage_Assessments.charge_to_customer` on a priced
+    unit is now *computed* server-side from `Inventory.replacement_cost` (a fixed percentage
+    per severity tier: Minor 10 / Moderate 30 / Severe 60 / Total Loss 100), not staff-entered;
+    a Staff-supplied charge is rejected (422) and only an Administrator may override via
+    `charge_override` (stored back into the same column). Both columns already existed, so
+    this is a behavioural change with no schema DDL — logged here for register completeness.
+    *(ADR-0019; supersedes D11's "pre-fill / staff-overridable" behaviour)*
