@@ -57,3 +57,45 @@ describe('ListSummary', () => {
     expect(screen.getByTestId('chart-area')).toBeInTheDocument();
   });
 });
+
+// The bento mode: one grid, cards and chart tiles interleaved in reading
+// order, spans carving the rectangle (no separate half-empty chart row).
+describe('ListSummary bento mode', () => {
+  // Card objects carry no `key` of their own — the tile's key is the key.
+  const TILES = [
+    { key: 'pending', card: { label: 'Pending', count: 1, tone: 'alert', to: '/penalties?status=Pending' } },
+    { key: 'trend', colSpan: 2, rowSpan: 2, content: <div data-testid="tile-chart" /> },
+    { key: 'resolved', card: { label: 'Resolved', count: 3, to: '/penalties?status=Resolved' }, colSpan: 2 },
+  ];
+
+  it('renders card and content tiles in one grid, in order, with their spans', () => {
+    const { container } = renderSummary({ tiles: TILES, columns: 4 });
+    expect(container.firstChild.children).toHaveLength(3);
+
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute('href', '/penalties?status=Pending');
+    // A spanned card carries its lg span class directly.
+    expect(links[1]).toHaveClass('lg:col-span-2');
+
+    // Content tiles are full-width below lg and take their bento spans at lg.
+    const chartCell = screen.getByTestId('tile-chart').parentElement;
+    expect(chartCell).toHaveClass('col-span-full', 'lg:col-span-2', 'lg:row-span-2');
+  });
+
+  it('loading renders the static skeleton shape, spans matching the real layout', () => {
+    const { container } = renderSummary({
+      loading: true,
+      tiles: [],
+      skeleton: [{ kind: 'card' }, { kind: 'chart', colSpan: 2, rowSpan: 2 }, { kind: 'card' }],
+    });
+    expect(container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(3);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('an error renders the alert banner and no tiles', () => {
+    renderSummary({ tiles: TILES, error: 'Could not load the summary. Please try again.' });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+});

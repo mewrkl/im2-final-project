@@ -15,8 +15,10 @@ import { Link } from 'react-router-dom';
 // tone: 'default' | 'alert' (red count — an attention-worthy nonzero) |
 // 'muted' (gray count on a washed surface — a zero-record status; the
 // card stays a real link so the empty filtered table remains reachable).
-export default function SummaryCard({ label, count, secondary, tone = 'default', to, loading = false }) {
-  const baseClass = 'block rounded-lg border border-gray-200 p-4 shadow-card';
+// `className` lets a bento grid place the card (lg:col-span-*) — layout
+// only, never visual overrides.
+export default function SummaryCard({ label, count, secondary, tone = 'default', to, loading = false, className = '' }) {
+  const baseClass = `block rounded-lg border border-gray-200 p-4 shadow-card ${className}`;
   const surfaceClass = tone === 'muted' ? 'bg-gray-50/60' : 'bg-white';
   const clickableClass =
     'transition-colors hover:border-accent-300 hover:bg-accent-50/40 focus:outline-none focus:ring-2 focus:ring-accent-500';
