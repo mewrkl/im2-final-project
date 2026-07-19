@@ -19,6 +19,11 @@ const TONE_BY_VALUE = {
   Pending: 'amber',
   'In Progress': 'amber',
   Scheduled: 'amber',
+  // The maintenance pipeline's three middle stages — all "open work, nothing
+  // wrong", the same family as Scheduled/In Progress they sit between.
+  Diagnosing: 'amber',
+  'Awaiting Parts': 'amber',
+  Testing: 'amber',
   'Partial Refund': 'amber',
   Damaged: 'amber',
   Minor: 'amber',
@@ -46,9 +51,9 @@ const TONE_BY_VALUE = {
   // urgency family as Overdue/Forfeited above.
   'Balance owed': 'red',
   // gray
-  // 'Cancelled' left the rental enum with ADR-0023; the entry stays only
-  // because the dashboard's recent-rentals CASE still names the label until
-  // that (in-flight) work is updated — dead data can't reach it.
+  // 'Cancelled' left the rental enum with ADR-0023, but it is a live
+  // maintenance stage again (ADR-0024): a job called off before it finished.
+  // Gray is right for both — a terminal state that is not a failure.
   Cancelled: 'gray',
   Waived: 'gray',
   'Under Maintenance': 'gray',

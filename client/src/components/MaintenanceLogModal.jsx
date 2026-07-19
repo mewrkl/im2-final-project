@@ -29,10 +29,12 @@ const EMPTY_FORM = {
 
 export default function MaintenanceLogModal({ open, onClose, onCreated }) {
   const enums = useEnums();
-  // maintenanceStatus ENUM minus 'Completed' — creating directly as
-  // Completed is rejected server-side (422); historical work is entered as
-  // create-then-complete.
-  const createStatuses = (enums?.maintenanceStatus ?? []).filter((value) => value !== 'Completed');
+  // The server's own create-time whitelist, shared over /api/enums rather
+  // than reconstructed here. This used to be maintenanceStatus minus
+  // 'Completed', which was right for a three-value enum and became wrong the
+  // moment the pipeline grew: it would offer Diagnosing, Awaiting Parts,
+  // Testing and Cancelled, every one of which the server rejects.
+  const createStatuses = enums?.maintenanceCreateStatuses ?? [];
 
   const [units, setUnits] = useState([]);
   const [unitsLoading, setUnitsLoading] = useState(false);

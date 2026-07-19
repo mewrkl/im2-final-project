@@ -22,7 +22,11 @@ vi.mock('../api/inventory.js', () => ({
 
 const ENUMS = {
   maintenanceType: ['Preventive', 'Corrective', 'Cleaning', 'Calibration'],
-  maintenanceStatus: ['Scheduled', 'In Progress', 'Completed'],
+  maintenanceStatus: ['Scheduled', 'Diagnosing', 'Awaiting Parts', 'In Progress', 'Testing', 'Completed', 'Cancelled'],
+  // The pipeline (no 'Cancelled' — it sits off the rail) and the create-time
+  // whitelist, both derived server-side and shipped over /api/enums.
+  maintenanceStage: ['Scheduled', 'Diagnosing', 'Awaiting Parts', 'In Progress', 'Testing', 'Completed'],
+  maintenanceCreateStatuses: ['Scheduled', 'In Progress'],
 };
 
 // Scheduled is deliberately zero: the summary must still render its card
@@ -248,26 +252,102 @@ describe('Maintenance page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
   });
 
-  it('opening a row shows the detail modal with Start and Complete available for an In Progress log', async () => {
+  it('an open log offers the next stage, the completion form, and a cancel path', async () => {
     const user = userEvent.setup();
     renderPage('/maintenance?status=In+Progress');
     await user.click(await screen.findByText('GDSL60-009'));
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Update status')).toBeInTheDocument();
-    // An In Progress log can only be Completed, not (re-)Started.
-    expect(within(dialog).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Move this job on')).toBeInTheDocument();
+    // In Progress sits at index 3, so the only intermediate stage ahead of it
+    // is Testing — the button names the actual next step rather than a
+    // generic "Start" that stopped describing the pipeline.
+    expect(within(dialog).getByRole('button', { name: 'Move to Testing' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Mark completed' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Cancel this job' })).toBeInTheDocument();
   });
 
-  it('a Completed log offers neither Start nor Complete', async () => {
+  it('the tracker marks visited stages done, unvisited earlier ones skipped, and later ones pending', async () => {
+    maintenanceApi.getMaintenance.mockResolvedValue({
+      ...IN_PROGRESS_ROW,
+      assessment_id: null,
+      // Went straight from Scheduled to In Progress: Diagnosing and Awaiting
+      // Parts were never entered, so they must NOT read as work that was done.
+      events: [
+        { event_id: 1, from_stage: null, to_stage: 'Scheduled', note: null, recorded_at: '2026-07-06 09:00:00', recorded_by_name: 'Juan Cruz' },
+        { event_id: 2, from_stage: 'Scheduled', to_stage: 'In Progress', note: 'Bench free', recorded_at: '2026-07-06 10:00:00', recorded_by_name: 'Juan Cruz' },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=In+Progress');
+    await user.click(await screen.findByText('GDSL60-009'));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Step 4 of 6')).toBeInTheDocument();
+    // Two stages behind the current one were never visited.
+    expect(within(dialog).getAllByText('skipped')).toHaveLength(2);
+    // The event's own note and actor surface on the timeline.
+    expect(within(dialog).getByText('Bench free')).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/Juan Cruz/).length).toBeGreaterThan(0);
+  });
+
+  it('a cancelled log shows why it stopped and offers no way to move it', async () => {
+    mockListMaintenance([{ ...IN_PROGRESS_ROW, status: 'Cancelled' }]);
+    maintenanceApi.getMaintenance.mockResolvedValue({
+      ...IN_PROGRESS_ROW,
+      status: 'Cancelled',
+      assessment_id: null,
+      events: [
+        { event_id: 1, from_stage: null, to_stage: 'Scheduled', note: null, recorded_at: '2026-07-15 10:00:00', recorded_by_name: 'Juan Cruz' },
+        { event_id: 2, from_stage: 'Scheduled', to_stage: 'Cancelled', note: 'Booked against the wrong unit', recorded_at: '2026-07-15 16:40:00', recorded_by_name: 'Juan Cruz' },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=Cancelled');
+    await user.click(await screen.findByText('GDSL60-009'));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/released without repair/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Booked against the wrong unit')).toBeInTheDocument();
+    // Terminal: no move, no complete, no second cancel.
+    expect(within(dialog).queryByText('Move this job on')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Mark completed' })).not.toBeInTheDocument();
+  });
+
+  it('a Completed log is terminal — nothing left to move', async () => {
     maintenanceApi.getMaintenance.mockResolvedValue({ ...COMPLETED_ROW, assessment_id: null, assessment_severity: null, assessment_description: null });
     const user = userEvent.setup();
     renderPage('/maintenance?status=Completed');
     await user.click(await screen.findByText('NK-Z6M3-003'));
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).queryByText('Update status')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Move this job on')).not.toBeInTheDocument();
+  });
+
+  it('cancelling requires a reason before the button is usable', async () => {
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=In+Progress');
+    await user.click(await screen.findByText('GDSL60-009'));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel this job' }));
+
+    // The confirm button is the one inside the opened form; it stays disabled
+    // until a reason is typed, so the server's 422 is never the first the user
+    // hears of the requirement.
+    const confirm = within(dialog).getAllByRole('button', { name: 'Cancel this job' }).pop();
+    expect(confirm).toBeDisabled();
+
+    await user.type(within(dialog).getByRole('textbox', { name: /Reason/ }), 'Duplicate booking');
+    expect(confirm).toBeEnabled();
+
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(maintenanceApi.updateMaintenanceStatus).toHaveBeenCalledWith(2, {
+        status: 'Cancelled',
+        note: 'Duplicate booking',
+      })
+    );
   });
 
   it('a damage-spawned log shows its origin line', async () => {

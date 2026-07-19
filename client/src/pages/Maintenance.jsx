@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { getMaintenanceSummary, listMaintenance } from '../api/maintenance.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
@@ -18,15 +18,14 @@ import { PlusIcon } from '../components/icons.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import ListSummary from '../components/ListSummary.jsx';
 import Card from '../components/Card.jsx';
+import { useEnums } from '../context/EnumsContext.jsx';
 import StatusDonut from '../components/charts/StatusDonut.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-const FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'Scheduled', label: 'Scheduled' },
-  { value: 'In Progress', label: 'In Progress' },
-  { value: 'Completed', label: 'Completed' },
-];
+// Derived from the enum rather than listed here: the pipeline gained four
+// stages, and a hard-coded array would have silently kept filtering to the
+// original three (ADR-0004 — enum values live in one place).
+const ALL_FILTER = { value: '', label: 'All' };
 
 // One secondary line per status card — the money figure that matters for
 // that state, pre-formatted (the card renders it verbatim). Open work reports
@@ -39,7 +38,9 @@ const CARD_SECONDARY = {
   Completed: (row) => `${formatMoney(row.actual_total)} spent`,
 };
 
-const COLUMNS = [
+// A function of the pipeline, not a constant: the stage cell has to say how
+// far along a job is ("3 of 6"), which only the enum knows.
+const buildColumns = (stages) => [
   { key: 'maintenance_id', header: 'Log', width: COL.id, render: (row) => <span className="font-medium text-gray-900">#{row.maintenance_id}</span> },
   {
     key: 'unit',
@@ -54,7 +55,28 @@ const COLUMNS = [
     ),
   },
   { key: 'maintenance_type', header: 'Type' },
-  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
+  {
+    key: 'status',
+    header: 'Stage',
+    width: COL.stage,
+    // Badge plus position, so the queue is scannable without opening a row:
+    // the badge says WHERE a job is, the counter says how much is left. A
+    // cancelled job gets no counter — it left the pipeline rather than
+    // reaching a position on it.
+    render: (row) => {
+      const position = stages.indexOf(row.status) + 1;
+      return (
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge value={row.status} />
+          {position > 0 && (
+            <span className="text-xs tabular-nums text-gray-500">
+              {position} of {stages.length}
+            </span>
+          )}
+        </div>
+      );
+    },
+  },
   {
     key: 'cost',
     header: 'Cost',
@@ -149,7 +171,12 @@ function MaintenanceSummary({ refreshKey }) {
 // own) still triggers a refetch here.
 function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
   const { showToast } = useToast();
+  const enums = useEnums();
   const [selectedId, setSelectedId] = useState(null);
+
+  // Rebuilt only when the pipeline itself changes (once, when enums land).
+  const stages = enums?.maintenanceStage;
+  const columns = useMemo(() => buildColumns(stages ?? []), [stages]);
 
   const fetchLogs = useCallback(
     ({ page, pageSize }) =>
@@ -192,7 +219,7 @@ function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
       <TableSection title={title} loading={loading}>
         <div className="flex flex-col gap-3">
           <Table
-            columns={COLUMNS}
+            columns={columns}
             rows={logs}
             rowKey="maintenance_id"
             onRowClick={(row) => setSelectedId(row.maintenance_id)}
@@ -214,7 +241,12 @@ function MaintenanceTable({ filter, inventoryFilter, refreshKey }) {
 
 export default function Maintenance() {
   const { showToast } = useToast();
+  const enums = useEnums();
   const [searchParams, setSearchParams] = useSearchParams();
+  const filters = useMemo(
+    () => [ALL_FILTER, ...(enums?.maintenanceStatus ?? []).map((value) => ({ value, label: value }))],
+    [enums]
+  );
   // Both filters are DERIVED from the URL, not seeded into useState — pill
   // and card clicks push a history entry via setSearchParams, so browser
   // Back pops to the previous view (the summary), refresh keeps the current
@@ -278,7 +310,7 @@ export default function Maintenance() {
       </div>
 
       <div className="flex flex-col gap-3">
-        <FilterPills options={FILTERS} value={filter} onChange={setFilter} />
+        <FilterPills options={filters} value={filter} onChange={setFilter} />
         {inventoryFilter && (
           <div className="flex w-fit items-center gap-2 rounded-md bg-accent-50 px-3 py-2 text-sm text-accent-700 ring-1 ring-inset ring-accent-600/20">
             <span>Filtered to unit #{inventoryFilter}</span>

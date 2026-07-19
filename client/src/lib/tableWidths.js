@@ -7,6 +7,10 @@ export const COL = {
   date: 9,     // 'Sep 28, 2026' plus the longest header 'EXPECTED RETURN'
   money: 8,    // '₱123,456.00' right-aligned
   status: 10,  // StatusBadge pill up to 'Under Maintenance'
+  stage: 11,   // maintenance stage: the 'Awaiting Parts' pill with a '3 of 6'
+               // counter stacked under it — one step wider than status so the
+               // longest stage name never wraps its pill
+
   count: 6,    // small centered integers: Items / Days / Units
   days: 7,     // fits the 'DAYS LATE' header on one line; wider than count because
                // the header is the constraint here, not the 1-2 digit value

@@ -399,10 +399,14 @@ INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, seve
 --   log 2  quoted, not yet billed        -- open work with a price on it
 --   log 3  quoted and billed identically -- came in on quote
 -- ---------------------------------------------------------------------
-INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
-  (1, 11, 1,    'Corrective', 'Completed',   'Replaced cracked leg-lock mechanism',        800.00,  950.00, 'Juan Cruz',                 '2026-06-13 17:00:00', '2026-06-16 12:00:00'),
-  (2, 9,  NULL, 'Cleaning',   'In Progress', 'Routine cleaning and bulb inspection',       350.00,    NULL, 'Juan Cruz',                 '2026-07-06 10:00:00', NULL),
-  (3, 3,  NULL, 'Preventive', 'Completed',   'Sensor cleaning and firmware update',        500.00,  500.00, 'Authorized Service Center', '2026-05-05 09:00:00', '2026-05-05 12:00:00');
+-- created_at is written explicitly, not left to CURRENT_TIMESTAMP: the stage
+-- tracker shows a log's creation event beside its Created field, and a
+-- default would stamp every seeded log with the day the seed was last run --
+-- rendering a job "created" days AFTER the events that moved it.
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at, created_at) VALUES
+  (1, 11, 1,    'Corrective', 'Completed',   'Replaced cracked leg-lock mechanism',        800.00,  950.00, 'Juan Cruz',                 '2026-06-13 17:00:00', '2026-06-16 12:00:00', '2026-06-13 16:45:00'),
+  (2, 9,  NULL, 'Cleaning',   'In Progress', 'Routine cleaning and bulb inspection',       350.00,    NULL, 'Juan Cruz',                 '2026-07-06 10:00:00', NULL,                  '2026-07-06 09:00:00'),
+  (3, 3,  NULL, 'Preventive', 'Completed',   'Sensor cleaning and firmware update',        500.00,  500.00, 'Authorized Service Center', '2026-05-05 09:00:00', '2026-05-05 12:00:00', '2026-05-05 08:00:00');
 
 -- ---------------------------------------------------------------------
 -- Maintenance_Logs -- 2 more (ids 4-5). Log 4 is spawned from
@@ -416,9 +420,9 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 -- estimated_cost is nullable rather than defaulting to 0.00: nothing has been
 -- priced yet, which is not the same claim as "this job is free".
 -- ---------------------------------------------------------------------
-INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
-  (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, NULL, 'Juan Cruz', '2026-06-05 17:00:00', NULL),
-  (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', NULL, NULL, NULL,        NULL,                  NULL);
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at, created_at) VALUES
+  (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, NULL, 'Juan Cruz', '2026-06-05 17:00:00', NULL, '2026-06-05 16:35:00'),
+  (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', NULL, NULL, NULL,        NULL,                  NULL, '2026-07-10 09:00:00');
 
 -- ---------------------------------------------------------------------
 -- Maintenance_Logs -- 2 more (ids 6-7) covering the stages the three
@@ -440,9 +444,9 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 -- cannot collide with a checkout suite (unit 39, the other free unit, is
 -- checked out by rentals.test.js).
 -- ---------------------------------------------------------------------
-INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
-  (6, 38, NULL, 'Corrective', 'Awaiting Parts', 'Autofocus motor intermittent; replacement part on order from supplier', 2400.00, NULL, 'Authorized Service Center', '2026-07-14 11:00:00', NULL),
-  (7, 37, NULL, 'Cleaning',   'Cancelled',      'Deep clean scheduled in error -- unit was already cleaned at return',      NULL, NULL, NULL,                        NULL,                  NULL);
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at, created_at) VALUES
+  (6, 38, NULL, 'Corrective', 'Awaiting Parts', 'Autofocus motor intermittent; replacement part on order from supplier', 2400.00, NULL, 'Authorized Service Center', '2026-07-14 11:00:00', NULL, '2026-07-13 15:00:00'),
+  (7, 37, NULL, 'Cleaning',   'Cancelled',      'Deep clean scheduled in error -- unit was already cleaned at return',      NULL, NULL, NULL,                        NULL,                  NULL, '2026-07-15 10:00:00');
 
 -- ---------------------------------------------------------------------
 -- Maintenance_Events -- the stage history behind the seven logs above.

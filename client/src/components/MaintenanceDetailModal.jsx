@@ -2,12 +2,20 @@ import { useEffect, useState } from 'react';
 import { getMaintenance, updateMaintenanceStatus } from '../api/maintenance.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { stageCaption } from '../lib/maintenanceStages.js';
+import { useEnums } from '../context/EnumsContext.jsx';
 import Modal from './Modal.jsx';
 import Button from './Button.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
+import StageTracker from './StageTracker.jsx';
 import Field from './form/Field.jsx';
+import Select from './form/Select.jsx';
+import TextInput from './form/TextInput.jsx';
 import MoneyInput from './form/MoneyInput.jsx';
+
+const CANCELLED = 'Cancelled';
+const COMPLETED = 'Completed';
 
 function Detail({ label, children }) {
   return (
@@ -20,19 +28,27 @@ function Detail({ label, children }) {
 
 /**
  * Log detail modal — mirrors DepositResolveModal/PenaltyResolveModal's
- * shape (fetch-on-open, inline error banner). Unlike those queues, a log
- * can carry two independent legal actions at once (Scheduled -> both Start
- * and Complete are legal, since skipping In Progress is allowed), so both
- * render as separate action rows rather than one radio-choice form.
+ * shape (fetch-on-open, inline error banner), plus the stage tracker.
+ *
+ * The actions are DERIVED from where the log currently is, not hard-coded:
+ * any stage ahead of the current one is a legal move (skipping is allowed),
+ * so the modal offers the next stage as the primary action and the rest as a
+ * picker, rather than the old fixed Start/Complete pair that could only ever
+ * describe a three-stage pipeline.
  */
 export default function MaintenanceDetailModal({ maintenanceId, open, onClose, onUpdated }) {
+  const enums = useEnums();
   const [log, setLog] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
 
   const [finalCost, setFinalCost] = useState('');
-  const [startPending, setStartPending] = useState(false);
+  const [advanceTarget, setAdvanceTarget] = useState('');
+  const [cancelNote, setCancelNote] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [advancePending, setAdvancePending] = useState(false);
   const [completePending, setCompletePending] = useState(false);
+  const [cancelPending, setCancelPending] = useState(false);
   const [actionError, setActionError] = useState('');
 
   useEffect(() => {
@@ -42,6 +58,9 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
     setLoadError('');
     setActionError('');
     setFinalCost('');
+    setAdvanceTarget('');
+    setCancelNote('');
+    setCancelOpen(false);
     setLog(null);
 
     let cancelled = false;
@@ -70,39 +89,59 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
     };
   }, [open, maintenanceId]);
 
-  const canStart = log && log.status === 'Scheduled';
-  const canComplete = log && log.status !== 'Completed';
+  // Mirrors the server's canTransition() (shared/maintenanceStages.js): every
+  // stage strictly ahead on the pipeline is reachable, because skipping is
+  // legal. Both terminal stages offer nothing — the work is over.
+  const stages = enums?.maintenanceStage ?? [];
+  const currentIndex = log ? stages.indexOf(log.status) : -1;
+  const isTerminal = !log || log.status === COMPLETED || log.status === CANCELLED;
+  const forwardStages = isTerminal || currentIndex === -1 ? [] : stages.slice(currentIndex + 1);
+  // The last pipeline stage is Completed, which has its own form (it needs a
+  // cost), so the plain "move to" picker never offers it.
+  const intermediateStages = forwardStages.filter((stage) => stage !== COMPLETED);
+  const nextStage = intermediateStages[0];
+  const canComplete = !isTerminal;
+  const canCancel = !isTerminal;
 
-  async function handleStart() {
+  async function runAction(body, setPending, fallbackMessage) {
     setActionError('');
-    setStartPending(true);
+    setPending(true);
     try {
-      await updateMaintenanceStatus(maintenanceId, { status: 'In Progress' });
+      await updateMaintenanceStatus(maintenanceId, body);
       onUpdated?.();
       onClose?.();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not start this job. Please try again.');
+      setActionError(err instanceof ApiError ? err.message : fallbackMessage);
     } finally {
-      setStartPending(false);
+      setPending(false);
     }
   }
 
-  async function handleComplete(event) {
+  function handleAdvance(event) {
     event.preventDefault();
-    setActionError('');
-    setCompletePending(true);
-    try {
-      await updateMaintenanceStatus(maintenanceId, {
-        status: 'Completed',
-        actual_cost: Number(finalCost),
-      });
-      onUpdated?.();
-      onClose?.();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not complete this job. Please try again.');
-    } finally {
-      setCompletePending(false);
-    }
+    return runAction(
+      { status: advanceTarget || nextStage },
+      setAdvancePending,
+      'Could not move this job. Please try again.'
+    );
+  }
+
+  function handleComplete(event) {
+    event.preventDefault();
+    return runAction(
+      { status: COMPLETED, actual_cost: Number(finalCost) },
+      setCompletePending,
+      'Could not complete this job. Please try again.'
+    );
+  }
+
+  function handleCancel(event) {
+    event.preventDefault();
+    return runAction(
+      { status: CANCELLED, note: cancelNote.trim() },
+      setCancelPending,
+      'Could not cancel this job. Please try again.'
+    );
   }
 
   return (
@@ -118,7 +157,9 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
       ) : (
         log && (
           <div className="flex flex-col gap-5">
-            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <StageTracker status={log.status} events={log.events ?? []} />
+
+            <dl className="grid grid-cols-1 gap-4 border-t border-gray-100 pt-4 sm:grid-cols-2">
               <Detail label="Unit">
                 <span className="font-medium text-gray-900">{log.serial_number}</span>{' '}
                 <span className="text-gray-500">{log.brand ? `${log.brand} ` : ''}{log.model}</span>
@@ -159,17 +200,34 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
               </div>
             )}
 
-            {(canStart || canComplete) && (
+            {!isTerminal && (
               <div className="flex flex-col gap-4 border-t border-gray-100 pt-4">
-                <h3 className="text-sm font-semibold text-gray-900">Update status</h3>
+                <h3 className="text-sm font-semibold text-gray-900">Move this job on</h3>
 
-                {canStart && (
-                  <div className="flex items-center justify-between gap-3 rounded-md bg-gray-50 p-3 ring-1 ring-inset ring-gray-200">
-                    <p className="text-sm text-gray-600">Begin work on this unit.</p>
-                    <Button type="button" variant="secondary" loading={startPending} onClick={handleStart}>
-                      Start
-                    </Button>
-                  </div>
+                {nextStage && (
+                  <form
+                    onSubmit={handleAdvance}
+                    className="flex flex-col gap-3 rounded-md bg-gray-50 p-3 ring-1 ring-inset ring-gray-200"
+                  >
+                    {/* Defaults to the very next stage — the overwhelmingly
+                        common move — while the picker keeps every legal skip
+                        one click away, since a Cleaning job has no diagnose or
+                        parts phase to walk through. */}
+                    <Field label="Next stage">
+                      <Select
+                        options={intermediateStages}
+                        value={advanceTarget || nextStage}
+                        onChange={(e) => setAdvanceTarget(e.target.value)}
+                        disabled={advancePending}
+                      />
+                    </Field>
+                    <p className="text-xs text-gray-500">{stageCaption(advanceTarget || nextStage)}</p>
+                    <div className="flex justify-end">
+                      <Button type="submit" variant="secondary" loading={advancePending}>
+                        Move to {advanceTarget || nextStage}
+                      </Button>
+                    </div>
+                  </form>
                 )}
 
                 {canComplete && (
@@ -195,6 +253,56 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
                       </Button>
                     </div>
                   </form>
+                )}
+
+                {canCancel && (
+                  // Text-level at rest, never a filled red button sitting on
+                  // the page: cancelling is destructive and irreversible, so it
+                  // takes a deliberate second step that also collects the
+                  // reason the server requires.
+                  <div className="flex flex-col gap-3">
+                    {cancelOpen ? (
+                      <form
+                        onSubmit={handleCancel}
+                        className="flex flex-col gap-3 rounded-md bg-gray-50 p-3 ring-1 ring-inset ring-gray-200"
+                      >
+                        <p className="text-sm text-gray-700">
+                          Cancelling closes this job without repair and releases {log.serial_number} back to the
+                          rentable pool. It cannot be reopened.
+                        </p>
+                        <Field label="Reason" required>
+                          <TextInput
+                            value={cancelNote}
+                            onChange={(e) => setCancelNote(e.target.value)}
+                            placeholder="Why is this job being called off?"
+                            disabled={cancelPending}
+                            required
+                          />
+                        </Field>
+                        <div className="flex justify-end gap-2">
+                          <Button type="button" variant="ghost" onClick={() => setCancelOpen(false)}>
+                            Keep the job
+                          </Button>
+                          <Button
+                            type="submit"
+                            variant="danger"
+                            loading={cancelPending}
+                            disabled={cancelNote.trim() === ''}
+                          >
+                            Cancel this job
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCancelOpen(true)}
+                        className="cursor-pointer self-start rounded-md text-sm font-medium text-red-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+                      >
+                        Cancel this job
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

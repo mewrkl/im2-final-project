@@ -32,6 +32,28 @@ export function formatDate(value) {
   return `${monthName} ${Number(day)}, ${year}`;
 }
 
+// Formats a 'YYYY-MM-DD HH:MM:SS' string as 'Mon D, YYYY, h:mm AM/PM', or
+// falls back to formatDate when the value carries no time part.
+//
+// Pure string work, like formatDate above, and for the same reason: the value
+// is already local wall-clock as the server stored it (dateStrings: true), so
+// handing it to `new Date()` would re-interpret it in the browser's timezone
+// and shift the displayed time — an audit trail that misreports WHEN someone
+// did something is worse than one with no times at all.
+export function formatDateTime(value) {
+  if (!value) return '—';
+  const text = String(value);
+  const timeMatch = /[ T](\d{2}):(\d{2})/.exec(text);
+  const datePart = formatDate(text);
+  if (!timeMatch) return datePart;
+
+  const [, rawHour, minute] = timeMatch;
+  const hour24 = Number(rawHour);
+  const suffix = hour24 < 12 ? 'AM' : 'PM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${datePart}, ${hour12}:${minute} ${suffix}`;
+}
+
 // Today as YYYY-MM-DD on the LOCAL calendar, for date-input min/max bounds.
 // The server re-checks every bound against its own CURDATE() and is the
 // authoritative answer (ADR-0006: real date math lives in SQL); this exists so

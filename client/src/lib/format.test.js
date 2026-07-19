@@ -1,8 +1,37 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { todayIso } from './format';
+import { todayIso, formatDateTime } from './format';
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('formatDateTime', () => {
+  // The maintenance stage tracker stamps every event with one of these, so a
+  // wrong hour is a wrong audit trail.
+
+  it('renders a DATETIME as a 12-hour local wall-clock time', () => {
+    expect(formatDateTime('2026-07-16 14:20:00')).toBe('Jul 16, 2026, 2:20 PM');
+    expect(formatDateTime('2026-07-16 09:05:00')).toBe('Jul 16, 2026, 9:05 AM');
+  });
+
+  it('renders both noon and midnight as 12, not 0', () => {
+    expect(formatDateTime('2026-07-16 12:00:00')).toBe('Jul 16, 2026, 12:00 PM');
+    expect(formatDateTime('2026-07-16 00:30:00')).toBe('Jul 16, 2026, 12:30 AM');
+  });
+
+  it('does NOT shift the time into the browser timezone', () => {
+    // The value is already local wall-clock as the server stored it. Passing
+    // it through `new Date(...)` would re-interpret it as UTC and shift it by
+    // the machine's offset — this pins the string-only path.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 6, 15, 3, 0, 0));
+    expect(formatDateTime('2026-07-16 23:45:00')).toBe('Jul 16, 2026, 11:45 PM');
+  });
+
+  it('falls back to the date alone when there is no time part, and to a dash when empty', () => {
+    expect(formatDateTime('2026-07-16')).toBe('Jul 16, 2026');
+    expect(formatDateTime(null)).toBe('—');
+  });
 });
 
 describe('todayIso', () => {
