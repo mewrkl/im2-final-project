@@ -4,7 +4,7 @@ import { getMaintenanceSummary, listMaintenance } from '../api/maintenance.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
 import { formatDate, formatMoney } from '../lib/format.js';
-import { STATUS_CHART_COLORS } from '../lib/statusTones.js';
+import { STATUS_CHART_COLORS, toneOf } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -119,44 +119,83 @@ const buildColumns = (stages) => [
   },
 ];
 
-// The "All" state: stat cards + one count-weighted donut, never a table
-// (instructor pattern — the table only renders once a status or the
-// ?inventory= deep link is chosen). Mounted only while showSummary is true,
-// so the summary fetch and the list fetch never run for a view that isn't
-// showing. `refreshKey` is in the deps so a log created from either view
-// (the "Log maintenance" button lives at the page level) refreshes whichever
-// view is currently mounted.
+// The "All" state: a viewport-filling bento, never a table (instructor
+// pattern — the table only renders once a status or the ?inventory= deep
+// link is chosen). Mounted only while showSummary is true, so the summary
+// fetch and the list fetch never run for a view that isn't showing.
+// `refreshKey` is in the deps so a log created from either view (the "Log
+// maintenance" button lives at the page level) refreshes whichever view is
+// currently mounted.
+//
+// 4-column 'fill-hero-first' bento: the by-status donut is the hero (2×2,
+// left) — zero stages are dropped from its slices, so it typically shows
+// the two-to-four stages that actually hold jobs while all seven cards
+// keep the full pipeline visible (zeros muted). Cards read in pipeline
+// order beside and below it; Completed doubles up to complete the
+// rectangle. Unlike Penalties, no status here is an "alarm" — a full
+// maintenance queue isn't itself bad, so the accents are dots only.
+const SUMMARY_SKELETON = [
+  { kind: 'chart', colSpan: 2, rowSpan: 2 },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card' },
+  { kind: 'card', colSpan: 2 },
+  { kind: 'card' },
+];
+
 function MaintenanceSummary({ refreshKey }) {
   const { data, loading, error } = useSummary(getMaintenanceSummary, [refreshKey]);
 
-  const cards = (data?.by_status ?? []).map((row) => ({
-    key: row.status,
-    label: row.status,
-    count: row.count,
-    secondary: CARD_SECONDARY[row.status]?.(row),
-    // Zero-record statuses stay visible but muted (still clickable — the
-    // empty filtered table is a real destination). Unlike Penalties, no
-    // status here is an "alarm" — a full maintenance queue isn't itself bad.
-    tone: row.count === 0 ? 'muted' : 'default',
-    to: `/maintenance?status=${encodeURIComponent(row.status)}`,
-  }));
+  const statusRows = data?.by_status ?? [];
+  const donutData = statusRows.map((row) => ({ name: row.status, value: row.count }));
 
-  const donutData = (data?.by_status ?? []).map((row) => ({ name: row.status, value: row.count }));
+  const tiles = data
+    ? [
+        {
+          key: 'by_status',
+          colSpan: 2,
+          rowSpan: 2,
+          content: (
+            <Card title="Logs by status" className="h-full">
+              <div className="min-h-0 flex-1">
+                <StatusDonut
+                  data={donutData}
+                  colors={STATUS_CHART_COLORS}
+                  centerSubLabel="logs"
+                  emptyMessage="No maintenance logs yet."
+                  height="100%"
+                />
+              </div>
+            </Card>
+          ),
+        },
+        ...statusRows.map((row) => ({
+          key: row.status,
+          colSpan: row.status === 'Completed' ? 2 : undefined,
+          card: {
+            label: row.status,
+            count: row.count,
+            secondary: CARD_SECONDARY[row.status]?.(row),
+            // Zero-record statuses stay visible but muted (still clickable —
+            // the empty filtered table is a real destination).
+            tone: row.count === 0 ? 'muted' : 'default',
+            accent: toneOf(row.status),
+            to: `/maintenance?status=${encodeURIComponent(row.status)}`,
+          },
+        })),
+      ]
+    : [];
 
   return (
     <ListSummary
       loading={loading}
       error={error}
-      cards={cards}
-      columns={3}
-      skeletonCount={3}
-      charts={
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title="Logs by status">
-            <StatusDonut data={donutData} colors={STATUS_CHART_COLORS} centerSubLabel="logs" emptyMessage="No maintenance logs yet." />
-          </Card>
-        </div>
-      }
+      columns={4}
+      layout="fill-hero-first"
+      tiles={tiles}
+      skeleton={SUMMARY_SKELETON}
     />
   );
 }
