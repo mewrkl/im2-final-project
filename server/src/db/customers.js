@@ -164,4 +164,36 @@ export async function setActive(executor, id, isActive) {
 // the rentals module (it needs the overdue-flip logic that lives there), so
 // the service layer stubs [] directly instead of calling into this module.
 
-export default { list, count, getById, findByGovIdHash, create, update, setActive };
+/**
+ * Count of customers created since the first of the current calendar month
+ * (inclusive). Date math stays in SQL (ADR-0006) — `DATE_FORMAT(CURDATE(),
+ * '%Y-%m-01')` is this month's first day, computed against the DB server's
+ * own clock rather than the app server's.
+ */
+export async function countNewThisMonth(executor) {
+  const [rows] = await executor.query(
+    `SELECT COUNT(*) AS total
+       FROM Customers
+      WHERE created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`
+  );
+  return rows[0].total;
+}
+
+/**
+ * New-customer counts per calendar month, for the last 6 months including
+ * the current one. Only months with at least one row come back — the CLIENT
+ * zero-fills the gaps for display (mirrors Dashboard's fillLast30Days
+ * rationale: the server reports what happened, the client fills the axis).
+ */
+export async function newPerMonth(executor) {
+  const [rows] = await executor.query(
+    `SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, COUNT(*) AS count
+       FROM Customers
+      WHERE created_at >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)
+      GROUP BY month
+      ORDER BY month`
+  );
+  return rows;
+}
+
+export default { list, count, getById, findByGovIdHash, create, update, setActive, countNewThisMonth, newPerMonth };

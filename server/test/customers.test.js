@@ -30,6 +30,43 @@ describe('GET /api/customers', () => {
   });
 });
 
+describe('GET /api/customers/summary', () => {
+  it('401 without a session', async () => {
+    const res = await request(app).get('/api/customers/summary');
+    expect(res.status).toBe(401);
+  });
+
+  it('ships all five keys, counts as numbers, new_per_month rows as YYYY-MM + numeric count', async () => {
+    const res = await agent.get('/api/customers/summary');
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual(
+      ['active', 'inactive', 'new_per_month', 'new_this_month', 'total'].sort()
+    );
+    expect(typeof res.body.total).toBe('number');
+    expect(typeof res.body.active).toBe('number');
+    expect(typeof res.body.inactive).toBe('number');
+    expect(typeof res.body.new_this_month).toBe('number');
+    expect(Array.isArray(res.body.new_per_month)).toBe(true);
+    for (const row of res.body.new_per_month) {
+      expect(row.month).toMatch(/^\d{4}-\d{2}$/);
+      expect(typeof row.count).toBe('number');
+    }
+  });
+
+  it('summary.active equals the ?is_active=true list total, and total === active + inactive', async () => {
+    // Back-to-back reads against the same live DB — no fixture in between,
+    // matching penalties.test.js's "one source of truth" pattern.
+    const summary = await agent.get('/api/customers/summary');
+    expect(summary.status).toBe(200);
+
+    const activeList = await agent.get('/api/customers?is_active=true&pageSize=100');
+    expect(activeList.status).toBe(200);
+    expect(summary.body.active).toBe(activeList.body.total);
+
+    expect(summary.body.total).toBe(summary.body.active + summary.body.inactive);
+  });
+});
+
 describe('customers CRUD', () => {
   // Unique per run so a leftover row from a prior (interrupted) run can never
   // collide with the uq_customers_gov_hash unique index.

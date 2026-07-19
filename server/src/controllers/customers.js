@@ -92,6 +92,11 @@ export async function list(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await customersService.summary();
+  res.status(200).json(result);
+}
+
 export async function getById(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const row = await customersService.getById(id);
@@ -138,4 +143,4 @@ export async function listRentals(req, res) {
   res.status(200).json(rows);
 }
 
-export default { list, getById, create, update, setActive, listRentals };
+export default { list, summary, getById, create, update, setActive, listRentals };

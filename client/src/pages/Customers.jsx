@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { listCustomers, setCustomerActive } from '../api/customers.js';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { getCustomersSummary, listCustomers, setCustomerActive } from '../api/customers.js';
 import { ApiError } from '../api/client.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
-import { useSectionList } from '../hooks/useSectionList.js';
+import { useSummary } from '../hooks/useSummary.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -13,8 +14,9 @@ import CustomerFormModal from '../components/CustomerFormModal.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Button from '../components/Button.jsx';
 import { PlusIcon } from '../components/icons.jsx';
-import Spinner from '../components/Spinner.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import ListSummary from '../components/ListSummary.jsx';
+import Card from '../components/Card.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 // Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
@@ -23,6 +25,56 @@ const ACTIVE_FILTERS = [
   { value: 'active', label: 'Active' },
   { value: 'inactive', label: 'Inactive' },
 ];
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Builds the trailing 6 calendar months' 'YYYY-MM' keys ending at the local
+// current month — integer month/year math only, never a Date object mutated
+// across the boundary (mirrors Dashboard.jsx's localIsoDaysAgo rationale:
+// stay on the LOCAL calendar the DB server's CURDATE() also uses, never UTC).
+function lastSixMonthKeys() {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-11
+  const keys = [];
+  for (let i = 5; i >= 0; i--) {
+    let month = currentMonth - i;
+    let year = currentYear;
+    while (month < 0) {
+      month += 12;
+      year -= 1;
+    }
+    keys.push(`${year}-${String(month + 1).padStart(2, '0')}`);
+  }
+  return keys;
+}
+
+function shortMonthLabel(key) {
+  const month = Number(String(key).slice(5, 7));
+  return MONTH_NAMES[month - 1] ?? key;
+}
+
+// The server only returns months that actually had a new customer
+// (db/customers.js's newPerMonth) — fills the other months in with zero so
+// the bar chart shows a real 6-month axis instead of a sparse one (same
+// rationale as Dashboard's fillLast30Days).
+function fillLastSixMonths(rows) {
+  const byMonth = new Map((rows ?? []).map((row) => [row.month, Number(row.count)]));
+  return lastSixMonthKeys().map((month) => ({ month, count: byMonth.get(month) ?? 0 }));
+}
+
+function NewCustomersTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  const value = payload[0].value;
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm shadow-panel">
+      <p className="font-medium text-gray-900">{shortMonthLabel(label)}</p>
+      <p className="text-gray-600">
+        <span className="font-semibold text-gray-900">{value}</span> new customer{value === 1 ? '' : 's'}
+      </p>
+    </div>
+  );
+}
 
 function formatGovId(row) {
   if (!row.gov_id_type || !row.gov_id_last4) {
@@ -35,125 +87,8 @@ function formatGovId(row) {
   );
 }
 
-export default function Customers() {
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  // Search, round-tripped through ?search= (mirrors Inventory's idiom —
-  // read once on mount so a deep link or a reload preserves it).
-  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
-  const [searchFilter, setSearchFilter] = useState((searchParams.get('search') || '').trim());
-
-  // Active/inactive filter pill, round-tripped through ?active= (mirrors
-  // Staff's idiom).
-  const initialActiveFilter = ['active', 'inactive'].includes(searchParams.get('active'))
-    ? searchParams.get('active')
-    : '';
-  const [activeFilter, setActiveFilterState] = useState(initialActiveFilter);
-  const isActiveParam = activeFilter === '' ? undefined : activeFilter === 'active';
-
-  function setActiveFilter(value) {
-    setActiveFilterState(value);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (value) next.set('active', value);
-      else next.delete('active');
-      return next;
-    });
-  }
-
-  const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
-  const [editingCustomer, setEditingCustomer] = useState(null);
-
-  const [confirmTarget, setConfirmTarget] = useState(null); // customer row pending activate/deactivate
-  const [confirmPending, setConfirmPending] = useState(false);
-  const [confirmError, setConfirmError] = useState('');
-
-  const debounceRef = useRef(null);
-
-  // "All" grouped view — same preview->drill model as Inventory: a 5-row
-  // preview per section, each with its own "View all ->" that flips the
-  // Active/Inactive filter pill to the full paginated table below.
-  const activeSection = useSectionList(
-    () => listCustomers(searchFilter, { isActive: true, page: 1, pageSize: 5 }),
-    [searchFilter],
-    { pageSize: 5 }
-  );
-  const inactiveSection = useSectionList(
-    () => listCustomers(searchFilter, { isActive: false, page: 1, pageSize: 5 }),
-    [searchFilter],
-    { pageSize: 5 }
-  );
-
-  const fetchCustomers = useCallback(
-    ({ page, pageSize }) => listCustomers(searchFilter, { isActive: isActiveParam, page, pageSize }),
-    [searchFilter, isActiveParam]
-  );
-  const {
-    rows: customers,
-    total,
-    page,
-    pageSize,
-    loading,
-    error: loadError,
-    setPage,
-    setPageSize,
-    reload,
-  } = usePaginatedList(fetchCustomers, { search: searchFilter, isActive: isActiveParam }, { persist: true });
-
-  // Debounced search (~300ms), round-tripped to ?search=.
-  function handleSearchChange(value) {
-    setSearchInput(value);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      const trimmed = value.trim();
-      setSearchFilter(trimmed);
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        if (trimmed) next.set('search', trimmed);
-        else next.delete('search');
-        return next;
-      });
-    }, 300);
-  }
-
-  function openCreateModal() {
-    setEditingCustomer(null);
-    setModalMode('create');
-  }
-
-  function openEditModal(row) {
-    setEditingCustomer(row);
-    setModalMode('edit');
-  }
-
-  function closeModal() {
-    setModalMode(null);
-  }
-
-  async function handleCustomerSaved() {
-    setModalMode(null);
-    await reload();
-  }
-
-  async function handleConfirmToggle() {
-    if (!confirmTarget) return;
-    setConfirmPending(true);
-    setConfirmError('');
-    try {
-      await setCustomerActive(confirmTarget.customer_id, !confirmTarget.is_active);
-      setConfirmTarget(null);
-      await reload();
-    } catch (err) {
-      // Keep the confirm dialog open so the staffer can retry, but show why
-      // it failed instead of just stopping the spinner silently.
-      setConfirmError(err instanceof ApiError ? err.message : 'Could not update this customer. Please try again.');
-    } finally {
-      setConfirmPending(false);
-    }
-  }
-
-  const columns = [
+function buildColumns({ openEditModal, requestToggle }) {
+  return [
     {
       key: 'name',
       header: 'Name',
@@ -195,8 +130,7 @@ export default function Customers() {
             className="px-3 py-1.5 text-xs"
             onClick={(event) => {
               event.stopPropagation();
-              setConfirmError('');
-              setConfirmTarget(row);
+              requestToggle(row);
             }}
           >
             {row.is_active ? 'Deactivate' : 'Reactivate'}
@@ -205,8 +139,226 @@ export default function Customers() {
       ),
     },
   ];
+}
 
-  const showAll = activeFilter === '';
+// The "All customers" state: stat cards + a 6-month new-customer bar chart,
+// never a table (instructor pattern — the table only renders once a filter
+// or search is active). Mounted only while showSummary is true, so the
+// summary fetch and the list fetch never run for a view that isn't showing.
+function CustomersSummary({ refreshKey }) {
+  const { data, loading, error } = useSummary(getCustomersSummary, [refreshKey]);
+
+  const cards = data
+    ? [
+        {
+          key: 'active',
+          label: 'Active',
+          count: data.active,
+          tone: data.active === 0 ? 'muted' : 'default',
+          to: '/customers?active=active',
+        },
+        {
+          key: 'inactive',
+          label: 'Inactive',
+          count: data.inactive,
+          tone: data.inactive === 0 ? 'muted' : 'default',
+          to: '/customers?active=inactive',
+        },
+        // Info tiles: not filterable views, so no `to` — SummaryCard renders
+        // a plain div instead of a Link for these.
+        { key: 'total', label: 'Total customers', count: data.total },
+        { key: 'new_this_month', label: 'New this month', count: data.new_this_month },
+      ]
+    : [];
+
+  const chartData = fillLastSixMonths(data?.new_per_month);
+  const hasNewCustomers = chartData.some((row) => row.count > 0);
+
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      cards={cards}
+      columns={4}
+      skeletonCount={4}
+      charts={
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card title="New customers — last 6 months">
+            {hasNewCustomers ? (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="month"
+                    tickLine={false}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    tickFormatter={shortMonthLabel}
+                  />
+                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <Tooltip content={<NewCustomersTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                  <Bar dataKey="count" fill="#2955c7" radius={[3, 3, 0, 0]} maxBarSize={24} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <p className="py-8 text-center text-sm text-gray-500">No new customers in the last 6 months.</p>
+            )}
+          </Card>
+        </div>
+      }
+    />
+  );
+}
+
+// The filtered/searched view: one full paginated table. `key`'d by the
+// parent on active+search+refreshKey, so a filter change or a post-save
+// bump both remount this component and trigger a fresh fetch — the same
+// `key={filter}` idiom Penalties.jsx uses, extended with the refresh signal
+// a create/edit/toggle needs to reach a table that isn't the one that
+// triggered it (e.g. saving from the summary view's Add-customer button).
+function CustomersTable({ active, search, openEditModal, requestToggle }) {
+  const navigate = useNavigate();
+  const isActiveParam = active === '' ? undefined : active === 'active';
+  const columns = buildColumns({ openEditModal, requestToggle });
+
+  const fetchCustomers = useCallback(
+    ({ page, pageSize }) => listCustomers(search, { isActive: isActiveParam, page, pageSize }),
+    [search, isActiveParam]
+  );
+  const {
+    rows: customers,
+    total,
+    page,
+    pageSize,
+    loading,
+    error: loadError,
+    setPage,
+    setPageSize,
+  } = usePaginatedList(fetchCustomers, { search, isActive: isActiveParam }, { persist: true });
+
+  const title = active === 'active' ? 'Active' : active === 'inactive' ? 'Inactive' : 'All results';
+
+  return (
+    <>
+      {loadError && (
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+          {loadError}
+        </div>
+      )}
+      <TableSection title={title} loading={loading}>
+        <div className="flex flex-col gap-3">
+          <Table
+            columns={columns}
+            rows={customers}
+            rowKey="customer_id"
+            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
+            emptyMessage={search ? 'No customers match your search.' : 'No customers registered yet.'}
+          />
+          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+        </div>
+      </TableSection>
+    </>
+  );
+}
+
+export default function Customers() {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Active/inactive filter is URL-derived (pill/card clicks push a history
+  // entry, so browser Back pops to the previous view).
+  const active = ['active', 'inactive'].includes(searchParams.get('active')) ? searchParams.get('active') : '';
+  // Search is also URL-derived for the deep-link/refresh cases, but the
+  // input itself keeps local state for responsive typing; the debounced
+  // write below uses `replace: true` so every keystroke doesn't spam the
+  // history stack the way a pill/card click's `push` is meant to.
+  const search = searchParams.get('search') || '';
+  const [searchInput, setSearchInput] = useState(search);
+  const debounceRef = useRef(null);
+
+  const showSummary = !active && !search;
+
+  // Bumped after a create/edit/activate-toggle so both the summary (its
+  // counts) and whichever table is currently mounted (its rows) refetch —
+  // the modals live here, not inside CustomersTable, precisely because a
+  // save can happen from the summary view (Add customer) where no table is
+  // mounted to reload itself.
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
+  const [editingCustomer, setEditingCustomer] = useState(null);
+
+  const [confirmTarget, setConfirmTarget] = useState(null); // customer row pending activate/deactivate
+  const [confirmPending, setConfirmPending] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
+
+  function setActiveFilter(value) {
+    // Preserves the current search text across a pill switch — pill clicks
+    // narrow the active/inactive facet, not the search facet.
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('active', value);
+      else next.delete('active');
+      return next;
+    });
+  }
+
+  function handleSearchChange(value) {
+    setSearchInput(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      const trimmed = value.trim();
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) next.set('search', trimmed);
+          else next.delete('search');
+          return next;
+        },
+        { replace: true }
+      );
+    }, 300);
+  }
+
+  function openCreateModal() {
+    setEditingCustomer(null);
+    setModalMode('create');
+  }
+
+  function openEditModal(row) {
+    setEditingCustomer(row);
+    setModalMode('edit');
+  }
+
+  function closeModal() {
+    setModalMode(null);
+  }
+
+  function handleCustomerSaved() {
+    setModalMode(null);
+    setRefreshKey((k) => k + 1);
+  }
+
+  async function handleConfirmToggle() {
+    if (!confirmTarget) return;
+    setConfirmPending(true);
+    setConfirmError('');
+    try {
+      await setCustomerActive(confirmTarget.customer_id, !confirmTarget.is_active);
+      setConfirmTarget(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      // Keep the confirm dialog open so the staffer can retry, but show why
+      // it failed instead of just stopping the spinner silently.
+      setConfirmError(err instanceof ApiError ? err.message : 'Could not update this customer. Please try again.');
+    } finally {
+      setConfirmPending(false);
+    }
+  }
+
+  function requestToggle(row) {
+    setConfirmError('');
+    setConfirmTarget(row);
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -223,7 +375,7 @@ export default function Customers() {
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <FilterPills options={ACTIVE_FILTERS} value={activeFilter} onChange={setActiveFilter} />
+        <FilterPills options={ACTIVE_FILTERS} value={active} onChange={setActiveFilter} />
         <div className="max-w-sm sm:w-72">
           <TextInput
             type="search"
@@ -235,54 +387,16 @@ export default function Customers() {
         </div>
       </div>
 
-      {!showAll && loadError && (
-        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-          {loadError}
-        </div>
-      )}
-
-      {showAll ? (
-        <div className="flex flex-col gap-6">
-          <TableSection
-            title="Active"
-            count={activeSection.total}
-            onViewAll={activeSection.total > activeSection.rows.length ? () => setActiveFilter('active') : undefined}
-            loading={activeSection.loading}
-            error={activeSection.error}
-            columns={columns}
-            rows={activeSection.rows}
-            rowKey="customer_id"
-            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
-            emptyMessage="No active customers match this filter."
-          />
-          <TableSection
-            title="Inactive"
-            count={inactiveSection.total}
-            onViewAll={inactiveSection.total > inactiveSection.rows.length ? () => setActiveFilter('inactive') : undefined}
-            loading={inactiveSection.loading}
-            error={inactiveSection.error}
-            columns={columns}
-            rows={inactiveSection.rows}
-            rowKey="customer_id"
-            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
-            emptyMessage="No inactive customers match this filter."
-          />
-        </div>
-      ) : loading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
-        </div>
+      {showSummary ? (
+        <CustomersSummary refreshKey={refreshKey} />
       ) : (
-        <>
-          <Table
-            columns={columns}
-            rows={customers}
-            rowKey="customer_id"
-            onRowClick={(row) => navigate(`/customers/${row.customer_id}`)}
-            emptyMessage={searchFilter ? 'No customers match your search.' : 'No customers registered yet.'}
-          />
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
-        </>
+        <CustomersTable
+          key={`${active}|${search}|${refreshKey}`}
+          active={active}
+          search={search}
+          openEditModal={openEditModal}
+          requestToggle={requestToggle}
+        />
       )}
 
       <CustomerFormModal

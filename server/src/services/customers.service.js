@@ -27,6 +27,23 @@ export async function list(search, searchHash, pagination = {}, isActive) {
   return { rows, total, page, pageSize };
 }
 
+/**
+ * Card data for the summary/overview view. `active`/`inactive` reuse the
+ * very count() the filtered table uses (isActive true/false) — one source
+ * of truth by construction, same as list()'s total. Sequential awaits, not
+ * Promise.all — these are independent single-statement reads (ADR-0005: no
+ * transaction needed), but sequential keeps this readable as a plain list
+ * of "what a summary card needs" rather than a concurrency-tuned batch.
+ */
+export async function summary() {
+  const total = await customersDb.count(pool, {});
+  const active = await customersDb.count(pool, { isActive: true });
+  const inactive = await customersDb.count(pool, { isActive: false });
+  const new_this_month = await customersDb.countNewThisMonth(pool);
+  const new_per_month = await customersDb.newPerMonth(pool);
+  return { total, active, inactive, new_this_month, new_per_month };
+}
+
 export async function getById(id) {
   const row = await customersDb.getById(pool, id);
   if (!row) {
@@ -121,4 +138,4 @@ export async function listRentals(id) {
   return rentalsDb.listForCustomer(pool, id);
 }
 
-export default { list, getById, create, update, setActive, listRentals };
+export default { list, summary, getById, create, update, setActive, listRentals };

@@ -14,6 +14,11 @@ export function listCustomers(search, { isActive, page, pageSize } = {}) {
   return apiFetch(`/customers${query ? `?${query}` : ''}`);
 }
 
+/** Returns `{ total, active, inactive, new_this_month, new_per_month }`. */
+export function getCustomersSummary() {
+  return apiFetch('/customers/summary');
+}
+
 export function getCustomer(id) {
   return apiFetch(`/customers/${id}`);
 }

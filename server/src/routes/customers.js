@@ -8,6 +8,9 @@ const router = Router();
 // Customers is a Staff-level module (no admin gate) — every route just needs a session.
 router.use(requireAuth);
 
+// Route order matters: /summary must be declared before /:id, or Express
+// matches the literal string "summary" as the :id param.
+router.get('/summary', asyncHandler(customersController.summary));
 router.get('/', asyncHandler(customersController.list));
 router.post('/', asyncHandler(customersController.create));
 router.get('/:id', asyncHandler(customersController.getById));
