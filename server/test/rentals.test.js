@@ -361,7 +361,7 @@ describe('POST /api/rentals (checkout)', () => {
 
     const [depositRows] = await pool.query('SELECT * FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
     expect(depositRows[0].status).toBe('Held');
-    expect(depositRows[0].method).toBe('Cash');
+    expect(depositRows[0].collection_method).toBe('Cash');
     expect(depositRows[0].amount).toBe('21000.00');
 
     const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (3, 4)');

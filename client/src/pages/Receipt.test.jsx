@@ -53,7 +53,7 @@ const CHECKOUT_RENTAL = {
       return_condition: null,
     },
   ],
-  deposit: { deposit_id: 1, rental_id: 1, amount: '15000.00', status: 'Held', refund_amount: null, method: 'Cash', resolved_at: null, notes: null },
+  deposit: { deposit_id: 1, rental_id: 1, amount: '15000.00', status: 'Held', refund_amount: null, collection_method: 'Cash', refund_method: null, resolved_at: null, notes: null },
   penalty: null,
 };
 

@@ -168,11 +168,25 @@ export async function resolve(id, body = {}) {
     refundAmount = supplied;
   }
 
-  let method = null;
-  if (body.method !== undefined && body.method !== null && body.method !== '') {
-    method = enumOf(body.method, ENUMS.depositMethod, 'method');
-  } else if (status !== 'Forfeited') {
-    throw new AppError(422, 'method is required to resolve a deposit as Full Refund or Partial Refund');
+  // refund_method/refund_reference_no describe the OUT side of settlement —
+  // ADR-0020 split these off from collection_method/reference_no (the IN
+  // side, written once at checkout and never touched again by this
+  // function). Forfeited pays nothing out, so both fields are stray there.
+  let refundMethod = null;
+  let refundReferenceNo = null;
+  if (status === 'Forfeited') {
+    if (
+      (body.refund_method !== undefined && body.refund_method !== null && body.refund_method !== '') ||
+      (body.refund_reference_no !== undefined && body.refund_reference_no !== null && body.refund_reference_no !== '')
+    ) {
+      throw new AppError(422, 'refund_method/refund_reference_no must not be supplied when forfeiting a deposit');
+    }
+  } else {
+    if (body.refund_method === undefined || body.refund_method === null || body.refund_method === '') {
+      throw new AppError(422, 'refund_method is required to resolve a deposit as Full Refund or Partial Refund');
+    }
+    refundMethod = enumOf(body.refund_method, ENUMS.depositMethod, 'refund_method');
+    refundReferenceNo = referenceNo(body.refund_reference_no, refundMethod, 'refund_reference_no');
   }
 
   const notes = optionalNotes(body.notes);
@@ -259,7 +273,7 @@ export async function resolve(id, body = {}) {
     // the paired CHECK keeps amount and status NULL together.
     const uncoveredAmount = await depositsDb.computeUncovered(conn, id, refundAmount);
 
-    await depositsDb.resolve(conn, id, { status, refundAmount, method, notes, uncoveredAmount });
+    await depositsDb.resolve(conn, id, { status, refundAmount, refundMethod, refundReferenceNo, notes, uncoveredAmount });
     const row = await depositsDb.getById(conn, id);
     await conn.commit();
     return row;

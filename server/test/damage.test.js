@@ -369,7 +369,7 @@ describe('POST /api/damage', () => {
 
     const resolve = await agent
       .post(`/api/deposits/${(await depositIdFor(rentalId))}/resolve`)
-      .send({ status: 'Partial Refund', refund_amount: 100, method: 'Cash' });
+      .send({ status: 'Partial Refund', refund_amount: 100, refund_method: 'Cash' });
     expect(resolve.status).toBe(200);
 
     const res = await agent.post('/api/damage').send({

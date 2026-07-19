@@ -240,14 +240,16 @@ export default function Receipt() {
               {rental.deposit ? (
                 <div className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-4">
                   <Field label="Amount held">{formatMoney(rental.deposit.amount)}</Field>
-                  <Field label="Method">{rental.deposit.method || '—'}</Field>
+                  <Field label="Collected via">
+                    {rental.deposit.collection_method}
+                    {rental.deposit.reference_no ? ` · ${rental.deposit.reference_no}` : ''}
+                  </Field>
                   <Field label="Status">
                     <StatusBadge value={rental.deposit.status} />
                   </Field>
                   <Field label="Resolved at">
                     {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : '—'}
                   </Field>
-                  {rental.deposit.reference_no && <Field label="Reference no.">{rental.deposit.reference_no}</Field>}
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-gray-500">No deposit.</p>
@@ -329,8 +331,13 @@ export default function Receipt() {
                       </p>
                     )}
                     <p className="mt-1 text-sm text-gray-600">
-                      <StatusBadge value={rental.deposit.status} /> · {rental.deposit.method || 'no method recorded'} · resolved{' '}
-                      {formatDate(rental.deposit.resolved_at)}
+                      <StatusBadge value={rental.deposit.status} /> ·{' '}
+                      {rental.deposit.refund_method
+                        ? `Refunded via ${rental.deposit.refund_method}${
+                            rental.deposit.refund_reference_no ? ` · ${rental.deposit.refund_reference_no}` : ''
+                          }`
+                        : 'no refund method recorded'}{' '}
+                      · resolved {formatDate(rental.deposit.resolved_at)}
                     </p>
                     {rental.deposit.uncovered_status === 'Paid' && (
                       <p className="mt-1 text-sm text-gray-600">

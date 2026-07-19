@@ -85,6 +85,7 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
   const [status, setStatus] = useState('Full Refund');
   const [refundAmount, setRefundAmount] = useState('');
   const [method, setMethod] = useState('');
+  const [refundReferenceNo, setRefundReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -110,6 +111,7 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
     setFormError('');
     setStatus('Full Refund');
     setMethod('');
+    setRefundReferenceNo('');
     setNotes('');
     setDeposit(null);
     setSuggestion(null);
@@ -181,7 +183,10 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
         body.refund_amount = refundAmount;
       }
       if (method) {
-        body.method = method;
+        body.refund_method = method;
+        if (refundReferenceNo.trim()) {
+          body.refund_reference_no = refundReferenceNo.trim();
+        }
       }
       if (notes.trim()) {
         body.notes = notes.trim();
@@ -198,6 +203,10 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
 
   function submit(event) {
     event.preventDefault();
+    if (status !== 'Forfeited' && method === 'GCash' && !refundReferenceNo.trim()) {
+      setFormError('Reference no. is required when the method is GCash.');
+      return;
+    }
     if (status === 'Forfeited') {
       setFormError('');
       setConfirming(true);
@@ -269,10 +278,23 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
         <Detail label="Status">
           <StatusBadge value={deposit.status} />
         </Detail>
+        <Detail label="Collected via">
+          {deposit.collection_method}
+          {deposit.reference_no ? ` · ${deposit.reference_no}` : ''}
+        </Detail>
         {deposit.status !== 'Held' && (
           <>
             <Detail label="Refunded">{formatMoney(deposit.refund_amount)}</Detail>
-            <Detail label="Method">{deposit.method || <span className="text-gray-400">—</span>}</Detail>
+            <Detail label="Refunded via">
+              {deposit.refund_method ? (
+                <>
+                  {deposit.refund_method}
+                  {deposit.refund_reference_no ? ` · ${deposit.refund_reference_no}` : ''}
+                </>
+              ) : (
+                <span className="text-gray-400">—</span>
+              )}
+            </Detail>
             <Detail label="Resolved at">{formatDate(deposit.resolved_at)}</Detail>
             {deposit.uncovered_amount !== null && (
               <Detail label="Balance owed">
@@ -432,6 +454,17 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
               required={status !== 'Forfeited'}
             />
           </Field>
+
+          {status !== 'Forfeited' && (
+            <Field label="Reference no." required={method === 'GCash'}>
+              <TextInput
+                maxLength={50}
+                placeholder={method === 'GCash' ? 'GCash reference number' : 'Optional'}
+                value={refundReferenceNo}
+                onChange={(e) => setRefundReferenceNo(e.target.value)}
+              />
+            </Field>
+          )}
 
           <Field label="Notes">
             <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />

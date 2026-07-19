@@ -411,3 +411,8 @@ Written as verifiable checks. **DB criteria are the graded core.**
 9. **APPLIED.** Tightened `chk_penalty_days` to `days_overdue >= 1` — a penalty row exists
    only for a genuinely late return, so `penalty_amount` is guaranteed positive. *(ADR-0007)*
 10. **APPLIED.** Added `idx_customers_phone` — backs the §5.1 phone-lookup workflow.
+11. **APPLIED, amends delta #5.** `Deposits.method` (delta #5's single collection-or-refund
+    column) split into `collection_method` (renamed from `method`, checkout-only) plus new
+    `refund_method` and `refund_reference_no` (resolution-only). Delta #5 correctly enumerated
+    the column but did not anticipate that `resolve()` reused it to mean the refund method,
+    overwriting the collection fact it was paired with `reference_no` against — see ADR-0020.

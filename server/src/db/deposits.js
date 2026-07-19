@@ -48,7 +48,8 @@ export async function list(executor, { status, uncovered } = {}, { limit, offset
   const orderBy = status === 'Held' ? 'd.created_at ASC' : 'd.resolved_at DESC';
 
   let sql = `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method, d.reference_no,
+            r.status AS rental_status, d.amount, d.status, d.refund_amount,
+            d.collection_method, d.reference_no, d.refund_method, d.refund_reference_no,
             d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no, d.created_at
        FROM Deposits d
        JOIN Rentals r ON r.rental_id = d.rental_id
@@ -85,7 +86,8 @@ export async function count(executor, { status, uncovered } = {}) {
 export async function getById(executor, id) {
   const [rows] = await executor.query(
     `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount, d.method, d.reference_no,
+            r.status AS rental_status, d.amount, d.status, d.refund_amount,
+            d.collection_method, d.reference_no, d.refund_method, d.refund_reference_no,
             d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no,
             d.created_at, d.notes,
             r.rental_date, r.expected_return_date, r.actual_return_date
@@ -217,21 +219,35 @@ export async function computeUncovered(executor, depositId, refundAmount) {
  * concurrency control needed — a double-resolution race leaves the loser's
  * UPDATE matching zero rows. `resolved_at = NOW()` in SQL (ADR-0006).
  *
+ * Writes ONLY the refund pair (`refund_method`/`refund_reference_no`) —
+ * `collection_method`/`reference_no` are never named here, so whatever
+ * checkout wrote for the collection side survives a resolution byte-for-byte
+ * (ADR-0020).
+ *
  * `uncoveredAmount` is the shortfall snapshot (ADR-0007) — the service passes
  * null when charges did not exceed the deposit, and the paired
  * chk_deposit_uncovered_pair keeps amount and status NULL together.
  * Returns `affectedRows` (0 means already resolved, or missing).
  */
-export async function resolve(executor, id, { status, refundAmount, method, notes, uncoveredAmount }) {
+export async function resolve(executor, id, { status, refundAmount, refundMethod, refundReferenceNo, notes, uncoveredAmount }) {
   const [result] = await executor.query(
     `UPDATE Deposits
-        SET status = ?, refund_amount = ?, method = ?, notes = ?, resolved_at = NOW(),
+        SET status = ?, refund_amount = ?, refund_method = ?, refund_reference_no = ?, notes = ?, resolved_at = NOW(),
             uncovered_amount = ?, uncovered_status = ?
       WHERE deposit_id = ? AND status = 'Held'`,
     // Loose == on purpose: belt and braces against undefined as well as null,
     // so a caller that skips computeUncovered entirely still writes a legal
     // NULL/NULL pair rather than tripping chk_deposit_uncovered_pair.
-    [status, refundAmount, method, notes, uncoveredAmount ?? null, uncoveredAmount == null ? null : 'Outstanding', id]
+    [
+      status,
+      refundAmount,
+      refundMethod ?? null,
+      refundReferenceNo ?? null,
+      notes,
+      uncoveredAmount ?? null,
+      uncoveredAmount == null ? null : 'Outstanding',
+      id,
+    ]
   );
   return result.affectedRows;
 }
@@ -267,22 +283,22 @@ export async function settleBalance(executor, id, { uncoveredStatus, balanceMeth
  *    lockByIds, so the sum is exactly the values just checked.
  * Returns insertId.
  */
-export async function create(executor, { rentalId, method, referenceNo, depositOverride, inventoryIds }) {
+export async function create(executor, { rentalId, collectionMethod, referenceNo, depositOverride, inventoryIds }) {
   if (depositOverride !== null && depositOverride !== undefined) {
     const [result] = await executor.query(
-      `INSERT INTO Deposits (rental_id, amount, method, reference_no) VALUES (?, ?, ?, ?)`,
-      [rentalId, depositOverride, method, referenceNo ?? null]
+      `INSERT INTO Deposits (rental_id, amount, collection_method, reference_no) VALUES (?, ?, ?, ?)`,
+      [rentalId, depositOverride, collectionMethod, referenceNo ?? null]
     );
     return result.insertId;
   }
 
   const placeholders = inventoryIds.map(() => '?').join(', ');
   const [result] = await executor.query(
-    `INSERT INTO Deposits (rental_id, amount, method, reference_no)
+    `INSERT INTO Deposits (rental_id, amount, collection_method, reference_no)
      SELECT ?, COALESCE(SUM(deposit_amount), 0), ?, ?
        FROM Inventory
       WHERE inventory_id IN (${placeholders})`,
-    [rentalId, method, referenceNo ?? null, ...inventoryIds]
+    [rentalId, collectionMethod, referenceNo ?? null, ...inventoryIds]
   );
   return result.insertId;
 }

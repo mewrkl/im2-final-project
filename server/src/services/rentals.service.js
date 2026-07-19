@@ -161,7 +161,7 @@ export async function checkout(sessionUser, payload) {
 
       const depositId = await depositsDb.create(conn, {
         rentalId,
-        method: deposit_method,
+        collectionMethod: deposit_method,
         referenceNo: reference_no ?? null,
         // Presence-tested, never truthiness — an override of exactly 0 must
         // win over the computed sum (consult finding #6).

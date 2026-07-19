@@ -39,12 +39,17 @@ function localIsoDate(offsetDays) {
  * backstop unnecessary for the common case. Deposit 8 is the only seeded
  * deposit whose rental is closed out, so it is the only one a happy-path
  * resolve can run against.
+ *
+ * `collection_method` (seeded 'Cash') is deliberately never named here —
+ * resolve() never touches it (ADR-0020), so it is never disturbed in the
+ * first place. Only the refund pair, which resolve() DOES write, needs
+ * resetting.
  */
 async function restoreDeposit8() {
   await pool.query(
     `UPDATE Deposits
-        SET status = 'Held', refund_amount = NULL, method = 'Cash', resolved_at = NULL,
-            uncovered_amount = NULL, uncovered_status = NULL, notes = NULL
+        SET status = 'Held', refund_amount = NULL, refund_method = NULL, refund_reference_no = NULL,
+            resolved_at = NULL, uncovered_amount = NULL, uncovered_status = NULL, notes = NULL
       WHERE deposit_id = 8`
   );
 }
@@ -294,7 +299,7 @@ describe('POST /api/deposits/:id/resolve', () => {
       try {
         // The whole point of the ordering: a waived penalty leaves the refund
         // whole. Full Refund is only available because nothing is claimable.
-        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
         expect(res.status).toBe(200);
         expect(res.body.refund_amount).toBe(res.body.amount);
         expect(res.body.uncovered_amount).toBeNull();
@@ -310,7 +315,7 @@ describe('POST /api/deposits/:id/resolve', () => {
          VALUES (8, 2, 150.00, 'Resolved', 'Separate Payment')`
       );
       try {
-        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
         expect(res.status).toBe(200);
         expect(res.body.refund_amount).toBe(res.body.amount);
       } finally {
@@ -352,26 +357,26 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
 
     it('Partial with refund_amount 0 -> 422', async () => {
-      const res = await agent.post('/api/deposits/1/resolve').send({ status: 'Partial Refund', refund_amount: 0, method: 'Cash' });
+      const res = await agent.post('/api/deposits/1/resolve').send({ status: 'Partial Refund', refund_amount: 0, refund_method: 'Cash' });
       expect(res.status).toBe(422);
     });
 
     it('Partial with refund_amount equal to amount -> 422', async () => {
       const res = await agent
         .post('/api/deposits/1/resolve')
-        .send({ status: 'Partial Refund', refund_amount: 15000.0, method: 'Cash' });
+        .send({ status: 'Partial Refund', refund_amount: 15000.0, refund_method: 'Cash' });
       expect(res.status).toBe(422);
     });
 
     it('Partial with refund_amount missing -> 422', async () => {
-      const res = await agent.post('/api/deposits/1/resolve').send({ status: 'Partial Refund', method: 'Cash' });
+      const res = await agent.post('/api/deposits/1/resolve').send({ status: 'Partial Refund', refund_method: 'Cash' });
       expect(res.status).toBe(422);
     });
 
     it('Full Refund with a contradicting refund_amount -> 422', async () => {
       const res = await agent
         .post('/api/deposits/1/resolve')
-        .send({ status: 'Full Refund', refund_amount: 1.0, method: 'Cash' });
+        .send({ status: 'Full Refund', refund_amount: 1.0, refund_method: 'Cash' });
       expect(res.status).toBe(422);
     });
 
@@ -390,8 +395,156 @@ describe('POST /api/deposits/:id/resolve', () => {
     it('bad method value -> 400 or 422', async () => {
       const res = await agent
         .post('/api/deposits/1/resolve')
-        .send({ status: 'Full Refund', method: 'Bitcoin' });
+        .send({ status: 'Full Refund', refund_method: 'Bitcoin' });
       expect([400, 422]).toContain(res.status);
+    });
+  });
+
+  describe('refund_method / refund_reference_no split (ADR-0020)', () => {
+    it('Full Refund + GCash refund_method but no refund_reference_no -> rejected, deposit still Held', async () => {
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Full Refund', refund_method: 'GCash' });
+      expect(res.status).toBe(400);
+
+      const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+      expect(rows[0].status).toBe('Held');
+    });
+
+    it('Full Refund + GCash refund_method + refund_reference_no -> persists both fields', async () => {
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Full Refund', refund_method: 'GCash', refund_reference_no: 'GCASH-REFUND-TEST-1' });
+      expect(res.status).toBe(200);
+      expect(res.body.refund_method).toBe('GCash');
+      expect(res.body.refund_reference_no).toBe('GCASH-REFUND-TEST-1');
+
+      const getRes = await agent.get('/api/deposits/8');
+      expect(getRes.body.refund_method).toBe('GCash');
+      expect(getRes.body.refund_reference_no).toBe('GCASH-REFUND-TEST-1');
+
+      await restoreDeposit8();
+    });
+
+    it('Full Refund + Cash refund_method without a reference -> 200, refund_reference_no stays null (optional)', async () => {
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Full Refund', refund_method: 'Cash' });
+      expect(res.status).toBe(200);
+      expect(res.body.refund_method).toBe('Cash');
+      expect(res.body.refund_reference_no).toBeNull();
+
+      await restoreDeposit8();
+    });
+
+    it('Forfeited with a stray refund_method -> 422, deposit still Held', async () => {
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Forfeited', refund_method: 'Cash' });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatch(/must not be supplied/i);
+
+      const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+      expect(rows[0].status).toBe('Held');
+    });
+
+    it('Forfeited with a stray refund_reference_no -> 422, deposit still Held', async () => {
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Forfeited', refund_reference_no: 'GCASH-STRAY-1' });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatch(/must not be supplied/i);
+
+      const [rows] = await pool.query('SELECT status FROM Deposits WHERE deposit_id = 8');
+      expect(rows[0].status).toBe('Held');
+    });
+
+    it('Forfeited with neither field -> 200, both stay null', async () => {
+      const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
+      expect(res.status).toBe(200);
+      expect(res.body.refund_method).toBeNull();
+      expect(res.body.refund_reference_no).toBeNull();
+
+      await restoreDeposit8();
+    });
+
+    it('regression: resolving a deposit leaves collection_method and reference_no byte-identical to what checkout wrote', async () => {
+      // Deposit 10 (rental 10) is seeded Held with collection_method GCash and
+      // reference_no GCASH-2026-000010, but its rental (10) is still Active —
+      // not resolvable. Use deposit 8 instead (rental 8, Returned), whose seed
+      // collection side is collection_method 'Cash' / reference_no NULL. Assert
+      // before, resolve with a DIFFERENT refund method/reference, then assert
+      // the collection side never moved.
+      const before = await pool.query(
+        'SELECT collection_method, reference_no FROM Deposits WHERE deposit_id = 8'
+      );
+      const beforeRow = before[0][0];
+      expect(beforeRow.collection_method).toBe('Cash');
+      expect(beforeRow.reference_no).toBeNull();
+
+      const res = await agent
+        .post('/api/deposits/8/resolve')
+        .send({ status: 'Full Refund', refund_method: 'GCash', refund_reference_no: 'GCASH-REFUND-INVARIANT-1' });
+      expect(res.status).toBe(200);
+
+      const after = await pool.query(
+        'SELECT collection_method, reference_no FROM Deposits WHERE deposit_id = 8'
+      );
+      const afterRow = after[0][0];
+      expect(afterRow.collection_method).toBe(beforeRow.collection_method);
+      expect(afterRow.reference_no).toBe(beforeRow.reference_no);
+      // And the refund side really did take the different value sent.
+      expect(res.body.refund_method).toBe('GCash');
+      expect(res.body.refund_reference_no).toBe('GCASH-REFUND-INVARIANT-1');
+
+      await restoreDeposit8();
+    });
+
+    it('full checkout -> resolve round trip: collection pair from checkout survives, refund pair is independent', async () => {
+      const [{ insertId: unitId }] = await pool.query(
+        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
+         VALUES (5, ?, 'Round Trip Unit', 'Test Brand', 100.00, 2000.00, 5000.00, '2026-01-01')`,
+        [`DEP-ROUNDTRIP-${Date.now()}`]
+      );
+      const checkout = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: [{ inventory_id: unitId }],
+        expected_return_date: localIsoDate(2),
+        deposit_method: 'GCash',
+        reference_no: 'GCASH-ROUNDTRIP-001',
+      });
+      expect(checkout.status).toBe(201);
+      const rentalId = checkout.body.rental_id;
+      const [depRows] = await pool.query('SELECT deposit_id FROM Deposits WHERE rental_id = ?', [rentalId]);
+      const depositId = depRows[0].deposit_id;
+
+      const getBeforeResolve = await agent.get(`/api/deposits/${depositId}`);
+      expect(getBeforeResolve.body.collection_method).toBe('GCash');
+      expect(getBeforeResolve.body.reference_no).toBe('GCASH-ROUNDTRIP-001');
+      expect(getBeforeResolve.body.refund_method).toBeNull();
+
+      try {
+        await agent
+          .post(`/api/rentals/${rentalId}/return`)
+          .send({ items: [{ rental_item_id: (
+            await pool.query('SELECT rental_item_id FROM Rental_Items WHERE rental_id = ?', [rentalId])
+          )[0][0].rental_item_id, return_condition: 'Good' }] });
+
+        const resolveRes = await agent
+          .post(`/api/deposits/${depositId}/resolve`)
+          .send({ status: 'Full Refund', refund_method: 'Cash' });
+        expect(resolveRes.status).toBe(200);
+        expect(resolveRes.body.refund_method).toBe('Cash');
+        expect(resolveRes.body.refund_reference_no).toBeNull();
+        // The collection pair from checkout must survive resolution untouched.
+        expect(resolveRes.body.collection_method).toBe('GCash');
+        expect(resolveRes.body.reference_no).toBe('GCASH-ROUNDTRIP-001');
+      } finally {
+        await pool.query('DELETE FROM Late_Penalties WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Deposits WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Rentals WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Inventory WHERE inventory_id = ?', [unitId]);
+      }
     });
   });
 
@@ -413,7 +566,7 @@ describe('POST /api/deposits/:id/resolve', () => {
          VALUES (8, 3, 150.00, 'Resolved', 'Deposit Deduction')`
       );
       try {
-        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
         expect(res.status).toBe(422);
         expect(res.body.error).toMatch(/450\.00/);
 
@@ -454,7 +607,7 @@ describe('POST /api/deposits/:id/resolve', () => {
       try {
         const res = await agent
           .post('/api/deposits/8/resolve')
-          .send({ status: 'Partial Refund', refund_amount: 1000.0, method: 'Cash' });
+          .send({ status: 'Partial Refund', refund_amount: 1000.0, refund_method: 'Cash' });
         expect(res.status).toBe(200);
         expect(res.body.uncovered_amount).toBe('4000.00');
       } finally {
@@ -594,7 +747,7 @@ describe('POST /api/deposits/:id/resolve', () => {
         expect(assess.status).toBe(201);
         assessmentId = assess.body.assessment_id;
 
-        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Partial Refund', refund_amount: 12000.0, method: 'Cash' });
+        const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Partial Refund', refund_amount: 12000.0, refund_method: 'Cash' });
         expect(res.status).toBe(200);
         expect(res.body.status).toBe('Partial Refund');
       } finally {
@@ -713,13 +866,13 @@ describe('POST /api/deposits/:id/resolve', () => {
     const res = await agent.post('/api/deposits/8/resolve').send({
       status: 'Partial Refund',
       refund_amount: 10000.0,
-      method: 'Cash',
+      refund_method: 'Cash',
       notes: 'Partial refund test',
     });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('Partial Refund');
     expect(res.body.refund_amount).toBe('10000.00');
-    expect(res.body.method).toBe('Cash');
+    expect(res.body.refund_method).toBe('Cash');
     expect(res.body.notes).toBe('Partial refund test');
     expect(res.body.resolved_at).toBeTruthy();
 
@@ -727,7 +880,7 @@ describe('POST /api/deposits/:id/resolve', () => {
   });
 
   it('a clean settlement records no shortfall — uncovered_amount and uncovered_status stay NULL together', async () => {
-    const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', method: 'Cash' });
+    const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Full Refund', refund_method: 'Cash' });
     expect(res.status).toBe(200);
     // Regression guard for chk_deposit_uncovered: the shortfall SQL floors at
     // 0, and a stored 0.00 would violate the CHECK and 500 this — the commonest

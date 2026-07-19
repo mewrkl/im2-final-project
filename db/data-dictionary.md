@@ -142,9 +142,17 @@ Line items — one serialized unit per line; composition child of Rentals.
 
 ## 7. Deposits
 Security deposit, 1:1 with a rental — and the rental's **settlement record**: what the
-shop gives back (`status` / `refund_amount` / `method`) and, when the charges outrun the
-deposit, what the customer still owes (`uncovered_amount` / `uncovered_status`). Those
-are two sides of one settlement event, written together in the same resolution.
+shop gives back (`status` / `refund_amount` / `refund_method` / `refund_reference_no`) and,
+when the charges outrun the deposit, what the customer still owes (`uncovered_amount` /
+`uncovered_status`). Those are two sides of one settlement event, written together in the
+same resolution.
+
+`collection_method`/`reference_no` (money IN, at checkout) and `refund_method`/
+`refund_reference_no` (money OUT, at resolution) are deliberately separate column pairs
+(ADR-0020, amending the earlier single `method` column from schema delta #5): a deposit
+collected via GCash but refunded in Cash is two distinct payment events, and one shared
+column either mismatched `reference_no` against the wrong event or was silently
+overwritten the moment resolution ran.
 
 | Column | Type | Null | Default | Constraints / FK | Meaning |
 |---|---|---|---|---|---|
@@ -153,8 +161,10 @@ are two sides of one settlement event, written together in the same resolution.
 | amount | DECIMAL(10,2) | NO | — | CHECK >= 0 | D7: auto-computed as the sum of the rented units' `deposit_amount`s, staff-overridable at checkout |
 | status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state once the rental is closed out (Returned/Cancelled) |
 | refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) (`chk_deposit_refund`) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it. Floored at 0 — a refund can never go negative, so a shortfall is recorded separately rather than as a negative refund |
-| method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected/refunded |
-| reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for the checkout deposit (e.g. a GCash transaction number). Required server-side when `method = 'GCash'`, optional when `'Cash'` — not a DB constraint (business rule, service layer) |
+| collection_method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected at checkout. Written once by `checkout` and never touched again |
+| reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for the checkout deposit (e.g. a GCash transaction number). Pairs with `collection_method`; required server-side when `collection_method = 'GCash'`, optional when `'Cash'` — not a DB constraint (business rule, service layer) |
+| refund_method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was refunded at resolution (ADR-0020). NULL while `Held`, and NULL when `Forfeited` — nothing is paid out, so a refund method would be a stray field |
+| refund_reference_no | VARCHAR(50) | YES | NULL | — | Payment reference for that refund. Pairs with `refund_method`; required server-side when `refund_method = 'GCash'`, optional when `'Cash'` — not a DB constraint (business rule, service layer, `shared/validate.js`'s `referenceNo()`) |
 | resolved_at | DATETIME | YES | NULL | — | Timestamp of resolution |
 | uncovered_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or > 0 (`chk_deposit_uncovered`); paired with `uncovered_status` (`chk_deposit_uncovered_pair`) | The balance the customer still owes when penalty + damage charges exceed the deposit: `charges − (amount − refund_amount)`, floored at 0. Snapshotted at resolution and never recomputed (ADR-0007) — it records what was owed at settlement, keyed off the refund staff actually chose rather than the suggestion. NULL is the only representation of "nothing owed"; `> 0` exists so a meaningless 0.00 balance cannot be stored |
 | uncovered_status | ENUM('Outstanding','Paid','Written Off') | YES | NULL | Paired with `uncovered_amount` (`chk_deposit_uncovered_pair`) | Where that balance stands. Set to 'Outstanding' at resolution, then moved once via `POST /api/deposits/:id/settle-balance`. NULL if and only if `uncovered_amount` is NULL — the paired CHECK refuses a half-populated row in either direction, including half-*clearing* one |

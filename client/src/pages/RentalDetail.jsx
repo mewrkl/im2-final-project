@@ -375,11 +375,23 @@ export default function RentalDetail() {
                       <Detail label="Status">
                         <StatusBadge value={rental.deposit.status} />
                       </Detail>
+                      <Detail label="Collected via">
+                        {rental.deposit.collection_method}
+                        {rental.deposit.reference_no ? ` · ${rental.deposit.reference_no}` : ''}
+                      </Detail>
                       <Detail label="Refund amount">
                         {rental.deposit.refund_amount !== null ? formatMoney(rental.deposit.refund_amount) : <span className="text-gray-400">—</span>}
                       </Detail>
-                      <Detail label="Method">{rental.deposit.method || <span className="text-gray-400">—</span>}</Detail>
-                      {rental.deposit.reference_no && <Detail label="Reference no.">{rental.deposit.reference_no}</Detail>}
+                      <Detail label="Refunded via">
+                        {rental.deposit.refund_method ? (
+                          <>
+                            {rental.deposit.refund_method}
+                            {rental.deposit.refund_reference_no ? ` · ${rental.deposit.refund_reference_no}` : ''}
+                          </>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </Detail>
                       <Detail label="Resolved at">
                         {rental.deposit.resolved_at ? formatDate(rental.deposit.resolved_at) : <span className="text-gray-400">—</span>}
                       </Detail>

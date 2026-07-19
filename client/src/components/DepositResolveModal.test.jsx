@@ -30,7 +30,8 @@ const HELD_WITH_CHARGES = {
   amount: '23000.00',
   status: 'Held',
   refund_amount: null,
-  method: null,
+  collection_method: 'Cash',
+  refund_method: null,
   resolved_at: null,
   notes: null,
   uncovered_amount: null,
@@ -55,7 +56,8 @@ const RESOLVED_WITH_BALANCE = {
   amount: '5000.00',
   status: 'Forfeited',
   refund_amount: '0.00',
-  method: null,
+  collection_method: 'Cash',
+  refund_method: null,
   resolved_at: '2026-07-10 10:00:00',
   notes: null,
   uncovered_amount: '3200.00',
@@ -68,6 +70,23 @@ const SUGGESTION_FOR_RESOLVED = {
   damage_charges: '8200.00',
   suggested_refund: '0.00',
   uncovered: '3200.00',
+};
+
+// A Held deposit with zero charges — Full Refund is selectable and the
+// resolve form is what's under test, not the charges-blocking rule (covered
+// above).
+const HELD_NO_CHARGES = {
+  ...HELD_WITH_CHARGES,
+  deposit_id: 9,
+  rental_id: 9,
+};
+
+const SUGGESTION_NO_CHARGES = {
+  deposit_amount: '23000.00',
+  penalty_due: '0.00',
+  damage_charges: '0.00',
+  suggested_refund: '23000.00',
+  uncovered: '0.00',
 };
 
 function renderModal(props) {
@@ -295,5 +314,82 @@ describe('DepositResolveModal — settling an outstanding balance', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
 
     expect(await within(dialog).findByText('This balance is already Paid')).toBeInTheDocument();
+  });
+});
+
+describe('DepositResolveModal — resolve form refund_method / refund_reference_no (ADR-0020)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    depositsApi.getDeposit.mockResolvedValue(HELD_NO_CHARGES);
+    depositsApi.getDepositSuggestion.mockResolvedValue(SUGGESTION_NO_CHARGES);
+  });
+
+  it('Full Refund + GCash without a reference is blocked client-side, resolveDeposit never called', async () => {
+    const user = userEvent.setup();
+    renderModal({ depositId: 9 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.selectOptions(within(dialog).getByLabelText(/^Method/), 'GCash');
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    expect(depositsApi.resolveDeposit).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/Reference no\. is required/)).toBeInTheDocument();
+  });
+
+  it('Full Refund + GCash + reference calls resolveDeposit with both fields', async () => {
+    const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...HELD_NO_CHARGES, status: 'Full Refund', refund_method: 'GCash' });
+    renderModal({ depositId: 9 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.selectOptions(within(dialog).getByLabelText(/^Method/), 'GCash');
+    await user.type(within(dialog).getByLabelText(/Reference no\./), 'GCASH-REFUND-CLIENT-1');
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() =>
+      expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(9, {
+        status: 'Full Refund',
+        refund_method: 'GCash',
+        refund_reference_no: 'GCASH-REFUND-CLIENT-1',
+      }),
+    );
+  });
+
+  it('Full Refund + Cash calls resolveDeposit with refund_method only, no reference key', async () => {
+    const user = userEvent.setup();
+    depositsApi.resolveDeposit.mockResolvedValue({ ...HELD_NO_CHARGES, status: 'Full Refund', refund_method: 'Cash' });
+    renderModal({ depositId: 9 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Suggested refund');
+    await user.click(within(dialog).getByRole('radio', { name: 'Full Refund' }));
+    await user.selectOptions(within(dialog).getByLabelText(/^Method/), 'Cash');
+    await user.click(within(dialog).getByRole('button', { name: 'Resolve deposit' }));
+
+    await waitFor(() =>
+      expect(depositsApi.resolveDeposit).toHaveBeenCalledWith(9, { status: 'Full Refund', refund_method: 'Cash' }),
+    );
+  });
+
+  it('a resolved deposit shows Collected via and Refunded via labeled distinctly', async () => {
+    depositsApi.getDeposit.mockResolvedValue({
+      ...HELD_NO_CHARGES,
+      status: 'Full Refund',
+      refund_amount: '23000.00',
+      collection_method: 'Cash',
+      refund_method: 'GCash',
+      refund_reference_no: 'GCASH-REFUND-SHOWN-1',
+      resolved_at: '2026-07-10 10:00:00',
+    });
+    renderModal({ depositId: 9 });
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Collected via');
+    expect(within(dialog).getByText('Refunded via')).toBeInTheDocument();
+    expect(within(dialog).getByText(/GCASH-REFUND-SHOWN-1/)).toBeInTheDocument();
   });
 });

@@ -169,28 +169,39 @@ CREATE TABLE Rental_Items (
 -- ---------------------------------------------------------------------
 -- 7. Deposits  --  1:1 with a rental (UNIQUE rental_id)
 --     Also the rental's SETTLEMENT record: the refund side (status /
---     refund_amount / method) and, when charges exceed the deposit, the
---     balance the customer still owes (uncovered_amount / uncovered_status).
---     The refund can never go negative (chk_deposit_refund) -- a shortfall
---     is a separate fact, not a negative refund.
+--     refund_amount / refund_method / refund_reference_no) and, when charges
+--     exceed the deposit, the balance the customer still owes
+--     (uncovered_amount / uncovered_status). The refund can never go
+--     negative (chk_deposit_refund) -- a shortfall is a separate fact, not a
+--     negative refund.
+--
+--     collection_method/reference_no (money IN, at checkout) and
+--     refund_method/refund_reference_no (money OUT, at resolution) are
+--     deliberately separate column pairs (ADR-0020, amending schema delta #5's
+--     original single `method` column): a GCash collection resolved with a
+--     Cash refund is two distinct payment events, and collapsing them into
+--     one column either mismatched `reference_no` against the wrong event or
+--     silently overwrote the collection method the moment resolve() ran.
 -- ---------------------------------------------------------------------
 CREATE TABLE Deposits (
-  deposit_id       INT AUTO_INCREMENT PRIMARY KEY,
-  rental_id        INT           NOT NULL,
-  amount           DECIMAL(10,2) NOT NULL,
-  status           ENUM('Held','Full Refund','Partial Refund','Forfeited')
-                                 NOT NULL DEFAULT 'Held',
-  refund_amount    DECIMAL(10,2) NULL,
-  method           ENUM('Cash','GCash') NULL,
-  reference_no     VARCHAR(50)   NULL,   -- payment reference for the checkout deposit; required server-side when method = 'GCash'
-  resolved_at      DATETIME      NULL,
-  uncovered_amount DECIMAL(10,2) NULL,   -- penalty + damage charges - deposit, when positive;
-                                         -- snapshotted at resolution, never recomputed (ADR-0007)
-  uncovered_status ENUM('Outstanding','Paid','Written Off') NULL,
-  balance_method      ENUM('Cash','GCash') NULL,   -- how the uncovered balance was paid; set only when uncovered_status moves to 'Paid'
-  balance_reference_no VARCHAR(50) NULL,           -- payment reference for that balance settlement; required server-side when balance_method = 'GCash'
-  notes            VARCHAR(255)  NULL,
-  created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deposit_id            INT AUTO_INCREMENT PRIMARY KEY,
+  rental_id             INT           NOT NULL,
+  amount                DECIMAL(10,2) NOT NULL,
+  status                ENUM('Held','Full Refund','Partial Refund','Forfeited')
+                                      NOT NULL DEFAULT 'Held',
+  refund_amount         DECIMAL(10,2) NULL,
+  collection_method     ENUM('Cash','GCash') NULL,   -- how the deposit was collected at checkout
+  reference_no          VARCHAR(50)   NULL,   -- payment reference for the checkout deposit; pairs with collection_method, required server-side when collection_method = 'GCash'
+  refund_method         ENUM('Cash','GCash') NULL,   -- how the deposit was refunded at resolution; NULL while Held or when Forfeited (nothing paid out)
+  refund_reference_no   VARCHAR(50)   NULL,   -- payment reference for that refund; pairs with refund_method, required server-side when refund_method = 'GCash'
+  resolved_at           DATETIME      NULL,
+  uncovered_amount      DECIMAL(10,2) NULL,   -- penalty + damage charges - deposit, when positive;
+                                      -- snapshotted at resolution, never recomputed (ADR-0007)
+  uncovered_status      ENUM('Outstanding','Paid','Written Off') NULL,
+  balance_method        ENUM('Cash','GCash') NULL,   -- how the uncovered balance was paid; set only when uncovered_status moves to 'Paid'
+  balance_reference_no  VARCHAR(50)   NULL,   -- payment reference for that balance settlement; required server-side when balance_method = 'GCash'
+  notes                 VARCHAR(255)  NULL,
+  created_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_deposit_rental UNIQUE (rental_id),
   CONSTRAINT fk_deposit_rental FOREIGN KEY (rental_id)
       REFERENCES Rentals (rental_id)
