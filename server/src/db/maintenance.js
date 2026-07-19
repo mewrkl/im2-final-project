@@ -5,8 +5,8 @@
 
 const LIST_COLUMNS = `
   m.maintenance_id, m.inventory_id, i.serial_number, i.model, i.brand,
-  m.maintenance_type, m.status, m.description, m.cost, m.performed_by,
-  m.started_at, m.completed_at, m.created_at
+  m.maintenance_type, m.status, m.description, m.estimated_cost, m.actual_cost,
+  m.performed_by, m.started_at, m.completed_at, m.created_at
 `;
 
 const LIST_JOIN = `
@@ -89,34 +89,43 @@ export async function getLogById(executor, id) {
  * F11 caller) or the spawning assessment's id for a damage-spawned one
  * (damage.service.js's transaction). Timestamps: `started_at = NOW()` only
  * when created directly as 'In Progress' (ADR-0006 — SQL NOW(), never JS
- * dates); NULL for a 'Scheduled' log. Returns insertId.
+ * dates); NULL for a 'Scheduled' log.
+ *
+ * `estimatedCost` is nullable and stays NULL when the job hasn't been quoted
+ * — the common case for a log opened off the Maintenance page, since the
+ * quote follows the diagnosis. `actual_cost` is never written here: a log
+ * cannot be created already finished, so there is nothing to bill yet.
+ * Returns insertId.
  */
 export async function insertLog(
   executor,
-  { inventoryId, maintenanceType, status, description, cost, performedBy, assessmentId = null }
+  { inventoryId, maintenanceType, status, description, estimatedCost = null, performedBy, assessmentId = null }
 ) {
   const [result] = await executor.query(
     `INSERT INTO Maintenance_Logs
-       (inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at)
+       (inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, performed_by, started_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'In Progress' THEN NOW() ELSE NULL END)`,
-    [inventoryId, assessmentId, maintenanceType, status, description, cost, performedBy, status]
+    [inventoryId, assessmentId, maintenanceType, status, description, estimatedCost, performedBy, status]
   );
   return result.insertId;
 }
 
 /**
  * Guarded single-statement UPDATE: 'Scheduled' -> 'In Progress' only — no
- * transaction needed for one statement. `cost`, when supplied, is written in
- * the same statement (COALESCE leaves it untouched when null). `started_at`
- * backfills via COALESCE. Returns affectedRows (0 = missing or an illegal
- * transition — the caller disambiguates with a re-read).
+ * transaction needed for one statement. `started_at` backfills via COALESCE.
+ * Returns affectedRows (0 = missing or an illegal transition — the caller
+ * disambiguates with a re-read).
+ *
+ * Writes no money. Starting a job is not a costing event: the estimate was
+ * set when the job was quoted and the bill isn't known until it finishes, so
+ * there is nothing about cost this transition could truthfully record.
  */
-export async function markInProgress(executor, id, cost) {
+export async function markInProgress(executor, id) {
   const [result] = await executor.query(
     `UPDATE Maintenance_Logs
-        SET status = 'In Progress', started_at = COALESCE(started_at, NOW()), cost = COALESCE(?, cost)
+        SET status = 'In Progress', started_at = COALESCE(started_at, NOW())
       WHERE maintenance_id = ? AND status = 'Scheduled'`,
-    [cost, id]
+    [id]
   );
   return result.affectedRows;
 }
@@ -128,14 +137,19 @@ export async function markInProgress(executor, id, cost) {
  * 'In Progress' is allowed for quick jobs). `completed_at = NOW()`,
  * `started_at` backfilled (a completed job must have started). Returns
  * affectedRows (0 = missing or an illegal transition).
+ *
+ * `actualCost` is assigned outright, not COALESCEd: completing is the moment
+ * the bill becomes known, the service requires it, and chk_maint_actual_on_
+ * complete requires the column to be non-NULL on a Completed row. The
+ * estimate is left alone so the quote survives next to what was really spent.
  */
-export async function markCompleted(executor, id, cost) {
+export async function markCompleted(executor, id, actualCost) {
   const [result] = await executor.query(
     `UPDATE Maintenance_Logs
         SET status = 'Completed', completed_at = NOW(), started_at = COALESCE(started_at, NOW()),
-            cost = COALESCE(?, cost)
+            actual_cost = ?
       WHERE maintenance_id = ? AND status IN ('Scheduled', 'In Progress')`,
-    [cost, id]
+    [actualCost, id]
   );
   return result.affectedRows;
 }
@@ -145,15 +159,20 @@ export async function markCompleted(executor, id, cost) {
  * the same table buildFilter targets: count()'s Inventory inner join rides
  * a NOT-NULL FK, so it can't change cardinality — each status's `count`
  * here equals count(executor, { status }) exactly, which is the total the
- * filtered table shows. `cost` is a plain NOT NULL DECIMAL column (unlike
- * penalties' generated `penalty_amount`), but COALESCE the SUM anyway: an
- * all-NULL-cost group would SUM to NULL in general SQL, and this guards the
- * aggregate the same way even though `cost` can't itself be NULL here.
- * Absent statuses are zero-filled by the service (enum order, ADR-0004).
+ * filtered table shows.
+ *
+ * Both money columns are nullable now, so the COALESCE around each SUM is
+ * load-bearing rather than defensive: a status whose every log is unquoted
+ * (or, for actual_cost, every status but Completed) genuinely SUMs to NULL,
+ * and the cards want 0.00. Absent statuses are zero-filled by the service
+ * (enum order, ADR-0004).
  */
 export async function summaryByStatus(executor) {
   const [rows] = await executor.query(
-    `SELECT m.status, COUNT(*) AS count, COALESCE(SUM(m.cost), 0.00) AS cost_total
+    `SELECT m.status,
+            COUNT(*) AS count,
+            COALESCE(SUM(m.estimated_cost), 0.00) AS estimated_total,
+            COALESCE(SUM(m.actual_cost), 0.00)    AS actual_total
        FROM Maintenance_Logs m
       GROUP BY m.status`
   );

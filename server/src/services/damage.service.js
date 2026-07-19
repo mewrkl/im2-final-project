@@ -262,15 +262,21 @@ export async function create(sessionUser, payload = {}) {
 
     if (spawnMaintenance) {
       // Spawned-log fields are derived, not client-supplied (decision 5):
-      // Corrective / Scheduled / the assessment's own description / cost =
-      // repair_cost. Reuses F11's insertLog + markUnderMaintenance so there
-      // is one availability-flip implementation in the codebase.
+      // Corrective / Scheduled / the assessment's own description /
+      // estimated_cost = repair_cost. Reuses F11's insertLog +
+      // markUnderMaintenance so there is one availability-flip
+      // implementation in the codebase.
+      //
+      // repair_cost lands on the ESTIMATE, not the bill: it is what the
+      // assessor expects the repair to run, recorded before anyone has
+      // opened the unit. What the job actually costs is recorded when the
+      // log completes, and the two are worth comparing.
       await maintenanceDb.insertLog(conn, {
         inventoryId: line.inventory_id,
         maintenanceType: 'Corrective',
         status: 'Scheduled',
         description,
-        cost: repairCost,
+        estimatedCost: repairCost,
         performedBy: null,
         assessmentId,
       });

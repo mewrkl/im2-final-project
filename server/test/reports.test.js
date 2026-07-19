@@ -253,14 +253,31 @@ describe('known-seed presence (wide window, by id)', () => {
     expect(p2.resolution_method).toBeNull();
   });
 
-  it('maintenance-cost per-unit: seeded log 1 cost appears under inventory_id 11', async () => {
+  it('maintenance-cost per-unit: seeded log 1 actual cost appears under inventory_id 11', async () => {
     const res = await admin.get(`/api/reports/maintenance-cost?start=${SEED_START}&end=${SEED_END}`);
     expect(res.status).toBe(200);
 
     const unit11 = res.body.perUnit.find((r) => r.inventory_id === 11);
     expect(unit11).toBeTruthy();
     expect(unit11.log_count).toBeGreaterThanOrEqual(1);
-    expect(Number(unit11.total_cost)).toBeGreaterThanOrEqual(800);
+    // Seed log 1 was quoted 800.00 and billed 950.00. The report tracks the
+    // bill, so the floor is the actual figure — asserting >= 800 would pass
+    // even if the query regressed to summing estimates.
+    expect(Number(unit11.total_cost)).toBeGreaterThanOrEqual(950);
+  });
+
+  it('maintenance-cost excludes open work: an unfinished log\'s estimate is not spend', async () => {
+    const res = await admin.get(`/api/reports/maintenance-cost?start=${SEED_START}&end=${SEED_END}`);
+    expect(res.status).toBe(200);
+
+    // Seed log 4 (unit 35) is In Progress with a 700.00 estimate and no bill.
+    // A forecast is not money out the door, so the unit must report zero —
+    // this is the assertion that pins the Completed-only rule, since summing
+    // every log would put 700.00 here.
+    const unit35 = res.body.perUnit.find((r) => r.inventory_id === 35);
+    expect(unit35).toBeTruthy();
+    expect(Number(unit35.total_cost)).toBe(0);
+    expect(unit35.log_count).toBe(0);
   });
 
   it('equipment-utilization per-unit: zero-activity seeded unit 9 still appears (LEFT JOIN canary)', async () => {

@@ -47,7 +47,16 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
     let cancelled = false;
     getMaintenance(maintenanceId)
       .then((row) => {
-        if (!cancelled) setLog(row);
+        if (cancelled) return;
+        setLog(row);
+        // Seed the actual-cost box with the quote, as a real VALUE rather than
+        // a placeholder. Most jobs land on their estimate, so this is the
+        // right answer most of the time and stays editable when it isn't —
+        // and a placeholder submitted nothing, which silently dropped
+        // damage-spawned repair costs out of the maintenance-cost report.
+        if (row.estimated_cost !== null && row.estimated_cost !== undefined) {
+          setFinalCost(String(row.estimated_cost));
+        }
       })
       .catch((err) => {
         if (!cancelled) setLoadError(err instanceof ApiError ? err.message : 'Could not load this log.');
@@ -83,9 +92,10 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
     setActionError('');
     setCompletePending(true);
     try {
-      const body = { status: 'Completed' };
-      if (finalCost !== '') body.cost = Number(finalCost);
-      await updateMaintenanceStatus(maintenanceId, body);
+      await updateMaintenanceStatus(maintenanceId, {
+        status: 'Completed',
+        actual_cost: Number(finalCost),
+      });
       onUpdated?.();
       onClose?.();
     } catch (err) {
@@ -117,7 +127,20 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
               <Detail label="Status">
                 <StatusBadge value={log.status} />
               </Detail>
-              <Detail label="Cost">{formatMoney(log.cost)}</Detail>
+              <Detail label="Estimated cost">
+                {log.estimated_cost !== null && log.estimated_cost !== undefined ? (
+                  formatMoney(log.estimated_cost)
+                ) : (
+                  <span className="text-gray-400">Awaiting quote</span>
+                )}
+              </Detail>
+              <Detail label="Actual cost">
+                {log.actual_cost !== null && log.actual_cost !== undefined ? (
+                  formatMoney(log.actual_cost)
+                ) : (
+                  <span className="text-gray-400">—</span>
+                )}
+              </Detail>
               <Detail label="Performed by">{log.performed_by || <span className="text-gray-400">—</span>}</Detail>
               <Detail label="Created">{formatDate(log.created_at)}</Detail>
               <Detail label="Started">{log.started_at ? formatDate(log.started_at) : <span className="text-gray-400">—</span>}</Detail>
@@ -151,16 +174,23 @@ export default function MaintenanceDetailModal({ maintenanceId, open, onClose, o
 
                 {canComplete && (
                   <form onSubmit={handleComplete} className="flex flex-col gap-3 rounded-md bg-gray-50 p-3 ring-1 ring-inset ring-gray-200">
-                    <Field label="Final cost">
+                    {/* Required: a finished job has a bill, and completing
+                        without one would drop the repair out of the
+                        maintenance-cost report entirely. Pre-filled with the
+                        quote (see the fetch effect) so the common case is one
+                        click, and the disabled submit makes the requirement
+                        visible before the server has to say so. */}
+                    <Field label="Actual cost" required>
                       <MoneyInput
                         value={finalCost}
                         onChange={(e) => setFinalCost(e.target.value)}
-                        placeholder={formatMoney(log.cost)}
+                        placeholder="What the work cost"
                         disabled={completePending}
+                        required
                       />
                     </Field>
                     <div className="flex justify-end">
-                      <Button type="submit" variant="primary" loading={completePending}>
+                      <Button type="submit" variant="primary" loading={completePending} disabled={finalCost === ''}>
                         Mark completed
                       </Button>
                     </div>

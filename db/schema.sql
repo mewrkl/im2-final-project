@@ -250,7 +250,13 @@ CREATE TABLE Maintenance_Logs (
   status           ENUM('Scheduled','In Progress','Completed')
                                  NOT NULL DEFAULT 'Scheduled',
   description      VARCHAR(500)  NULL,
-  cost             DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  -- Two costs, not one. Nobody can price a repair at scheduling time -- the
+  -- quote arrives after a look at the unit, and the bill after the work --
+  -- so a single column forced staff to guess and then silently overwrote the
+  -- guess on completion, losing it. NULL estimated_cost means "not yet
+  -- quoted" (a real state, distinct from a genuine 0.00 no-charge job).
+  estimated_cost   DECIMAL(10,2) NULL,
+  actual_cost      DECIMAL(10,2) NULL,   -- NULL until the job completes
   performed_by     VARCHAR(150)  NULL,
   started_at       DATETIME      NULL,
   completed_at     DATETIME      NULL,
@@ -261,7 +267,15 @@ CREATE TABLE Maintenance_Logs (
   CONSTRAINT fk_maint_assessment FOREIGN KEY (assessment_id)
       REFERENCES Damage_Assessments (assessment_id)
       ON DELETE SET NULL ON UPDATE CASCADE,
-  CONSTRAINT chk_maint_cost CHECK (cost >= 0)
+  CONSTRAINT chk_maint_estimated CHECK (estimated_cost IS NULL OR estimated_cost >= 0),
+  CONSTRAINT chk_maint_actual    CHECK (actual_cost    IS NULL OR actual_cost    >= 0),
+  -- A finished job has a bill. The service rejects a completion without one
+  -- first (so the user gets a clean 422 rather than a driver error); this
+  -- makes the rule true of the DATA regardless of which code path wrote it,
+  -- including the seed and any manual SQL. Deterministic -- no NOW()/CURDATE()
+  -- -- so it is a legal CHECK expression (cf. chk_inventory_acquired above).
+  CONSTRAINT chk_maint_actual_on_complete
+      CHECK (status <> 'Completed' OR actual_cost IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------

@@ -35,11 +35,11 @@ function optionalText(value, field, maxLength) {
   return trimmed || null;
 }
 
-function optionalCost(value) {
+function optionalMoney(value, field) {
   if (value === undefined || value === null || value === '') {
     return null;
   }
-  return money(value, 'cost');
+  return money(value, field);
 }
 
 /**
@@ -69,8 +69,13 @@ export async function list({ status, inventoryId, page, pageSize } = {}) {
 /**
  * Card data for the summary/overview view: one entry per maintenance
  * status, zero-filled from ENUMS.maintenanceStatus in enum order (ADR-0004)
- * so a status with no rows still ships a card (count 0, cost_total '0.00').
+ * so a status with no rows still ships a card (count 0, both totals '0.00').
  * Money stays the DECIMAL string SQL produced — never coerced in JS.
+ *
+ * Both totals ship for every status even though only one is meaningful per
+ * card (open work has estimates, finished work has bills) — which of the two
+ * a card shows is a presentation choice, and keeping the payload uniform
+ * means the client picks rather than the server guessing.
  */
 export async function summary() {
   const rows = await maintenanceDb.summaryByStatus(pool);
@@ -78,7 +83,12 @@ export async function summary() {
   return {
     by_status: ENUMS.maintenanceStatus.map((status) => {
       const row = byStatus.get(status);
-      return { status, count: row?.count ?? 0, cost_total: row?.cost_total ?? '0.00' };
+      return {
+        status,
+        count: row?.count ?? 0,
+        estimated_total: row?.estimated_total ?? '0.00',
+        actual_total: row?.actual_total ?? '0.00',
+      };
     }),
   };
 }
@@ -109,7 +119,10 @@ export async function create(payload = {}) {
   }
 
   const description = optionalText(payload.description, 'description', MAX_DESCRIPTION_LENGTH);
-  const cost = optionalCost(payload.cost) ?? 0;
+  // Stays NULL when omitted rather than defaulting to 0 — an unquoted job and
+  // a genuinely free one are different claims, and only the log's own history
+  // can tell them apart once the number is stored.
+  const estimatedCost = optionalMoney(payload.estimated_cost, 'estimated_cost');
   const performedBy = optionalText(payload.performed_by, 'performed_by', MAX_PERFORMED_BY_LENGTH);
 
   const conn = await pool.getConnection();
@@ -132,7 +145,7 @@ export async function create(payload = {}) {
       maintenanceType,
       status,
       description,
-      cost,
+      estimatedCost,
       performedBy,
     });
 
@@ -161,10 +174,19 @@ export async function updateStatus(id, body = {}) {
     throw new AppError(422, `status must be one of: ${PATCH_STATUSES.join(', ')}`);
   }
   const status = body.status;
-  const cost = optionalCost(body.cost);
+
+  // Required on completion, and only then: finishing a job is the moment its
+  // bill is known, and a Completed log with no cost would be a repair that
+  // silently never reached the maintenance-cost report. Validated here so the
+  // caller gets a 422 explaining what to send, ahead of the DB's
+  // chk_maint_actual_on_complete backstop.
+  const actualCost = optionalMoney(body.actual_cost, 'actual_cost');
+  if (status === 'Completed' && actualCost === null) {
+    throw new AppError(422, 'actual_cost is required to complete a log — record what the work cost');
+  }
 
   if (status === 'In Progress') {
-    const affectedRows = await maintenanceDb.markInProgress(pool, id, cost);
+    const affectedRows = await maintenanceDb.markInProgress(pool, id);
     if (affectedRows === 0) {
       const existing = await maintenanceDb.getLogById(pool, id);
       if (!existing) {
@@ -181,7 +203,7 @@ export async function updateStatus(id, body = {}) {
     await conn.beginTransaction();
 
     const beforeUpdate = await maintenanceDb.getLogById(conn, id);
-    const affectedRows = await maintenanceDb.markCompleted(conn, id, cost);
+    const affectedRows = await maintenanceDb.markCompleted(conn, id, actualCost);
     if (affectedRows === 0) {
       if (!beforeUpdate) {
         throw new AppError(404, 'Maintenance log not found');

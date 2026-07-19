@@ -138,8 +138,14 @@ export async function depositSummary(executor, { start, end }) {
 
 /**
  * Report 4 twin (maintenance-cost.sql), per-unit half. The date `?`s sit in
- * the flat LEFT JOIN's ON clause (same zero-activity rationale as report 2),
- * filtered by whichever of completed_at/started_at/created_at is populated.
+ * the flat LEFT JOIN's ON clause (same zero-activity rationale as report 2).
+ *
+ * Completed logs only, summing actual_cost — this is a spend report, and an
+ * open job's estimate is a forecast, not money out the door. Restricting in
+ * the ON clause rather than a WHERE keeps that rationale intact: a WHERE
+ * would drop the zero-activity units the flat LEFT JOIN exists to preserve.
+ * The date bucket is plain completed_at for the same reason the status
+ * filter is safe — a Completed row always has one (markCompleted sets it).
  */
 export async function maintenanceCostPerUnit(executor, { start, end }) {
   const [rows] = await executor.query(
@@ -149,12 +155,13 @@ export async function maintenanceCostPerUnit(executor, { start, end }) {
        i.model,
        ec.name AS category,
        COUNT(ml.maintenance_id)          AS log_count,
-       COALESCE(SUM(ml.cost), 0)         AS total_cost
+       COALESCE(SUM(ml.actual_cost), 0)  AS total_cost
      FROM Inventory i
      JOIN Equipment_Categories ec ON ec.category_id = i.category_id
      LEFT JOIN Maintenance_Logs ml ON ml.inventory_id = i.inventory_id
-       AND COALESCE(ml.completed_at, ml.started_at, ml.created_at) >= ?
-       AND COALESCE(ml.completed_at, ml.started_at, ml.created_at) <  DATE_ADD(?, INTERVAL 1 DAY)
+       AND ml.status = 'Completed'
+       AND ml.completed_at >= ?
+       AND ml.completed_at <  DATE_ADD(?, INTERVAL 1 DAY)
      GROUP BY i.inventory_id, i.serial_number, i.model, ec.name
      ORDER BY total_cost DESC, i.inventory_id`,
     [start, end]
@@ -168,13 +175,14 @@ export async function maintenanceCostPerCategory(executor, { start, end }) {
     `SELECT
        ec.category_id,
        ec.name AS category,
-       COUNT(ml.maintenance_id)  AS log_count,
-       COALESCE(SUM(ml.cost), 0) AS total_cost
+       COUNT(ml.maintenance_id)         AS log_count,
+       COALESCE(SUM(ml.actual_cost), 0) AS total_cost
      FROM Equipment_Categories ec
      LEFT JOIN Inventory i ON i.category_id = ec.category_id
      LEFT JOIN Maintenance_Logs ml ON ml.inventory_id = i.inventory_id
-       AND COALESCE(ml.completed_at, ml.started_at, ml.created_at) >= ?
-       AND COALESCE(ml.completed_at, ml.started_at, ml.created_at) <  DATE_ADD(?, INTERVAL 1 DAY)
+       AND ml.status = 'Completed'
+       AND ml.completed_at >= ?
+       AND ml.completed_at <  DATE_ADD(?, INTERVAL 1 DAY)
      GROUP BY ec.category_id, ec.name
      ORDER BY total_cost DESC`,
     [start, end]

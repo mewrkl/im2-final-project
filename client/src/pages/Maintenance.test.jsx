@@ -29,9 +29,9 @@ const ENUMS = {
 // (muted), and clicking it must still open the (empty) filtered table.
 const SUMMARY = {
   by_status: [
-    { status: 'Scheduled', count: 0, cost_total: '0.00' },
-    { status: 'In Progress', count: 1, cost_total: '0.00' },
-    { status: 'Completed', count: 2, cost_total: '1300.00' },
+    { status: 'Scheduled', count: 0, estimated_total: '0.00', actual_total: '0.00' },
+    { status: 'In Progress', count: 1, estimated_total: '350.00', actual_total: '0.00' },
+    { status: 'Completed', count: 2, estimated_total: '1300.00', actual_total: '1450.00' },
   ],
 };
 
@@ -44,7 +44,9 @@ const IN_PROGRESS_ROW = {
   maintenance_type: 'Cleaning',
   status: 'In Progress',
   description: 'Routine cleaning',
-  cost: '0.00',
+  // Open work: quoted, not yet billed.
+  estimated_cost: '350.00',
+  actual_cost: null,
   performed_by: 'Juan Cruz',
   started_at: '2026-07-06 10:00:00',
   completed_at: null,
@@ -60,7 +62,9 @@ const COMPLETED_ROW = {
   maintenance_type: 'Preventive',
   status: 'Completed',
   description: 'Sensor cleaning',
-  cost: '500.00',
+  // Finished on quote — estimate and bill agree.
+  estimated_cost: '500.00',
+  actual_cost: '500.00',
   performed_by: 'Authorized Service Center',
   started_at: '2026-05-05 09:00:00',
   completed_at: '2026-05-05 12:00:00',
@@ -84,7 +88,9 @@ const LOG_1_DAMAGE_DETAIL = {
   maintenance_type: 'Corrective',
   status: 'Completed',
   description: 'Replaced cracked leg-lock mechanism',
-  cost: '800.00',
+  // Overran its quote — both figures survive on the record.
+  estimated_cost: '800.00',
+  actual_cost: '950.00',
   performed_by: 'Juan Cruz',
   started_at: '2026-06-13 17:00:00',
   completed_at: '2026-06-16 12:00:00',
@@ -154,10 +160,16 @@ describe('Maintenance page', () => {
     const inProgressCard = await screen.findByRole('link', { name: /In Progress/ });
     expect(inProgressCard).toHaveAttribute('href', '/maintenance?status=In%20Progress');
     expect(within(inProgressCard).getByText('1')).toBeInTheDocument();
+    // Open work reports what it was QUOTED, not what it has cost — nothing has
+    // been billed on an unfinished job.
+    expect(within(inProgressCard).getByText('₱350.00 quoted')).toBeInTheDocument();
 
     const completedCard = screen.getByRole('link', { name: /Completed/ });
     expect(completedCard).toHaveAttribute('href', '/maintenance?status=Completed');
-    expect(within(completedCard).getByText('₱1,300.00 spent')).toBeInTheDocument();
+    // Finished work reports what it actually COST. The fixture's two totals
+    // differ on purpose (est. 1,300 vs actual 1,450), so a card that read the
+    // wrong field would show 1,300 and fail here rather than passing by luck.
+    expect(within(completedCard).getByText('₱1,450.00 spent')).toBeInTheDocument();
 
     expect(container.querySelector('table')).not.toBeInTheDocument();
     expect(maintenanceApi.listMaintenance).not.toHaveBeenCalled();

@@ -198,12 +198,16 @@ describe('POST /api/damage', () => {
     expect(await unitAvailability(UNIT_IDS.spawn)).toBe('Under Maintenance');
 
     const [logRows] = await pool.query(
-      'SELECT maintenance_type, status, cost, assessment_id FROM Maintenance_Logs WHERE maintenance_id = ?',
+      'SELECT maintenance_type, status, estimated_cost, actual_cost, assessment_id FROM Maintenance_Logs WHERE maintenance_id = ?',
       [res.body.maintenance_id]
     );
     expect(logRows[0].maintenance_type).toBe('Corrective');
     expect(logRows[0].status).toBe('Scheduled');
-    expect(logRows[0].cost).toBe('1200.00');
+    // repair_cost lands on the ESTIMATE — it is what the assessor expects the
+    // repair to run, not a bill anyone has paid. The spawned log is Scheduled,
+    // so nothing has been spent on it yet.
+    expect(logRows[0].estimated_cost).toBe('1200.00');
+    expect(logRows[0].actual_cost).toBeNull();
     expect(logRows[0].assessment_id).toBe(res.body.assessment_id);
   });
 

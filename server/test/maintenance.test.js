@@ -18,7 +18,7 @@ beforeAll(async () => {
   const res = await agent.post('/api/auth/login').send({ username: 'admin', password: 'admin123' });
   expect(res.status).toBe(200);
 
-  const names = ['create', 'progress', 'overlapA', 'overlapB', 'invalidCreate'];
+  const names = ['create', 'progress', 'overlapA', 'overlapB', 'invalidCreate', 'noCost', 'estimate'];
   for (const name of names) {
     const [result] = await pool.query(
       `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
@@ -69,7 +69,8 @@ describe('GET /api/maintenance/summary', () => {
     expect(res.body.by_status.map((row) => row.status)).toEqual(['Scheduled', 'In Progress', 'Completed']);
     for (const row of res.body.by_status) {
       expect(typeof row.count).toBe('number');
-      expect(typeof row.cost_total).toBe('string');
+      expect(typeof row.estimated_total).toBe('string');
+      expect(typeof row.actual_total).toBe('string');
     }
   });
 
@@ -87,9 +88,11 @@ describe('GET /api/maintenance/summary', () => {
     expect(list.status).toBe(200);
     expect(completedCard.count).toBe(list.body.total);
 
-    // And the sum matches the rows the table actually shows.
-    const rowSum = list.body.rows.reduce((sum, row) => sum + Number(row.cost), 0);
-    expect(Number(completedCard.cost_total)).toBeCloseTo(rowSum, 2);
+    // And the sum matches the rows the table actually shows. actual_cost, not
+    // estimated: the Completed card reports spend, and every Completed row is
+    // guaranteed to carry one (chk_maint_actual_on_complete).
+    const rowSum = list.body.rows.reduce((sum, row) => sum + Number(row.actual_cost), 0);
+    expect(Number(completedCard.actual_total)).toBeCloseTo(rowSum, 2);
   });
 });
 
@@ -159,12 +162,62 @@ describe('PATCH /api/maintenance/:id/status', () => {
     expect(inProgress.body.started_at).toBeTruthy();
     expect(await unitAvailability(unitId)).toBe('Under Maintenance');
 
-    const completed = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Completed', cost: 250 });
+    const completed = await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Completed', actual_cost: 250 });
     expect(completed.status).toBe(200);
     expect(completed.body.status).toBe('Completed');
     expect(completed.body.completed_at).toBeTruthy();
-    expect(completed.body.cost).toBe('250.00');
+    expect(completed.body.actual_cost).toBe('250.00');
+    // The log was created without a quote, and completing it prices only the
+    // bill — the estimate stays absent rather than being back-filled from it.
+    expect(completed.body.estimated_cost).toBeNull();
     expect(await unitAvailability(unitId)).toBe('Available');
+
+    await deleteLog(id);
+  });
+
+  it('completing without actual_cost -> 422, and the log stays open', async () => {
+    const unitId = UNIT_IDS.noCost;
+    const created = await agent.post('/api/maintenance').send({ inventory_id: unitId, maintenance_type: 'Cleaning' });
+    expect(created.status).toBe(201);
+    const id = created.body.maintenance_id;
+
+    const res = await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Completed' });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toMatch(/actual_cost/i);
+
+    // Nothing moved: the unit is still held and the log is still open, so a
+    // rejected completion can be retried with the figure rather than leaving
+    // a half-closed job behind.
+    const after = await agent.get(`/api/maintenance/${id}`);
+    expect(after.body.status).toBe('Scheduled');
+    expect(after.body.completed_at).toBeNull();
+    expect(await unitAvailability(unitId)).toBe('Under Maintenance');
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Completed', actual_cost: 0 });
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('an estimate survives completion — the quote and the bill are both kept', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 400 });
+    expect(created.status).toBe(201);
+    expect(created.body.estimated_cost).toBe('400.00');
+    expect(created.body.actual_cost).toBeNull();
+    const id = created.body.maintenance_id;
+
+    // Overrun: the job came in above its quote, and the record has to show
+    // both figures or the variance is unanswerable after the fact.
+    const completed = await agent
+      .patch(`/api/maintenance/${id}/status`)
+      .send({ status: 'Completed', actual_cost: 525.5 });
+    expect(completed.status).toBe(200);
+    expect(completed.body.estimated_cost).toBe('400.00');
+    expect(completed.body.actual_cost).toBe('525.50');
 
     await deleteLog(id);
   });
@@ -179,13 +232,13 @@ describe('PATCH /api/maintenance/:id/status', () => {
 
     const completeFirst = await agent
       .patch(`/api/maintenance/${first.body.maintenance_id}/status`)
-      .send({ status: 'Completed' });
+      .send({ status: 'Completed', actual_cost: 0 });
     expect(completeFirst.status).toBe(200);
     expect(await unitAvailability(unitA)).toBe('Under Maintenance');
 
     const completeSecond = await agent
       .patch(`/api/maintenance/${second.body.maintenance_id}/status`)
-      .send({ status: 'Completed' });
+      .send({ status: 'Completed', actual_cost: 0 });
     expect(completeSecond.status).toBe(200);
     expect(await unitAvailability(unitA)).toBe('Available');
 
@@ -198,7 +251,12 @@ describe('PATCH /api/maintenance/:id/status', () => {
     const onCompleted = await agent.patch('/api/maintenance/3/status').send({ status: 'In Progress' });
     expect(onCompleted.status).toBe(409);
 
-    const unknown = await agent.patch('/api/maintenance/999999/status').send({ status: 'Completed' });
+    // Carries actual_cost so the 404 is genuinely about the missing log —
+    // body validation runs before the lookup (this module's convention), so
+    // an incomplete body would 422 first and this would stop testing 404.
+    const unknown = await agent
+      .patch('/api/maintenance/999999/status')
+      .send({ status: 'Completed', actual_cost: 100 });
     expect(unknown.status).toBe(404);
 
     const illegalTarget = await agent.patch('/api/maintenance/3/status').send({ status: 'Scheduled' });

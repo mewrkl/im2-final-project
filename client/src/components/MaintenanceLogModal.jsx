@@ -23,7 +23,7 @@ const EMPTY_FORM = {
   maintenance_type: '',
   status: 'Scheduled',
   description: '',
-  cost: '',
+  estimated_cost: '',
   performed_by: '',
 };
 
@@ -91,7 +91,9 @@ export default function MaintenanceLogModal({ open, onClose, onCreated }) {
       status: form.status,
     };
     if (form.description.trim()) body.description = form.description.trim();
-    if (form.cost !== '') body.cost = Number(form.cost);
+    // Omitted rather than sent as 0 when blank — the server stores NULL, which
+    // reads as "not yet quoted" instead of claiming the job is free.
+    if (form.estimated_cost !== '') body.estimated_cost = Number(form.estimated_cost);
     if (form.performed_by.trim()) body.performed_by = form.performed_by.trim();
 
     setSubmitting(true);
@@ -160,11 +162,14 @@ export default function MaintenanceLogModal({ open, onClose, onCreated }) {
           </Field>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Cost">
+            {/* Optional, and normally left blank: a job is usually booked in
+                before anyone has priced it. What the work actually cost is
+                recorded when the log completes, not guessed at here. */}
+            <Field label="Estimated cost">
               <MoneyInput
-                value={form.cost}
-                onChange={(e) => updateField('cost', e.target.value)}
-                placeholder="0.00"
+                value={form.estimated_cost}
+                onChange={(e) => updateField('estimated_cost', e.target.value)}
+                placeholder="Blank if not yet quoted"
                 disabled={submitting}
               />
             </Field>

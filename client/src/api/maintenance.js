@@ -11,7 +11,7 @@ export function listMaintenance({ status, inventory, page, pageSize } = {}) {
   return apiFetch(`/maintenance${query ? `?${query}` : ''}`);
 }
 
-/** Returns `{ by_status: [{ status, count, cost_total }] }` — every enum status, zero-filled. */
+/** Returns `{ by_status: [{ status, count, estimated_total, actual_total }] }` — every enum status, zero-filled. */
 export function getMaintenanceSummary() {
   return apiFetch('/maintenance/summary');
 }

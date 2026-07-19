@@ -29,12 +29,14 @@ const FILTERS = [
 ];
 
 // One secondary line per status card — the money figure that matters for
-// that state, pre-formatted (the card renders it verbatim). Scheduled work
-// hasn't spent anything yet, so it carries no secondary line at all (the
-// card's reserved-height line just stays blank).
+// that state, pre-formatted (the card renders it verbatim). Open work reports
+// what it has been QUOTED and finished work what it actually COST; putting
+// the wrong one on a card would read as money already spent on a job nobody
+// has invoiced yet.
 const CARD_SECONDARY = {
-  'In Progress': (row) => `${formatMoney(row.cost_total)} so far`,
-  Completed: (row) => `${formatMoney(row.cost_total)} spent`,
+  Scheduled: (row) => `${formatMoney(row.estimated_total)} quoted`,
+  'In Progress': (row) => `${formatMoney(row.estimated_total)} quoted`,
+  Completed: (row) => `${formatMoney(row.actual_total)} spent`,
 };
 
 const COLUMNS = [
@@ -53,7 +55,29 @@ const COLUMNS = [
   },
   { key: 'maintenance_type', header: 'Type' },
   { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'cost', header: 'Cost', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.cost} /> },
+  {
+    key: 'cost',
+    header: 'Cost',
+    align: 'right',
+    width: COL.money,
+    // One column rather than two: a log has an estimate or a bill, never both
+    // in play at once, so a second column would be empty on every row. The
+    // `est.` tag is what stops a quote from being read as money spent.
+    render: (row) => {
+      if (row.actual_cost !== null && row.actual_cost !== undefined) {
+        return <MoneyCell value={row.actual_cost} />;
+      }
+      if (row.estimated_cost !== null && row.estimated_cost !== undefined) {
+        return (
+          <div className="text-gray-500">
+            <MoneyCell value={row.estimated_cost} />
+            <div className="text-right text-xs italic">est.</div>
+          </div>
+        );
+      }
+      return <span className="text-xs text-gray-400">Awaiting quote</span>;
+    },
+  },
   {
     key: 'performed_by',
     header: 'Performed by',

@@ -388,11 +388,18 @@ INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, seve
 
 -- ---------------------------------------------------------------------
 -- Maintenance_Logs -- spawned (Corrective, Completed) + 2 standalone
+--
+-- estimated_cost / actual_cost between them cover every state the UI has to
+-- render, so each one is reachable without creating a log first:
+--   log 1  quoted 800.00, billed 950.00  -- an overrun; a spawned log's
+--          estimate is its assessment's repair_cost (assessment 1 = 800.00)
+--   log 2  quoted, not yet billed        -- open work with a price on it
+--   log 3  quoted and billed identically -- came in on quote
 -- ---------------------------------------------------------------------
-INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at, completed_at) VALUES
-  (1, 11, 1,    'Corrective', 'Completed',   'Replaced cracked leg-lock mechanism',        800.00, 'Juan Cruz',                 '2026-06-13 17:00:00', '2026-06-16 12:00:00'),
-  (2, 9,  NULL, 'Cleaning',   'In Progress', 'Routine cleaning and bulb inspection',         0.00, 'Juan Cruz',                 '2026-07-06 10:00:00', NULL),
-  (3, 3,  NULL, 'Preventive', 'Completed',   'Sensor cleaning and firmware update',        500.00, 'Authorized Service Center', '2026-05-05 09:00:00', '2026-05-05 12:00:00');
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
+  (1, 11, 1,    'Corrective', 'Completed',   'Replaced cracked leg-lock mechanism',        800.00,  950.00, 'Juan Cruz',                 '2026-06-13 17:00:00', '2026-06-16 12:00:00'),
+  (2, 9,  NULL, 'Cleaning',   'In Progress', 'Routine cleaning and bulb inspection',       350.00,    NULL, 'Juan Cruz',                 '2026-07-06 10:00:00', NULL),
+  (3, 3,  NULL, 'Preventive', 'Completed',   'Sensor cleaning and firmware update',        500.00,  500.00, 'Authorized Service Center', '2026-05-05 09:00:00', '2026-05-05 12:00:00');
 
 -- ---------------------------------------------------------------------
 -- Maintenance_Logs -- 2 more (ids 4-5). Log 4 is spawned from
@@ -400,10 +407,15 @@ INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maint
 -- (In Progress) -- unit 35 is genuinely Under Maintenance right now, unlike
 -- unit 11's log 1 above which already completed and reverted. Log 5 is a
 -- standalone Scheduled log (no assessment_id), same pattern as log 2.
+--
+-- Log 5 carries NO estimate (both costs NULL) -- it is the "Awaiting quote"
+-- state, the one a Scheduled log normally starts in, and the reason
+-- estimated_cost is nullable rather than defaulting to 0.00: nothing has been
+-- priced yet, which is not the same claim as "this job is free".
 -- ---------------------------------------------------------------------
-INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, cost, performed_by, started_at, completed_at) VALUES
-  (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, 'Juan Cruz', '2026-06-05 17:00:00', NULL),
-  (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', 0.00, NULL,        NULL,                  NULL);
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at) VALUES
+  (4, 35, 3,    'Corrective',  'In Progress', 'Repairing damaged leg-lock mechanism',            700.00, NULL, 'Juan Cruz', '2026-06-05 17:00:00', NULL),
+  (5, 36, NULL, 'Calibration', 'Scheduled',   'Scheduled autofocus calibration and firmware check', NULL, NULL, NULL,        NULL,                  NULL);
 
 -- ---------------------------------------------------------------------
 -- Late_Penalties -- only for rentals RETURNED late (rental 4, rental 7)
