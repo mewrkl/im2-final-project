@@ -8,9 +8,10 @@ const router = Router();
 // Rentals is a Staff-level module (no admin gate) — every route just needs a session.
 router.use(requireAuth);
 
-// Route order matters: /overdue must be declared before /:id, or Express
-// matches the literal string "overdue" as the :id param.
+// Route order matters: /overdue and /summary must be declared before /:id,
+// or Express matches the literal strings as the :id param.
 router.get('/overdue', asyncHandler(rentalsController.overdue));
+router.get('/summary', asyncHandler(rentalsController.summary));
 router.get('/', asyncHandler(rentalsController.list));
 router.post('/', asyncHandler(rentalsController.create));
 router.get('/:id', asyncHandler(rentalsController.getById));

@@ -40,6 +40,11 @@ export async function overdue(req, res) {
   res.status(200).json(result);
 }
 
+export async function summary(req, res) {
+  const result = await rentalsService.summary();
+  res.status(200).json(result);
+}
+
 export async function getById(req, res) {
   const id = positiveInt(req.params.id, 'id');
   const row = await rentalsService.getById(id);

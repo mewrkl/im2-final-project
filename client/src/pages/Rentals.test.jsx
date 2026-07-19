@@ -1,86 +1,111 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Rentals from './Rentals.jsx';
 import * as rentalsApi from '../api/rentals.js';
-import { EnumsContext } from '../context/EnumsContext.jsx';
-
-// Renders the router's current path+search so URL round-trip assertions
-// (write-back on filter change) can read it without reaching into history
-// internals.
-function LocationDisplay() {
-  const location = useLocation();
-  return <div data-testid="location">{location.pathname + location.search}</div>;
-}
 
 vi.mock('../api/rentals.js', () => ({
   listRentals: vi.fn(),
   listOverdueRentals: vi.fn(),
-  getRental: vi.fn(),
+  getRentalsSummary: vi.fn(),
 }));
 
-const ENUMS = {
-  rentalStatus: ['Reserved', 'Active', 'Returned', 'Overdue', 'Cancelled'],
+// Cancelled is deliberately zero: its card must still render (muted) and
+// stay clickable. max_days_overdue feeds the Overdue card's secondary.
+const SUMMARY = {
+  by_status: [
+    { status: 'Reserved', count: 1, total_amount: '0.00' },
+    { status: 'Active', count: 2, total_amount: '5200.00' },
+    { status: 'Returned', count: 6, total_amount: '31000.00' },
+    { status: 'Overdue', count: 1, total_amount: '2400.00' },
+    { status: 'Cancelled', count: 0, total_amount: '0.00' },
+  ],
+  settlement: [
+    { key: 'unsettled', count: 2, held_total: '5000.00' },
+    { key: 'balance_owed', count: 1, outstanding_total: '1500.00' },
+    { key: 'completed', count: 3 },
+  ],
+  max_days_overdue: 4,
+  started_30d: [{ day: '2026-07-18', count: 2 }],
 };
 
 const ACTIVE_ROW = {
   rental_id: 1,
-  customer_id: 1,
   customer_name: 'Ana Reyes',
-  rental_date: '2026-07-05 09:00:00',
-  expected_return_date: '2026-07-10',
+  rental_date: '2026-07-15',
+  expected_return_date: '2026-07-22',
   actual_return_date: null,
   status: 'Active',
-  total_amount: '6000.00',
-  item_count: 1,
+  item_count: 2,
+  total_amount: '2600.00',
+  deposit_amount: '2000.00',
 };
 
-const RETURNED_ROW = {
+const OVERDUE_ROW = {
+  rental_id: 2,
+  customer_name: 'Mark Villanueva',
+  rental_date: '2026-07-05',
+  expected_return_date: '2026-07-12',
+  actual_return_date: null,
+  status: 'Overdue',
+  item_count: 1,
+  total_amount: '2400.00',
+  deposit_amount: '3000.00',
+  days_overdue: 3,
+};
+
+const UNSETTLED_ROW = {
   rental_id: 3,
-  customer_id: 3,
-  customer_name: 'Liza Tan',
-  rental_date: '2026-06-01 09:00:00',
-  expected_return_date: '2026-06-05',
-  actual_return_date: '2026-06-05 10:00:00',
+  customer_name: 'Grace Lim',
+  rental_date: '2026-07-01',
+  expected_return_date: '2026-07-08',
+  actual_return_date: '2026-07-08 15:00:00',
   status: 'Returned',
-  total_amount: '4000.00',
   item_count: 1,
+  total_amount: '1800.00',
+  deposit_amount: '2000.00',
 };
 
-const OVERDUE_ROWS = [
-  {
-    rental_id: 2,
-    customer_id: 2,
-    customer_name: 'Mark Villanueva',
-    rental_date: '2026-06-20 10:00:00',
-    expected_return_date: '2026-06-27',
-    actual_return_date: null,
-    status: 'Overdue',
-    total_amount: '12950.00',
-    item_count: 2,
-    days_overdue: 10,
-  },
-];
-
-// The real server filters by `status`; the page issues one listRentals()
-// call per grouped section in the All view (Active full, Returned preview)
-// plus the dedicated overdue endpoint. This fixture filters by status the
-// way the real API would so each section renders only its own rows.
-function mockListRentals() {
-  rentalsApi.listRentals.mockImplementation(({ status, page = 1, pageSize = 20 } = {}) => {
-    const all = [ACTIVE_ROW, RETURNED_ROW];
-    const rows = status ? all.filter((r) => r.status === status) : all;
+function mockLists() {
+  rentalsApi.listRentals.mockImplementation(({ status, settlement, search, page = 1, pageSize = 20 } = {}) => {
+    let rows = [ACTIVE_ROW, OVERDUE_ROW, UNSETTLED_ROW];
+    if (status) rows = rows.filter((r) => r.status === status);
+    if (settlement === 'unsettled') rows = [UNSETTLED_ROW];
+    if (settlement === 'balance_owed' || settlement === 'completed') rows = [];
+    if (search) rows = rows.filter((r) => r.customer_name.startsWith(search));
     return Promise.resolve({ rows, total: rows.length, page, pageSize });
   });
+  rentalsApi.listOverdueRentals.mockImplementation(({ page = 1, pageSize = 20 } = {}) =>
+    Promise.resolve({ rows: [OVERDUE_ROW], total: 1, page, pageSize }),
+  );
 }
 
-function renderPage(initialEntries = ['/rentals']) {
+// Same probe idiom as Penalties.test.jsx: the URL is the filter state, so
+// tests assert it directly; the back button stands in for browser Back
+// (MemoryRouter keeps a real history stack).
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      back-probe
+    </button>
+  );
+}
+
+function renderPage(initialEntry = '/rentals') {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <EnumsContext.Provider value={ENUMS}>
-        <Rentals />
-      </EnumsContext.Provider>
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path="/rentals" element={<Rentals />} />
+      </Routes>
+      <LocationProbe />
+      <BackButton />
     </MemoryRouter>,
   );
 }
@@ -88,86 +113,132 @@ function renderPage(initialEntries = ['/rentals']) {
 describe('Rentals page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockListRentals();
-    rentalsApi.listOverdueRentals.mockResolvedValue({ rows: OVERDUE_ROWS, total: OVERDUE_ROWS.length, page: 1, pageSize: 100 });
+    mockLists();
+    rentalsApi.getRentalsSummary.mockResolvedValue(SUMMARY);
   });
 
-  it('All view shows stacked Active/Overdue/Returned sections', async () => {
+  it('the All state is a summary — status and settlement cards, no table, no list fetch', async () => {
+    const { container } = renderPage();
+
+    const activeCard = await screen.findByRole('link', { name: /Active/ });
+    expect(activeCard).toHaveAttribute('href', '/rentals?status=Active');
+    expect(within(activeCard).getByText('2')).toBeInTheDocument();
+    expect(within(activeCard).getByText('₱5,200.00 out')).toBeInTheDocument();
+
+    const unsettledCard = screen.getByRole('link', { name: /Unsettled/ });
+    expect(unsettledCard).toHaveAttribute('href', '/rentals?settlement=unsettled');
+    expect(within(unsettledCard).getByText('₱5,000.00 held to settle')).toBeInTheDocument();
+
+    const balanceCard = screen.getByRole('link', { name: /Balance owed/ });
+    expect(balanceCard).toHaveAttribute('href', '/rentals?settlement=balance_owed');
+    expect(within(balanceCard).getByText('₱1,500.00 still owed')).toBeInTheDocument();
+
+    expect(screen.getByRole('link', { name: /Completed/ })).toHaveAttribute('href', '/rentals?settlement=completed');
+
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(rentalsApi.listRentals).not.toHaveBeenCalled();
+    expect(rentalsApi.listOverdueRentals).not.toHaveBeenCalled();
+  });
+
+  it('the Overdue card alarms and carries the worst day-count', async () => {
     renderPage();
-    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
+    const overdueCard = await screen.findByRole('link', { name: /Overdue/ });
+    expect(overdueCard).toHaveAttribute('href', '/rentals?status=Overdue');
+    expect(within(overdueCard).getByText('1')).toHaveClass('text-red-600');
+    expect(within(overdueCard).getByText('worst is 4d late')).toBeInTheDocument();
+  });
+
+  it('Reserved and Cancelled ride as muted cards — Cancelled at zero stays clickable', async () => {
+    renderPage();
+    const reservedCard = await screen.findByRole('link', { name: /Reserved/ });
+    expect(reservedCard).toHaveAttribute('href', '/rentals?status=Reserved');
+    expect(within(reservedCard).getByText('1')).toHaveClass('text-gray-400');
+
+    const cancelledCard = screen.getByRole('link', { name: /Cancelled/ });
+    expect(cancelledCard).toHaveAttribute('href', '/rentals?status=Cancelled');
+    expect(within(cancelledCard).getByText('0')).toHaveClass('text-gray-400');
+  });
+
+  it('clicking the Unsettled card opens the settlement-filtered table — only then is the list fetched', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    await user.click(await screen.findByRole('link', { name: /Unsettled/ }));
+
+    expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?settlement=unsettled');
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(
+      expect.objectContaining({ settlement: 'unsettled', status: undefined }),
+    );
+  });
+
+  it('the Overdue view still rides the dedicated overdue endpoint and shows day counts', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole('link', { name: /Active/ });
+
+    await user.click(screen.getByRole('button', { name: 'Overdue' }));
+
     expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
-    expect(await screen.findByText('Liza Tan')).toBeInTheDocument();
-
-    expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Overdue' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Returned' })).toBeInTheDocument();
-    // days_overdue now renders inside the shared Status cell, not a
-    // dedicated column — scoped to the row since "10d" is otherwise opaque.
-    const overdueRow = screen.getByText('Mark Villanueva').closest('tr');
-    expect(within(overdueRow).getByText('10d')).toBeInTheDocument();
+    expect(screen.getByText('3d')).toBeInTheDocument();
+    expect(rentalsApi.listOverdueRentals).toHaveBeenCalled();
+    expect(rentalsApi.listRentals).not.toHaveBeenCalled();
   });
 
-  it('clicking "View all" on Returned switches the filter to a single paginated Returned table', async () => {
+  it('browser Back from a filtered table returns to the summary', async () => {
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText('Liza Tan');
+    const { container } = renderPage();
 
-    rentalsApi.listRentals.mockClear();
-    await user.click(screen.getByRole('button', { name: 'View all →' }));
-
-    expect(await screen.findByText('Liza Tan')).toBeInTheDocument();
-    expect(screen.queryByText('Ana Reyes')).not.toBeInTheDocument();
-    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Returned' }));
-  });
-
-  it('clicking the Active pill shows a single paginated Active table', async () => {
-    const user = userEvent.setup();
-    renderPage();
+    await user.click(await screen.findByRole('link', { name: /Active/ }));
     await screen.findByText('Ana Reyes');
 
-    await user.click(screen.getByRole('button', { name: 'Active' }));
+    await user.click(screen.getByRole('button', { name: 'back-probe' }));
 
-    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
-    expect(screen.queryByText('Liza Tan')).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Unsettled/ })).toBeInTheDocument();
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent(/\/rentals$/);
   });
 
-  it('?status=Overdue deep-link pre-selects the Overdue filter and shows days_overdue', async () => {
-    renderPage(['/rentals?status=Overdue']);
-
-    expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
-    // days_overdue renders inside the shared Status cell as "10d"; scoped to
-    // the row since a bare "10" would also match the rows-per-page select's
-    // <option value="10">.
-    const row = screen.getByText('Mark Villanueva').closest('tr');
-    expect(within(row).getByText('10d')).toBeInTheDocument();
-    expect(rentalsApi.listOverdueRentals).toHaveBeenCalled();
-  });
-
-  it('?status=Active deep-link pre-selects the Active filter', async () => {
-    renderPage(['/rentals?status=Active']);
+  it('a ?status= deep link renders the table directly and never fetches the summary', async () => {
+    const { container } = renderPage('/rentals?status=Active');
 
     expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(rentalsApi.getRentalsSummary).not.toHaveBeenCalled();
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Active' }));
   });
 
-  it('clicking a filter pill writes ?status= to the URL, and returning to All removes it', async () => {
+  it('?status=Returned (no pill anymore) still works as a deep link', async () => {
+    renderPage('/rentals?status=Returned');
+    expect(await screen.findByText('Grace Lim')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Returned' })).toBeInTheDocument();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Returned' }));
+  });
+
+  it('a ?search= deep link (no status) shows the flat All-results table, not the summary', async () => {
+    renderPage('/rentals?search=Mark');
+    expect(await screen.findByText('Mark Villanueva')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
+    expect(rentalsApi.getRentalsSummary).not.toHaveBeenCalled();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Mark' }));
+  });
+
+  it('typing a search from the summary drops to the results table after the debounce', async () => {
     const user = userEvent.setup();
-    render(
-      <MemoryRouter initialEntries={['/rentals']}>
-        <EnumsContext.Provider value={ENUMS}>
-          <Rentals />
-        </EnumsContext.Provider>
-        <LocationDisplay />
-      </MemoryRouter>,
-    );
-    await screen.findByText('Ana Reyes');
-    expect(screen.getByTestId('location')).toHaveTextContent('/rentals');
+    renderPage();
+    await screen.findByRole('link', { name: /Active/ });
 
-    await user.click(screen.getByRole('button', { name: 'Active' }));
-    expect(await screen.findByTestId('location')).toHaveTextContent('/rentals?status=Active');
+    await user.type(screen.getByLabelText('Search rentals'), 'Ana');
 
-    await user.click(screen.getByRole('button', { name: 'All' }));
-    expect(await screen.findByTestId('location')).toHaveTextContent('/rentals');
-    expect(screen.getByTestId('location')).not.toHaveTextContent('status=');
+    expect(await screen.findByText('Ana Reyes', undefined, { timeout: 2000 })).toBeInTheDocument();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ search: 'Ana' }));
+    expect(screen.getByRole('heading', { name: 'All results' })).toBeInTheDocument();
+  });
+
+  it('a summary fetch failure shows the banner, never a blank page', async () => {
+    rentalsApi.getRentalsSummary.mockRejectedValue(new Error('boom'));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the summary. Please try again.');
   });
 });

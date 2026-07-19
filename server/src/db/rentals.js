@@ -239,6 +239,78 @@ export async function listOverdue(executor, { limit, offset, search } = {}) {
   return rows;
 }
 
+// ---- Summary/overview aggregates (GET /api/rentals/summary) ---------------
+
+/**
+ * Per-status counts + frozen-bill sums for the summary cards. GROUP BY on
+ * the same Rentals table buildConditions targets — count()'s Customers
+ * inner join rides a NOT-NULL FK, so each status's `count` here equals
+ * count(executor, { status }) exactly, the total the filtered table shows.
+ * Absent statuses are zero-filled by the service (enum order, ADR-0004).
+ */
+export async function summaryByStatus(executor) {
+  const [rows] = await executor.query(
+    `SELECT r.status, COUNT(*) AS count, COALESCE(SUM(r.total_amount), 0.00) AS total_amount
+       FROM Rentals r
+      GROUP BY r.status`
+  );
+  return rows;
+}
+
+/**
+ * The two settlement money figures for the summary cards: deposit cash
+ * still Held on closed rentals (the unsettled card's liability) and
+ * uncovered shortfall still Outstanding (the balance-owed card's
+ * receivable). Same CLOSED_RENTAL_CONDITION the SETTLEMENT_CONDITIONS
+ * filters use; all money math in SQL (DECIMAL strings out, ADR-0006/0007).
+ * The card COUNTS deliberately don't come from here — the service reuses
+ * count(pool, { settlement }) so cards and tables share one query path.
+ */
+export async function settlementTotals(executor) {
+  const [rows] = await executor.query(
+    `SELECT
+       COALESCE(SUM(CASE WHEN d.status = 'Held' THEN d.amount END), 0.00) AS held_total,
+       COALESCE(SUM(CASE WHEN d.uncovered_status = 'Outstanding' THEN d.uncovered_amount END), 0.00) AS outstanding_total
+       FROM Deposits d
+       JOIN Rentals r ON r.rental_id = d.rental_id
+      WHERE ${CLOSED_RENTAL_CONDITION}`
+  );
+  return rows[0];
+}
+
+/**
+ * Worst overdue day-count for the Overdue card's secondary line — the same
+ * DATEDIFF expression listOverdue derives days_overdue from, so the card
+ * agrees with the top row of the overdue table. NULL when nothing is
+ * Overdue (the service passes that through; the client omits the line).
+ */
+export async function maxDaysOverdue(executor) {
+  const [rows] = await executor.query(
+    `SELECT MAX(DATEDIFF(CURDATE(), r.expected_return_date)) AS max_days
+       FROM Rentals r
+      WHERE r.status = 'Overdue'`
+  );
+  return rows[0].max_days;
+}
+
+/**
+ * Rentals started per day over the trailing 30 days (today inclusive) for
+ * the summary trend bar — the COUNT twin of the dashboard's revenue-by-day
+ * query. Only days with rentals come back; the client zero-fills the axis
+ * (same contract as revenueLast30Days). `day` is a 'YYYY-MM-DD' string
+ * (dateStrings pool, ADR-0006).
+ */
+export async function startedPerDay30(executor) {
+  const [rows] = await executor.query(
+    `SELECT DATE(r.rental_date) AS day, COUNT(*) AS count
+       FROM Rentals r
+      WHERE r.rental_date >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
+      GROUP BY DATE(r.rental_date)
+      ORDER BY day`
+  );
+  return rows;
+}
+
 /**
  * Full header for one rental: joined to Customers (masked identity fields
  * only — name, phone, gov_id_type, gov_id_last4, is_active; never
@@ -467,6 +539,10 @@ export default {
   count,
   listDueToday,
   listOverdue,
+  summaryByStatus,
+  settlementTotals,
+  maxDaysOverdue,
+  startedPerDay30,
   getById,
   listItems,
   getDeposit,

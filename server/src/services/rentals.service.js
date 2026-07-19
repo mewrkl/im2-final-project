@@ -74,6 +74,42 @@ export async function overdue({ page, pageSize, search } = {}) {
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
 }
 
+/**
+ * The summary/overview payload for the Rentals page's "All" state. Flips
+ * first (ADR-0009 — the Overdue card must count exactly what the Overdue
+ * table would show), then aggregates. Settlement card counts reuse
+ * count(pool, { settlement }) — byte-identical to the filtered tables'
+ * totals — while the money figures come from one settlementTotals query.
+ * by_status zero-fills from ENUMS.rentalStatus in enum order; every query
+ * separately awaited (ADR-0010); money stays DECIMAL strings.
+ */
+export async function summary() {
+  await rentalsDb.markOverdue(pool);
+
+  const statusRows = await rentalsDb.summaryByStatus(pool);
+  const unsettledCount = await rentalsDb.count(pool, { settlement: 'unsettled' });
+  const balanceOwedCount = await rentalsDb.count(pool, { settlement: 'balance_owed' });
+  const completedCount = await rentalsDb.count(pool, { settlement: 'completed' });
+  const totals = await rentalsDb.settlementTotals(pool);
+  const maxDays = await rentalsDb.maxDaysOverdue(pool);
+  const started = await rentalsDb.startedPerDay30(pool);
+
+  const byStatus = new Map(statusRows.map((row) => [row.status, row]));
+  return {
+    by_status: ENUMS.rentalStatus.map((status) => {
+      const row = byStatus.get(status);
+      return { status, count: row?.count ?? 0, total_amount: row?.total_amount ?? '0.00' };
+    }),
+    settlement: [
+      { key: 'unsettled', count: unsettledCount, held_total: totals.held_total },
+      { key: 'balance_owed', count: balanceOwedCount, outstanding_total: totals.outstanding_total },
+      { key: 'completed', count: completedCount },
+    ],
+    max_days_overdue: maxDays,
+    started_30d: started,
+  };
+}
+
 export async function getById(id) {
   await rentalsDb.markOverdue(pool);
 

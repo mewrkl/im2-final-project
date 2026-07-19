@@ -98,6 +98,7 @@ describe('rentals endpoints require auth', () => {
     const results = await Promise.all([
       noSession.get('/api/rentals'),
       noSession.get('/api/rentals/overdue'),
+      noSession.get('/api/rentals/summary'),
       noSession.get('/api/rentals/1'),
       noSession.get('/api/customers/1/rentals'),
       noSession.get('/api/inventory/1/history'),
@@ -235,6 +236,58 @@ describe('GET /api/rentals?settlement=', () => {
 
     const completed = await agent.get('/api/rentals?settlement=completed&pageSize=100');
     expect(completed.body.rows.some((r) => r.rental_id === checkout.rental_id)).toBe(false);
+  });
+
+  it('GET /api/rentals/summary ships every status and settlement slice with the right shapes', async () => {
+    const res = await agent.get('/api/rentals/summary');
+    expect(res.status).toBe(200);
+
+    expect(res.body.by_status.map((row) => row.status)).toEqual([
+      'Reserved',
+      'Active',
+      'Returned',
+      'Overdue',
+      'Cancelled',
+    ]);
+    for (const row of res.body.by_status) {
+      expect(typeof row.count).toBe('number');
+      expect(typeof row.total_amount).toBe('string');
+    }
+
+    expect(res.body.settlement.map((row) => row.key)).toEqual(['unsettled', 'balance_owed', 'completed']);
+    expect(typeof res.body.settlement[0].held_total).toBe('string');
+    expect(typeof res.body.settlement[1].outstanding_total).toBe('string');
+
+    if (res.body.max_days_overdue !== null) {
+      expect(typeof res.body.max_days_overdue).toBe('number');
+    }
+    for (const row of res.body.started_30d) {
+      expect(row.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(typeof row.count).toBe('number');
+    }
+  });
+
+  it('the summary card count equals the filtered list total it links to (Cancelled — untouched by parallel suites)', async () => {
+    const summary = await agent.get('/api/rentals/summary');
+    const cancelledCard = summary.body.by_status.find((row) => row.status === 'Cancelled');
+
+    const list = await agent.get('/api/rentals?status=Cancelled&pageSize=100');
+    expect(list.status).toBe(200);
+    expect(cancelledCard.count).toBe(list.body.total);
+  });
+
+  it('the summary runs the lazy flip first — an Active past-due row reads back Overdue after one summary call', async () => {
+    const [inserted] = await pool.query(
+      `INSERT INTO Rentals (customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes)
+       VALUES (1, 1, DATE_SUB(CURDATE(), INTERVAL 10 DAY), DATE_SUB(CURDATE(), INTERVAL 3 DAY), NULL, 'Active', 0.00, 'summary flip proof')`
+    );
+    insertedRentalIds.push(inserted.insertId);
+
+    const res = await agent.get('/api/rentals/summary');
+    expect(res.status).toBe(200);
+
+    const [rows] = await pool.query('SELECT status FROM Rentals WHERE rental_id = ?', [inserted.insertId]);
+    expect(rows[0].status).toBe('Overdue');
   });
 
   it('the three slices partition the closed rentals exactly (single consistent snapshot)', async () => {

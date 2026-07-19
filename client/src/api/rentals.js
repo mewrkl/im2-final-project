@@ -28,6 +28,15 @@ export function listOverdueRentals({ page, pageSize, search } = {}) {
   return apiFetch(`/rentals/overdue${query ? `?${query}` : ''}`);
 }
 
+/**
+ * Returns `{ by_status, settlement, max_days_overdue, started_30d }` —
+ * by_status zero-filled over the whole enum; settlement carries the three
+ * closed-rental slices with their money figures.
+ */
+export function getRentalsSummary() {
+  return apiFetch('/rentals/summary');
+}
+
 export function getRental(id) {
   return apiFetch(`/rentals/${id}`);
 }
