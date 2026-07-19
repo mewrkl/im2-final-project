@@ -4,7 +4,7 @@ import { getPenaltiesSummary, listPenalties } from '../api/penalties.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';
 import { formatDate, formatMoney } from '../lib/format.js';
-import { STATUS_CHART_COLORS } from '../lib/chartColors.js';
+import { STATUS_CHART_COLORS } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
 import Pagination from '../components/Pagination.jsx';

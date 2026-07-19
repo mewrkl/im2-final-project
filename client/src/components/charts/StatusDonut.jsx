@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import { CHART_FALLBACK_COLOR } from '../../lib/chartColors.js';
+import { CHART_FALLBACK_COLOR } from '../../lib/statusTones.js';
 
 // Generalization of the dashboard's fleet donut (same 220px well,
 // innerRadius 55 / outerRadius 80 / paddingAngle 2, count legend, center
@@ -9,7 +9,7 @@ import { CHART_FALLBACK_COLOR } from '../../lib/chartColors.js';
 // to adopt this; unify once that WIP lands.
 //
 // `data`: [{ name, value }] in display order (callers pass enum order).
-// `colors`: name → hex (lib/chartColors.js maps); `formatValue` formats a
+// `colors`: name → hex (lib/statusTones.js maps); `formatValue` formats a
 // slice value everywhere it appears (tooltip, legend, center total) —
 // counts by default, pass formatMoney for money-weighted donuts.
 // `centerSubLabel` is the unit line under the center total ("units",

@@ -1,4 +1,4 @@
-import { CHART_FALLBACK_COLOR } from '../../lib/chartColors.js';
+import { CHART_FALLBACK_COLOR } from '../../lib/statusTones.js';
 
 // Replaces the money-weighted donuts: for 3–4 statuses, label | bar |
 // exact figure on one line reads faster than slices plus a separate
@@ -7,7 +7,7 @@ import { CHART_FALLBACK_COLOR } from '../../lib/chartColors.js';
 //
 // `data`: [{ name, value }] in display order (callers pass enum order —
 // zero-value statuses keep their row so the vocabulary stays visible).
-// `colors`: name → hex (lib/chartColors.js maps); `formatValue` formats
+// `colors`: name → hex (lib/statusTones.js maps); `formatValue` formats
 // the right-hand figure.
 export default function HorizontalMoneyBars({
   data,

@@ -1,4 +1,4 @@
-import { CHART_FALLBACK_COLOR } from '../../lib/chartColors.js';
+import { CHART_FALLBACK_COLOR } from '../../lib/statusTones.js';
 
 // One slim stacked bar plus a counts legend (the Vercel usage-bar
 // pattern). This is for the case where the stat cards above already carry

@@ -4,7 +4,7 @@ import { getInventorySummary, listInventory, setUnitAvailability } from '../api/
 import { listCategories } from '../api/categories.js';
 import { ApiError } from '../api/client.js';
 import { COL } from '../lib/tableWidths.js';
-import { STATUS_CHART_COLORS } from '../lib/chartColors.js';
+import { STATUS_CHART_COLORS } from '../lib/statusTones.js';
 import MoneyCell from '../components/MoneyCell.jsx';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSummary } from '../hooks/useSummary.js';

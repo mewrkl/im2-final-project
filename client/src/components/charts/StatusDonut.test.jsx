@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import StatusDonut from './StatusDonut.jsx';
-import { STATUS_CHART_COLORS } from '../../lib/chartColors.js';
+import { STATUS_CHART_COLORS } from '../../lib/statusTones.js';
 
 // jsdom gives ResponsiveContainer no dimensions, so the SVG itself never
 // draws — these tests cover the parts that render as plain DOM (the

@@ -27,4 +27,18 @@ describe('StatusBadge', () => {
     render(<StatusBadge value="Some Unknown Status" />);
     expect(screen.getByText('Some Unknown Status')).toHaveClass('text-gray-600');
   });
+
+  // The statusTones unification deliberately recolored five values so
+  // badges and charts agree everywhere (approved with the polish plan) —
+  // pin each so a future tone-map edit can't silently drift them back.
+  it.each([
+    ['Rented Out', 'text-blue-700'], // ordinary operation, was amber
+    ['Scheduled', 'text-blue-700'], // queued, was amber
+    ['Partial Refund', 'text-blue-700'], // settled outcome, was amber
+    ['Under Maintenance', 'text-amber-700'], // open work, was gray
+    ['Retired', 'text-gray-600'], // terminal not a failure, was red
+  ])('renders the unified tone for %s', (value, expectedClass) => {
+    render(<StatusBadge value={value} />);
+    expect(screen.getByText(value)).toHaveClass(expectedClass);
+  });
 });
