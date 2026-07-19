@@ -17,6 +17,7 @@ import { PlusIcon } from '../components/icons.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import ListSummary from '../components/ListSummary.jsx';
 import TrendTile from '../components/charts/TrendTile.jsx';
+import { toneOf } from '../lib/statusTones.js';
 import { COL } from '../lib/tableWidths.js';
 
 // Active/inactive filter pill — mirrors Staff's ACTIVE_FILTERS idiom.
@@ -141,20 +142,20 @@ function buildColumns({ openEditModal, requestToggle }) {
   ];
 }
 
-// The "All customers" state: one bento grid, never a table (instructor
-// pattern — the table only renders once a filter or search is active).
-// Mounted only while showSummary is true, so the summary fetch and the
-// list fetch never run for a view that isn't showing.
+// The "All customers" state: one viewport-filling bento, never a table
+// (instructor pattern — the table only renders once a filter or search is
+// active). Mounted only while showSummary is true, so the summary fetch
+// and the list fetch never run for a view that isn't showing.
 //
-// Tile order carves the 4-column bento: Active, Inactive, then the trend
-// tile spanning 2×2, so Total and New-this-month auto-flow into row two
-// under the first pair — a full rectangle, no dangling half-empty chart row.
+// 4-column 'fill-chart-last' bento: a row of cards with Total as the hero
+// metric (an info tile, not a status — no accent dot), then the 6-month
+// trend absorbs the rest of the viewport.
 const SUMMARY_SKELETON = [
   { kind: 'card' },
   { kind: 'card' },
-  { kind: 'chart', colSpan: 2, rowSpan: 2 },
   { kind: 'card' },
   { kind: 'card' },
+  { kind: 'chart', colSpan: 4 },
 ];
 
 function CustomersSummary({ refreshKey }) {
@@ -166,12 +167,16 @@ function CustomersSummary({ refreshKey }) {
 
   const tiles = data
     ? [
+        // Info tiles (Total, New this month): not filterable views, so no
+        // `to` — SummaryCard renders a plain div instead of a Link.
+        { key: 'total', card: { label: 'Total customers', count: data.total, size: 'hero' } },
         {
           key: 'active',
           card: {
             label: 'Active',
             count: data.active,
             tone: data.active === 0 ? 'muted' : 'default',
+            accent: toneOf('Active'),
             to: '/customers?active=active',
           },
         },
@@ -181,17 +186,18 @@ function CustomersSummary({ refreshKey }) {
             label: 'Inactive',
             count: data.inactive,
             tone: data.inactive === 0 ? 'muted' : 'default',
+            accent: toneOf('Inactive'),
             to: '/customers?active=inactive',
           },
         },
+        { key: 'new_this_month', card: { label: 'New this month', count: data.new_this_month } },
         {
           key: 'trend',
-          colSpan: 2,
-          rowSpan: 2,
+          colSpan: 4,
           content: (
             <TrendTile label="New customers — last 6 months" total={sixMonthTotal} subLabel="joined">
               {hasNewCustomers ? (
-                <ResponsiveContainer width="100%" height={160}>
+                <ResponsiveContainer width="100%" height="100%" minHeight={180}>
                   <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
                     <CartesianGrid vertical={false} stroke="#e2e8f0" />
                     <XAxis
@@ -212,14 +218,19 @@ function CustomersSummary({ refreshKey }) {
             </TrendTile>
           ),
         },
-        // Info tiles: not filterable views, so no `to` — SummaryCard renders
-        // a plain div instead of a Link for these.
-        { key: 'total', card: { label: 'Total customers', count: data.total } },
-        { key: 'new_this_month', card: { label: 'New this month', count: data.new_this_month } },
       ]
     : [];
 
-  return <ListSummary loading={loading} error={error} columns={4} tiles={tiles} skeleton={SUMMARY_SKELETON} />;
+  return (
+    <ListSummary
+      loading={loading}
+      error={error}
+      columns={4}
+      layout="fill-chart-last"
+      tiles={tiles}
+      skeleton={SUMMARY_SKELETON}
+    />
+  );
 }
 
 // The filtered/searched view: one full paginated table. `key`'d by the
