@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Settings from './Settings.jsx';
@@ -42,6 +42,26 @@ describe('Settings page', () => {
     expect(screen.getByDisplayValue('GGF Rentals')).toBeInTheDocument();
     expect(screen.getByDisplayValue('210 Aguirre Ave, BF Homes, Parañaque City')).toBeInTheDocument();
     expect(screen.getByDisplayValue('(02) 8234-5678')).toBeInTheDocument();
+  });
+
+  it('keeps Save disabled until a field changes, and disables it again after a successful save', async () => {
+    const user = userEvent.setup();
+    settingsApi.updateSettings.mockResolvedValue({ ...SETTINGS_ROW, updated_at: '2026-02-01T00:00:00.000Z' });
+    renderPage();
+
+    // Disabled on load — nothing has changed yet.
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
+
+    // Editing any field enables it.
+    const rate = screen.getByDisplayValue('150.00');
+    await user.clear(rate);
+    await user.type(rate, '175');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+
+    // A successful save re-disables it.
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Settings updated');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
   });
 
   it('submits the update with the entered values, fires a success toast, and keeps the last-updated footer', async () => {

@@ -37,6 +37,12 @@ export default function Settings() {
   const [shopPhoneInput, setShopPhoneInput] = useState('');
   const [shopNameError, setShopNameError] = useState('');
 
+  // Save stays disabled until an edit dirties the form, and re-disables after a
+  // successful save (and on (re)load). A simple flag, not a value-diff: typing a
+  // field back to its original still reads as dirty, which is the conventional
+  // behaviour and keeps this honest about "you touched something".
+  const [dirty, setDirty] = useState(false);
+
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -48,6 +54,7 @@ export default function Settings() {
       setShopNameInput(row.shop_name ?? '');
       setShopAddressInput(row.shop_address ?? '');
       setShopPhoneInput(row.shop_phone ?? '');
+      setDirty(false);
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : 'Could not load settings. Please try again.');
     } finally {
@@ -99,6 +106,7 @@ export default function Settings() {
       setShopNameInput(row.shop_name ?? '');
       setShopAddressInput(row.shop_address ?? '');
       setShopPhoneInput(row.shop_phone ?? '');
+      setDirty(false);
       showToast('Settings updated');
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
@@ -112,7 +120,7 @@ export default function Settings() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex max-w-[700px] flex-col gap-6">
       <div>
         <h1 className="text-lg font-semibold text-gray-900">Settings</h1>
         <p className="mt-0.5 text-sm text-gray-500">Shop-wide configuration for the rental system.</p>
@@ -130,87 +138,89 @@ export default function Settings() {
         </div>
       ) : (
         settings && (
-          <form onSubmit={handleSubmit} noValidate className="flex max-w-4xl flex-col gap-6">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
             {formError && (
               <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
                 {formError}
               </div>
             )}
 
-            {/* Top row — the two policy rates, side by side */}
-            <div className="grid gap-6 md:grid-cols-2">
-              <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
-                <h2 className="text-sm font-semibold text-gray-900">Daily penalty rate</h2>
-                <p className="mt-1 text-sm text-gray-500">Charged per day overdue on a late return (₱ per day).</p>
-                <div className="mt-4">
+            {/* Rental charges — both computed rates in one card, side by side */}
+            <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
+              <h2 className="text-sm font-semibold text-gray-900">Rental charges</h2>
+              <p className="mt-1 text-sm text-gray-500">How penalties and deposits are calculated.</p>
+              <div className="my-4 h-px bg-gray-100" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
                   <Field label="Daily penalty rate" required error={fieldError}>
                     <MoneyInput
                       value={rateInput}
                       onChange={(e) => {
                         setRateInput(e.target.value);
                         setFieldError('');
+                        setDirty(true);
                       }}
                       disabled={submitting}
                     />
                   </Field>
                   <p className="mt-2 text-xs text-gray-500">
-                    Applies to returns processed after saving — penalties already on record keep the rate they were
-                    charged at.
+                    Only affects returns processed after saving; existing penalties keep their rate.
                   </p>
                 </div>
-              </section>
-
-              <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
-                <h2 className="text-sm font-semibold text-gray-900">Deposit rate</h2>
-                <p className="mt-1 text-sm text-gray-500">
-                  House default deposit, as a percentage of a unit's replacement cost. Units in categories without
-                  their own rate fall back to this.
-                </p>
-                <div className="mt-4">
-                  <Field label="House deposit rate" required error={depositRateError}>
+                <div>
+                  <Field label="Deposit rate" required error={depositRateError}>
                     <PercentInput
                       value={depositRateInput}
                       onChange={(e) => {
                         setDepositRateInput(e.target.value);
                         setDepositRateError('');
+                        setDirty(true);
                       }}
                       disabled={submitting}
                     />
                   </Field>
                   <p className="mt-2 text-xs text-gray-500">
-                    Applies to rentals checked out after saving — deposits already taken keep their amount.
+                    Only affects rentals checked out after saving; existing deposits keep their amount.
                   </p>
                 </div>
-              </section>
-            </div>
+              </div>
+            </section>
 
-            {/* Full-width — shop identity, fields in two columns */}
+            {/* Shop identity */}
             <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
               <h2 className="text-sm font-semibold text-gray-900">Shop identity</h2>
-              <p className="mt-1 text-sm text-gray-500">Shown on printable receipts.</p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <p className="mt-1 text-sm text-gray-500">Shown on printed receipts.</p>
+              <div className="my-4 h-px bg-gray-100" />
+              <div className="flex flex-col gap-4">
                 <Field label="Shop name" required error={shopNameError}>
                   <TextInput
                     value={shopNameInput}
                     onChange={(e) => {
                       setShopNameInput(e.target.value);
                       setShopNameError('');
+                      setDirty(true);
                     }}
                     disabled={submitting}
                   />
                 </Field>
-                <Field label="Shop phone">
-                  <TextInput
-                    value={shopPhoneInput}
-                    onChange={(e) => setShopPhoneInput(e.target.value)}
-                    disabled={submitting}
-                  />
-                </Field>
-                <div className="sm:col-span-2">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Shop phone">
+                    <TextInput
+                      value={shopPhoneInput}
+                      onChange={(e) => {
+                        setShopPhoneInput(e.target.value);
+                        setDirty(true);
+                      }}
+                      disabled={submitting}
+                    />
+                  </Field>
                   <Field label="Shop address">
                     <TextInput
                       value={shopAddressInput}
-                      onChange={(e) => setShopAddressInput(e.target.value)}
+                      onChange={(e) => {
+                        setShopAddressInput(e.target.value);
+                        setDirty(true);
+                      }}
                       disabled={submitting}
                     />
                   </Field>
@@ -220,7 +230,7 @@ export default function Settings() {
 
             <div className="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-gray-400">Last updated {formatDateTime(settings.updated_at)}</p>
-              <FormActions submitLabel="Save" pending={submitting} />
+              <FormActions submitLabel="Save" pending={submitting} submitDisabled={!dirty} />
             </div>
           </form>
         )

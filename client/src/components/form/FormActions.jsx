@@ -5,6 +5,7 @@ export default function FormActions({
   submitLabel = 'Save',
   cancelLabel = 'Cancel',
   pending = false,
+  submitDisabled = false,
 }) {
   return (
     <div className="flex justify-end gap-3 pt-2">
@@ -13,7 +14,7 @@ export default function FormActions({
           {cancelLabel}
         </Button>
       )}
-      <Button type="submit" variant="primary" loading={pending}>
+      <Button type="submit" variant="primary" loading={pending} disabled={submitDisabled}>
         {submitLabel}
       </Button>
     </div>
