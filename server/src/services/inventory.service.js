@@ -69,7 +69,8 @@ async function rejectFutureAcquiredDate(acquiredDate) {
 
 /**
  * data: { category_id, serial_number, model, brand, daily_rate,
- *         deposit_amount, condition_notes, acquired_date }
+ *         replacement_cost, condition_notes, acquired_date }
+ *         (no deposit_amount — the deposit is derived, ADR-0013)
  * Duplicate-serial pre-check (`ER_DUP_ENTRY` is the race-safe backstop) and
  * category-existence pre-check (`ER_NO_REFERENCED_ROW_2` is the backstop).
  */

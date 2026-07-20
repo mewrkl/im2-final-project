@@ -51,18 +51,18 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- Settings -- exactly one row (admin-editable daily penalty rate +
 -- shop identity shown on printable receipts)
 -- ---------------------------------------------------------------------
-INSERT INTO Settings (setting_id, daily_penalty_rate, shop_name, shop_address, shop_phone) VALUES
-  (1, 150.00, 'GGF Rentals', '210 Aguirre Ave, BF Homes, Parañaque City', '(02) 8234-5678');
+INSERT INTO Settings (setting_id, daily_penalty_rate, shop_name, shop_address, shop_phone, deposit_percentage) VALUES
+  (1, 150.00, 'GGF Rentals', '210 Aguirre Ave, BF Homes, Parañaque City', '(02) 8234-5678', 10.00);
 
 -- ---------------------------------------------------------------------
 -- Equipment_Categories -- the 5 categories from the PRD
 -- ---------------------------------------------------------------------
-INSERT INTO Equipment_Categories (category_id, name, description, default_daily_rate) VALUES
-  (1, 'Camera Bodies',      'Mirrorless and DSLR camera bodies',            800.00),
-  (2, 'Lenses',             'Prime and zoom lenses, various mounts',        500.00),
-  (3, 'Lighting Equipment', 'Strobes, speedlights, continuous LED panels',  400.00),
-  (4, 'Tripods',            'Tripods, monopods, and stabilizing rigs',      200.00),
-  (5, 'Accessories',        'Memory cards, straps, and small accessories',  100.00);
+INSERT INTO Equipment_Categories (category_id, name, description, default_daily_rate, deposit_percentage) VALUES
+  (1, 'Camera Bodies',      'Mirrorless and DSLR camera bodies',            800.00, NULL),
+  (2, 'Lenses',             'Prime and zoom lenses, various mounts',        500.00, 12.00),
+  (3, 'Lighting Equipment', 'Strobes, speedlights, continuous LED panels',  400.00, NULL),
+  (4, 'Tripods',            'Tripods, monopods, and stabilizing rigs',      200.00, 8.00),
+  (5, 'Accessories',        'Memory cards, straps, and small accessories',  100.00, 20.00);
 
 -- ---------------------------------------------------------------------
 -- Staff_Users -- 1 Administrator + 2 Staff (one inactive)
@@ -131,25 +131,26 @@ UPDATE Customers SET created_at = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY),
 --  1 Under Maintenance (matches open log), 1 Retired (lost unit, rental f)
 -- ---------------------------------------------------------------------
 --  replacement_cost is what the shop pays to put the unit back on the shelf --
---  the anchor for a Lost/Total-Loss charge. It is deliberately far above
---  deposit_amount on the high-value bodies and glass: a deposit is what a
---  customer will plausibly hand over, not what the gear is worth, which is
---  exactly why a loss can outrun the deposit held against it.
-INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, availability, condition_notes, acquired_date) VALUES
-  (1,  1, 'CN-R6M2-001', 'EOS R6 Mark II',              'Canon',    1200.00, 15000.00, 145000.00, 'Rented Out',        'Excellent condition',            '2024-11-05'),
-  (2,  1, 'SY-A7M4-002', 'Alpha A7 IV',                 'Sony',     1100.00, 14000.00, 135000.00, 'Rented Out',        'Good condition, light use',      '2024-09-12'),
-  (3,  1, 'NK-Z6M3-003', 'Z6 III',                      'Nikon',    1000.00, 13000.00, 125000.00, 'Available',         'Good condition',                 '2025-01-20'),
-  (4,  2, 'RF2470-004',  'RF 24-70mm f/2.8L IS USM',    'Canon',     700.00,  8000.00, 130000.00, 'Available',         'Good condition',                 '2024-11-05'),
-  (5,  2, 'FE70200-005', 'FE 70-200mm f/2.8 GM II',     'Sony',      750.00,  9000.00, 145000.00, 'Rented Out',        'Good condition, minor hood scuff','2024-09-12'),
-  (6,  2, 'SG35-006',    '35mm f/1.4 DG HSM Art',       'Sigma',     450.00,  5000.00,  45000.00, 'Available',         'Good condition',                 '2024-06-15'),
-  (7,  2, 'NKZ50-007',   'Nikkor Z 50mm f/1.8 S',       'Nikon',     300.00,  3000.00,  32000.00, 'Available',         'Like new',                        '2025-01-20'),
-  (8,  3, 'GDAD200-008', 'AD200 Pro',                   'Godox',     500.00,  4000.00,  22000.00, 'Available',         'Good condition',                 '2024-08-01'),
-  (9,  3, 'GDSL60-009',  'SL60W LED',                   'Godox',     350.00,  3000.00,  12000.00, 'Under Maintenance', 'Undergoing routine cleaning',    '2024-08-01'),
-  (10, 3, 'NW660-010',   '660 LED Panel',               'Neewer',    300.00,  2500.00,   6000.00, 'Available',         'Good condition',                 '2024-08-01'),
-  (11, 4, 'MF055-011',   'MT055 Aluminum Tripod',       'Manfrotto', 250.00,  2000.00,  15000.00, 'Available',         'Repaired leg lock, good',        '2024-05-10'),
-  (12, 4, 'BNTORT-012',  'Tortoise Tabletop Tripod',    'Benro',     200.00,  1500.00,   9000.00, 'Available',         'Good condition',                 '2024-05-10'),
-  (13, 5, 'SDCF128-013', 'Extreme Pro 128GB CFexpress', 'SanDisk',   150.00,  5000.00,   6500.00, 'Retired',           'Reported lost by customer',      '2025-02-01'),
-  (14, 5, 'PDSTRAP-014', 'Slide Lite Camera Strap',     'Peak Design',100.00, 1000.00,   4000.00, 'Available',         'Good condition',                 '2025-02-01');
+--  the anchor for a Lost/Total-Loss charge. It also drives the derived
+--  deposit (ADR-0013: replacement_cost x category/house deposit_percentage),
+--  which is deliberately a fraction of it on the high-value bodies and glass:
+--  a deposit is what a customer will plausibly hand over, not what the gear
+--  is worth, which is exactly why a loss can outrun the deposit held against it.
+INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, replacement_cost, availability, condition_notes, acquired_date) VALUES
+  (1,  1, 'CN-R6M2-001', 'EOS R6 Mark II',              'Canon',    1200.00, 148998.00, 'Rented Out',        'Excellent condition',            '2024-11-05'),
+  (2,  1, 'SY-A7M4-002', 'Alpha A7 IV',                 'Sony',     1100.00, 119999.00, 'Rented Out',        'Good condition, light use',      '2024-09-12'),
+  (3,  1, 'NK-Z6M3-003', 'Z6 III',                      'Nikon',    1000.00, 181900.00, 'Available',         'Good condition',                 '2025-01-20'),
+  (4,  2, 'RF2470-004',  'RF 24-70mm f/2.8L IS USM',    'Canon',     700.00, 130998.00, 'Available',         'Good condition',                 '2024-11-05'),
+  (5,  2, 'FE70200-005', 'FE 70-200mm f/2.8 GM II',     'Sony',      750.00, 139000.00, 'Rented Out',        'Good condition, minor hood scuff','2024-09-12'),
+  (6,  2, 'SG35-006',    '35mm f/1.4 DG HSM Art',       'Sigma',     450.00,  55990.00, 'Available',         'Good condition',                 '2024-06-15'),
+  (7,  2, 'NKZ50-007',   'Nikkor Z 50mm f/1.8 S',       'Nikon',     300.00,  47900.00, 'Available',         'Like new',                        '2025-01-20'),
+  (8,  3, 'GDAD200-008', 'AD200 Pro',                   'Godox',     500.00,  17342.00, 'Available',         'Good condition',                 '2024-08-01'),
+  (9,  3, 'GDSL60-009',  'SL60W LED',                   'Godox',     350.00,   5990.00, 'Under Maintenance', 'Undergoing routine cleaning',    '2024-08-01'),
+  (10, 3, 'NW660-010',   '660 LED Panel',               'Neewer',    300.00,   9995.00, 'Available',         'Good condition',                 '2024-08-01'),
+  (11, 4, 'MF055-011',   'MT055 Aluminum Tripod',       'Manfrotto', 250.00,  14950.00, 'Available',         'Repaired leg lock, good',        '2024-05-10'),
+  (12, 4, 'BNTORT-012',  'Tortoise Tabletop Tripod',    'Benro',     200.00,  14990.00, 'Available',         'Good condition',                 '2024-05-10'),
+  (13, 5, 'SDCF128-013', 'Extreme Pro 128GB CFexpress', 'SanDisk',   150.00,  10950.00, 'Retired',           'Reported lost by customer',      '2025-02-01'),
+  (14, 5, 'PDSTRAP-014', 'Slide Lite Camera Strap',     'Peak Design',100.00,  4900.00, 'Available',         'Good condition',                 '2025-02-01');
 
 -- ---------------------------------------------------------------------
 -- Inventory -- 26 more (ids 15-40), covering enough units to populate a full
@@ -164,33 +165,33 @@ INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, d
 --  closed-out rental history, 4 are plain unrented stock -- unit 37 is one of
 --  them, and stays Available because its only log was CANCELLED).
 -- ---------------------------------------------------------------------
-INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, availability, condition_notes, acquired_date) VALUES
-  (15, 1, 'CN-R8-015',    'EOS R8',                        'Canon',       950.00, 12000.00, 115000.00, 'Rented Out',        'Excellent condition',              '2025-03-10'),
-  (16, 2, 'TM1728-016',   '17-28mm f/2.8 Di III RXD',       'Tamron',      550.00,  6000.00,  55000.00, 'Rented Out',        'Good condition',                   '2025-02-14'),
-  (17, 3, 'GDAD400-017',  'AD400Pro',                       'Godox',       550.00,  4500.00,  32000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
-  (18, 4, 'MFBFGT-018',   'Befree GT XPRO',                 'Manfrotto',   220.00,  1800.00,  14000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
-  (19, 1, 'FJ-XT5-019',   'X-T5',                           'Fujifilm',   1000.00, 13000.00, 120000.00, 'Rented Out',        'Excellent condition',              '2025-04-18'),
-  (20, 2, 'FE24GM-020',   'FE 24mm f/1.4 GM',               'Sony',        650.00,  7500.00,  65000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
-  (21, 3, 'NLFZ60-021',   'Forza 60',                       'Nanlite',     500.00,  4000.00,  28000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
-  (22, 5, 'RDWGO2-022',   'Wireless GO II',                 'Rode',        250.00,  2500.00,  16000.00, 'Retired',           'Reported lost by customer',        '2024-09-05'),
-  (23, 1, 'PN-S5M2-023',  'Lumix S5 II',                    'Panasonic',  1050.00, 13500.00, 130000.00, 'Available',         'Good condition',                   '2025-05-01'),
-  (24, 2, 'RF50L-024',    'RF 50mm f/1.2L USM',             'Canon',       850.00, 10000.00,  95000.00, 'Available',         'Good condition',                   '2025-05-01'),
-  (25, 3, 'PFB10P-025',   'B10 Plus',                       'Profoto',     900.00,  8000.00,  75000.00, 'Available',         'Good condition',                   '2024-10-15'),
-  (26, 4, 'BNMACH3-026',  'Mach3 Tripod Kit',               'Benro',       230.00,  1900.00,  13000.00, 'Available',         'Good condition',                   '2024-10-15'),
-  (27, 5, 'SDXP256-027',  'Extreme Pro 256GB SD',           'SanDisk',     180.00,  5500.00,   7000.00, 'Available',         'Good condition',                   '2025-06-01'),
-  (28, 1, 'SY-A6700-028', 'Alpha A6700',                    'Sony',        850.00, 11000.00,  90000.00, 'Available',         'Good condition',                   '2025-06-01'),
-  (29, 2, 'SG2470-029',   '24-70mm f/2.8 DG DN Art',        'Sigma',       600.00,  7000.00,  58000.00, 'Available',         'Good condition',                   '2025-02-01'),
-  (30, 3, 'GDSL100-030',  'SL100W II',                      'Godox',       400.00,  3200.00,  18000.00, 'Available',         'Good condition',                   '2025-02-01'),
-  (31, 4, 'JBGP5K-031',   'GorillaPod 5K',                  'Joby',        150.00,  1200.00,   6500.00, 'Available',         'Good condition',                   '2024-11-11'),
-  (32, 5, 'ZMH5-032',     'H5 Handy Recorder',              'Zoom',        300.00,  3500.00,  17000.00, 'Available',         'Good condition',                   '2024-11-11'),
-  (33, 1, 'NK-ZF-033',    'Zf',                             'Nikon',      1000.00, 13000.00, 110000.00, 'Available',         'Good condition',                   '2025-07-01'),
-  (34, 2, 'NKZ2470-034',  'Nikkor Z 24-70mm f/2.8 S',       'Nikon',       700.00,  8500.00,  90000.00, 'Available',         'Good condition',                   '2025-07-01'),
-  (35, 4, 'MF190X-035',   'MT190XPRO4 Tripod',              'Manfrotto',   220.00,  1800.00,  12500.00, 'Under Maintenance', 'Leg-lock mechanism being repaired', '2024-07-20'),
-  (36, 1, 'CN-90D-036',   'EOS 90D',                        'Canon',       700.00,  9000.00,  65000.00, 'Under Maintenance', 'Scheduled for AF calibration',      '2024-06-15'),
-  (37, 5, 'PDLEASH-037',  'Leash Camera Strap',             'Peak Design', 100.00,   900.00,   3500.00, 'Available',         'Good condition',                   '2025-03-01'),
-  (38, 2, 'FE1635-038',   'FE 16-35mm f/2.8 GM II',         'Sony',        750.00,  8800.00,  88000.00, 'Under Maintenance', 'Autofocus motor intermittent',     '2025-03-01'),
-  (39, 3, 'NW660RGB-039', '660 RGB LED',                    'Neewer',      300.00,  2500.00,   6000.00, 'Available',         'Good condition',                   '2025-03-01'),
-  (40, 4, 'ULMT08-040',   'MT-08 Mini Tripod',              'Ulanzi',       90.00,   700.00,   2000.00, 'Available',         'Good condition',                   '2025-03-01');
+INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, replacement_cost, availability, condition_notes, acquired_date) VALUES
+  (15, 1, 'CN-R8-015',    'EOS R8',                        'Canon',       950.00, 115000.00, 'Rented Out',        'Excellent condition',              '2025-03-10'),
+  (16, 2, 'TM1728-016',   '17-28mm f/2.8 Di III RXD',       'Tamron',      550.00,  55000.00, 'Rented Out',        'Good condition',                   '2025-02-14'),
+  (17, 3, 'GDAD400-017',  'AD400Pro',                       'Godox',       550.00,  32000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
+  (18, 4, 'MFBFGT-018',   'Befree GT XPRO',                 'Manfrotto',   220.00,  14000.00, 'Rented Out',        'Good condition',                   '2024-12-01'),
+  (19, 1, 'FJ-XT5-019',   'X-T5',                           'Fujifilm',   1000.00, 120000.00, 'Rented Out',        'Excellent condition',              '2025-04-18'),
+  (20, 2, 'FE24GM-020',   'FE 24mm f/1.4 GM',               'Sony',        650.00,  65000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
+  (21, 3, 'NLFZ60-021',   'Forza 60',                       'Nanlite',     500.00,  28000.00, 'Rented Out',        'Good condition',                   '2025-01-22'),
+  (22, 5, 'RDWGO2-022',   'Wireless GO II',                 'Rode',        250.00,  16000.00, 'Retired',           'Reported lost by customer',        '2024-09-05'),
+  (23, 1, 'PN-S5M2-023',  'Lumix S5 II',                    'Panasonic',  1050.00, 130000.00, 'Available',         'Good condition',                   '2025-05-01'),
+  (24, 2, 'RF50L-024',    'RF 50mm f/1.2L USM',             'Canon',       850.00,  95000.00, 'Available',         'Good condition',                   '2025-05-01'),
+  (25, 3, 'PFB10P-025',   'B10 Plus',                       'Profoto',     900.00,  75000.00, 'Available',         'Good condition',                   '2024-10-15'),
+  (26, 4, 'BNMACH3-026',  'Mach3 Tripod Kit',               'Benro',       230.00,  13000.00, 'Available',         'Good condition',                   '2024-10-15'),
+  (27, 5, 'SDXP256-027',  'Extreme Pro 256GB SD',           'SanDisk',     180.00,   7000.00, 'Available',         'Good condition',                   '2025-06-01'),
+  (28, 1, 'SY-A6700-028', 'Alpha A6700',                    'Sony',        850.00,  90000.00, 'Available',         'Good condition',                   '2025-06-01'),
+  (29, 2, 'SG2470-029',   '24-70mm f/2.8 DG DN Art',        'Sigma',       600.00,  58000.00, 'Available',         'Good condition',                   '2025-02-01'),
+  (30, 3, 'GDSL100-030',  'SL100W II',                      'Godox',       400.00,  18000.00, 'Available',         'Good condition',                   '2025-02-01'),
+  (31, 4, 'JBGP5K-031',   'GorillaPod 5K',                  'Joby',        150.00,   6500.00, 'Available',         'Good condition',                   '2024-11-11'),
+  (32, 5, 'ZMH5-032',     'H5 Handy Recorder',              'Zoom',        300.00,  17000.00, 'Available',         'Good condition',                   '2024-11-11'),
+  (33, 1, 'NK-ZF-033',    'Zf',                             'Nikon',      1000.00, 110000.00, 'Available',         'Good condition',                   '2025-07-01'),
+  (34, 2, 'NKZ2470-034',  'Nikkor Z 24-70mm f/2.8 S',       'Nikon',       700.00,  90000.00, 'Available',         'Good condition',                   '2025-07-01'),
+  (35, 4, 'MF190X-035',   'MT190XPRO4 Tripod',              'Manfrotto',   220.00,  12500.00, 'Under Maintenance', 'Leg-lock mechanism being repaired', '2024-07-20'),
+  (36, 1, 'CN-90D-036',   'EOS 90D',                        'Canon',       700.00,  65000.00, 'Under Maintenance', 'Scheduled for AF calibration',      '2024-06-15'),
+  (37, 5, 'PDLEASH-037',  'Leash Camera Strap',             'Peak Design', 100.00,   3500.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (38, 2, 'FE1635-038',   'FE 16-35mm f/2.8 GM II',         'Sony',        750.00,  88000.00, 'Under Maintenance', 'Autofocus motor intermittent',     '2025-03-01'),
+  (39, 3, 'NW660RGB-039', '660 RGB LED',                    'Neewer',      300.00,   6000.00, 'Available',         'Good condition',                   '2025-03-01'),
+  (40, 4, 'ULMT08-040',   'MT-08 Mini Tripod',              'Ulanzi',       90.00,   2000.00, 'Available',         'Good condition',                   '2025-03-01');
 
 -- ---------------------------------------------------------------------
 -- Rentals -- 8 headers covering every required lifecycle case
@@ -327,57 +328,57 @@ INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, c
 --     ever paid out, resolving the inconsistency where the old seed named a
 --     refund method on a forfeiture the code always wrote NULL for.
 -- ---------------------------------------------------------------------
---  Deposit 6 is the shortfall case: the lost card's 6,500.00 replacement
---  charge outruns the 5,000.00 held, so forfeiting the whole deposit still
---  leaves 1,500.00 Outstanding against the customer. uncovered_amount and
+--  Deposit 6 is the shortfall case: the lost card's 10,950.00 replacement
+--  charge outruns the 2,190.00 held, so forfeiting the whole deposit still
+--  leaves 8,760.00 Outstanding against the customer. uncovered_amount and
 --  uncovered_status are NULL together on every deposit the charges did not
 --  outrun (chk_deposit_uncovered_pair).
 INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
-  (1, 1, 15000.00, 'Held',           NULL,    'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, NULL),
-  (2, 2, 23000.00, 'Held',           NULL,    'GCash', 'GCASH-2026-000002', NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, 'Staff override: rounded up from computed 23,000.00 sum to cover combined high-value pair'),
-  (3, 3,  3000.00, 'Full Refund',   3000.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-06-05 17:15:00', NULL,    NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (4, 4,  5000.00, 'Partial Refund',4550.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-05-18 15:00:00', NULL,    NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
-  (5, 5,  2000.00, 'Partial Refund',1500.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-06-13 17:00:00', NULL,    NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
-  (6, 6,  5000.00, 'Forfeited',     0.00,    'Cash',  NULL,                NULL,    NULL,                        '2026-05-25 18:30:00', 1500.00, 'Outstanding', NULL, NULL, 'Card not returned; 6,500.00 replacement charged, deposit forfeited against it'),
-  (7, 7,  1000.00, 'Full Refund',  1000.00, 'GCash', 'GCASH-2026-000007', 'GCash', 'GCASH-REFUND-2026-000007', '2026-06-02 11:30:00', NULL,    NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
-  (8, 8, 13000.00, 'Held',           NULL,    'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, NULL);
+  (1, 1, 14899.80, 'Held',           NULL,    'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, NULL),
+  (2, 2, 23000.00, 'Held',           NULL,    'GCash', 'GCASH-2026-000002', NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, 'Staff override: held 23,000.00 against a computed 28,679.90 sum for this combined high-value pair'),
+  (3, 3,  5748.00, 'Full Refund',   5748.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-06-05 17:15:00', NULL,    NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (4, 4,  6718.80, 'Partial Refund',6268.80, 'Cash',  NULL,                'Cash',  NULL,                        '2026-05-18 15:00:00', NULL,    NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
+  (5, 5,  1196.00, 'Partial Refund', 696.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-06-13 17:00:00', NULL,    NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
+  (6, 6,  2190.00, 'Forfeited',     0.00,    'Cash',  NULL,                NULL,    NULL,                        '2026-05-25 18:30:00', 8760.00, 'Outstanding', NULL, NULL, 'Card not returned; 10,950.00 replacement charged, deposit forfeited against it'),
+  (7, 7,   980.00, 'Full Refund',   980.00, 'GCash', 'GCASH-2026-000007', 'GCash', 'GCASH-REFUND-2026-000007', '2026-06-02 11:30:00', NULL,    NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
+  (8, 8, 18190.00, 'Held',           NULL,    'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,    NULL,          NULL, NULL, NULL);
 
 -- ---------------------------------------------------------------------
 -- Deposits -- 19 more (ids 9-27), 1:1 with rentals 9-27.
 -- ---------------------------------------------------------------------
 INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
-  (9,  9,  12000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (10, 10,  6000.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000010', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (11, 11,  4500.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (12, 12,  1800.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000012', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (13, 13, 13000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (14, 14,  7500.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000014', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (15, 15,  4000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (16, 16, 13500.00, 'Full Refund', 13500.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-04-05 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (17, 17, 10000.00, 'Full Refund', 10000.00,     'GCash', 'GCASH-2026-000017', 'GCash', 'GCASH-REFUND-2026-000017', '2026-03-13 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (18, 18,  8000.00, 'Partial Refund',7550.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-02-08 14:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
-  (19, 19,  1900.00, 'Partial Refund',1150.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-01-19 10:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 750.00 deducted for 5 days late return'),
-  (20, 20,  5500.00, 'Full Refund',  5500.00,     'GCash', 'GCASH-2026-000020', 'GCash', 'GCASH-REFUND-2026-000020', '2025-12-09 11:15:00', NULL,     NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
-  (21, 21,  1800.00, 'Partial Refund',1300.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-06-05 16:30:00', NULL,     NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
-  (22, 22,  2500.00, 'Forfeited',     0.00,       'Cash',  NULL,                NULL,    NULL,                        '2025-11-05 18:30:00', 13500.00, 'Outstanding', NULL, NULL, 'Wireless mic not returned; 16,000.00 replacement charged, deposit forfeited against it'),
-  (23, 23, 11000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
-  (24, 24,  7000.00, 'Full Refund',  7000.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-01-24 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (25, 25,  3200.00, 'Full Refund',  3200.00,     'GCash', 'GCASH-2026-000025', 'GCash', 'GCASH-REFUND-2026-000025', '2026-02-19 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (26, 26,  4700.00, 'Full Refund',  4700.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-03-04 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
-  (27, 27, 13000.00, 'Full Refund', 13000.00,     'GCash', 'GCASH-2026-000027', 'GCash', 'GCASH-REFUND-2026-000027', '2026-04-24 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage');
+  (9,  9,  11500.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (10, 10,  6600.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000010', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (11, 11,  3200.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (12, 12,  1120.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000012', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (13, 13, 12000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (14, 14,  7800.00, 'Held',           NULL,     'GCash', 'GCASH-2026-000014', NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (15, 15,  2800.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (16, 16, 13000.00, 'Full Refund', 13000.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-04-05 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (17, 17, 11400.00, 'Full Refund', 11400.00,     'GCash', 'GCASH-2026-000017', 'GCash', 'GCASH-REFUND-2026-000017', '2026-03-13 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (18, 18,  7500.00, 'Partial Refund',7050.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-02-08 14:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 450.00 deducted for 3 days late return'),
+  (19, 19,  1040.00, 'Partial Refund', 290.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-01-19 10:30:00', NULL,     NULL,          NULL, NULL, 'Penalty of 750.00 deducted for 5 days late return'),
+  (20, 20,  1400.00, 'Full Refund',  1400.00,     'GCash', 'GCASH-2026-000020', 'GCash', 'GCASH-REFUND-2026-000020', '2025-12-09 11:15:00', NULL,     NULL,          NULL, NULL, 'Late penalty waived as goodwill; deposit refunded in full'),
+  (21, 21,  1000.00, 'Partial Refund', 500.00,    'Cash',  NULL,                'Cash',  NULL,                        '2026-06-05 16:30:00', NULL,     NULL,          NULL, NULL, 'Deducted 500.00 for tripod leg-lock damage'),
+  (22, 22,  3200.00, 'Forfeited',     0.00,       'Cash',  NULL,                NULL,    NULL,                        '2025-11-05 18:30:00', 12800.00, 'Outstanding', NULL, NULL, 'Wireless mic not returned; 16,000.00 replacement charged, deposit forfeited against it'),
+  (23, 23,  9000.00, 'Held',           NULL,     'Cash',  NULL,                NULL,    NULL,                        NULL,                  NULL,     NULL,          NULL, NULL, NULL),
+  (24, 24,  6960.00, 'Full Refund',  6960.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-01-24 17:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (25, 25,  1800.00, 'Full Refund',  1800.00,     'GCash', 'GCASH-2026-000025', 'GCash', 'GCASH-REFUND-2026-000025', '2026-02-19 15:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (26, 26,  3920.00, 'Full Refund',  3920.00,     'Cash',  NULL,                'Cash',  NULL,                        '2026-03-04 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage'),
+  (27, 27, 11000.00, 'Full Refund', 11000.00,     'GCash', 'GCASH-2026-000027', 'GCash', 'GCASH-REFUND-2026-000027', '2026-04-24 16:15:00', NULL,     NULL,          NULL, NULL, 'Returned on time, no damage');
 
 -- ---------------------------------------------------------------------
 -- Damage_Assessments -- the Damaged line (rental 5, line 6) and the Lost
 --  line (rental 6, line 7). Every Lost line carries one: a unit that never
 --  comes back must still say what it cost, or the forfeit that follows has
 --  no basis on record.
---  Assessment 2 charges the card's 6,500.00 replacement_cost and repairs
+--  Assessment 2 charges the card's 10,950.00 replacement_cost and repairs
 --  nothing (0.00) -- there is no unit left to repair, which is why its
 --  severity is 'Total Loss' and no maintenance log spawns from it.
 -- ---------------------------------------------------------------------
 INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, severity, description, repair_cost, charge_to_customer, assessed_at) VALUES
   (1, 6, 2, 'Moderate',   'Cracked leg-lock mechanism on one tripod leg, requires part replacement', 800.00, 500.00, '2026-06-13 16:30:00'),
-  (2, 7, 1, 'Total Loss', 'Memory card not returned; customer reported it lost. Unit written off at replacement cost', 0.00, 6500.00, '2026-05-25 18:15:00');
+  (2, 7, 1, 'Total Loss', 'Memory card not returned; customer reported it lost. Unit written off at replacement cost', 0.00, 10950.00, '2026-05-25 18:15:00');
 
 -- ---------------------------------------------------------------------
 -- Damage_Assessments -- 2 more (ids 3-4): the new Damaged line (rental 21,
@@ -538,9 +539,9 @@ INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, c
 --  staff-override note pattern deposit 2 established, since the suggested
 --  deposit would normally have covered these penalties.
 INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
-  (28, 31, 3500.00, 'Held',      NULL, 'Cash',  NULL,                NULL, NULL, NULL,                  NULL,    NULL,          NULL,   NULL, NULL),
+  (28, 31, 10800.00, 'Held',      NULL, 'Cash',  NULL,                NULL, NULL, NULL,                  NULL,    NULL,          NULL,   NULL, NULL),
   (29, 32,  400.00, 'Forfeited', 0.00, 'Cash',  NULL,                NULL, NULL, '2026-06-26 11:45:00',  800.00, 'Paid',        'Cash', NULL, 'Staff override: reduced deposit; late penalty of 1,200.00 outran it, 800.00 balance paid in cash'),
-  (30, 33,  600.00, 'Forfeited', 0.00, 'GCash', 'GCASH-2026-000033', NULL, NULL, '2026-05-16 10:45:00', 1200.00, 'Written Off', NULL,   NULL, 'Staff override: reduced deposit; late penalty of 1,800.00 outran it, 1,200.00 balance written off');
+  (30, 33,  600.00, 'Forfeited', 0.00, 'GCash', 'GCASH-2026-000033', NULL, NULL, '2026-05-16 10:45:00', 1200.00, 'Written Off', NULL,   NULL, 'Staff override: held 600.00 against a computed 160.00 suggestion; late penalty of 1,800.00 outran it, 1,200.00 balance written off');
 
 INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at, resolved_by, resolved_at, waive_reason) VALUES
   (6, 31,  2, 150.00, 'Pending',  NULL,                NULL, NULL, '2026-07-10 15:30:00', NULL, NULL, NULL),

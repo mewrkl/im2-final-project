@@ -214,12 +214,12 @@ describe('GET /api/deposits', () => {
 });
 
 describe('GET /api/deposits/:id', () => {
-  it('deposit 4 -> amount 5000.00, Partial Refund, refund 4550.00, rental 4 context; 404/400 cases', async () => {
+  it('deposit 4 -> amount 6718.80, Partial Refund, refund 6268.80, rental 4 context; 404/400 cases', async () => {
     const res = await agent.get('/api/deposits/4');
     expect(res.status).toBe(200);
-    expect(res.body.amount).toBe('5000.00');
+    expect(res.body.amount).toBe('6718.80');
     expect(res.body.status).toBe('Partial Refund');
-    expect(res.body.refund_amount).toBe('4550.00');
+    expect(res.body.refund_amount).toBe('6268.80');
     expect(res.body.rental_id).toBe(4);
     // rental_status stays the raw physical fact; settlement_state is the
     // derived money word the client badges (rental 4: resolved deposit, no
@@ -236,22 +236,22 @@ describe('GET /api/deposits/:id', () => {
 });
 
 describe('GET /api/deposits/:id/suggestion (A7 ground truth)', () => {
-  it('deposit 4 -> penalty_due 450.00, damage 0, suggested 4550.00', async () => {
+  it('deposit 4 -> penalty_due 450.00, damage 0, suggested 6268.80', async () => {
     const res = await agent.get('/api/deposits/4/suggestion');
     expect(res.status).toBe(200);
-    expect(res.body.deposit_amount).toBe('5000.00');
+    expect(res.body.deposit_amount).toBe('6718.80');
     expect(res.body.penalty_due).toBe('450.00');
     expect(res.body.damage_charges).toBe('0.00');
-    expect(res.body.suggested_refund).toBe('4550.00');
+    expect(res.body.suggested_refund).toBe('6268.80');
     expect(res.body.uncovered).toBe('0.00');
   });
 
-  it('deposit 5 -> penalty_due 0, damage 500.00, suggested 1500.00', async () => {
+  it('deposit 5 -> penalty_due 0, damage 500.00, suggested 696.00', async () => {
     const res = await agent.get('/api/deposits/5/suggestion');
     expect(res.status).toBe(200);
     expect(res.body.penalty_due).toBe('0.00');
     expect(res.body.damage_charges).toBe('500.00');
-    expect(res.body.suggested_refund).toBe('1500.00');
+    expect(res.body.suggested_refund).toBe('696.00');
   });
 
   it('reports Damaged/Lost lines still to be priced, so the screen cannot offer a settlement that would be rejected', async () => {
@@ -274,14 +274,14 @@ describe('GET /api/deposits/:id/suggestion (A7 ground truth)', () => {
     }
   });
 
-  it('deposit 7 (waived penalty must not reduce refund) -> penalty_due 0.00, suggested 1000.00', async () => {
+  it('deposit 7 (waived penalty must not reduce refund) -> penalty_due 0.00, suggested 980.00', async () => {
     const res = await agent.get('/api/deposits/7/suggestion');
     expect(res.status).toBe(200);
     expect(res.body.penalty_due).toBe('0.00');
-    expect(res.body.suggested_refund).toBe('1000.00');
+    expect(res.body.suggested_refund).toBe('980.00');
   });
 
-  it('clamp case: a Pending penalty on rental 5 (20 days x 150 = 3000) clamps deposit 5 suggestion to 0, uncovered 1500', async () => {
+  it('clamp case: a Pending penalty on rental 5 (20 days x 150 = 3000) clamps deposit 5 suggestion to 0, uncovered 2304', async () => {
     const [result] = await pool.query(
       `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status) VALUES (5, 20, 150.00, 'Pending')`
     );
@@ -291,7 +291,7 @@ describe('GET /api/deposits/:id/suggestion (A7 ground truth)', () => {
       expect(res.body.penalty_due).toBe('3000.00');
       expect(res.body.damage_charges).toBe('500.00');
       expect(res.body.suggested_refund).toBe('0.00');
-      expect(res.body.uncovered).toBe('1500.00');
+      expect(res.body.uncovered).toBe('2304.00');
     } finally {
       await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
     }
@@ -550,8 +550,8 @@ describe('POST /api/deposits/:id/resolve', () => {
 
     it('full checkout -> resolve round trip: collection pair from checkout survives, refund pair is independent', async () => {
       const [{ insertId: unitId }] = await pool.query(
-        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
-         VALUES (5, ?, 'Round Trip Unit', 'Test Brand', 100.00, 2000.00, 5000.00, '2026-01-01')`,
+        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, replacement_cost, acquired_date)
+         VALUES (5, ?, 'Round Trip Unit', 'Test Brand', 100.00, 5000.00, '2026-01-01')`,
         [`DEP-ROUNDTRIP-${Date.now()}`]
       );
       const checkout = await agent.post('/api/rentals').send({
@@ -626,17 +626,18 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
 
     it('Forfeited against charges beyond the deposit -> shortfall snapshotted Outstanding', async () => {
-      // 20 x 150 = 3,000 penalty against a 13,000 deposit is still covered, so
-      // push the charge past it: 16,000 owed - 13,000 kept = 3,000 uncovered.
+      // 200 x 100 = 20,000 penalty against an 18,190 deposit (unit 3, ADR-0013
+      // derived) pushes the charge past it: 20,000 owed - 18,190 kept = 1,810
+      // uncovered.
       const [result] = await pool.query(
         `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
-         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
+         VALUES (8, 200, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
       );
       try {
         const res = await agent.post('/api/deposits/8/resolve').send({ status: 'Forfeited' });
         expect(res.status).toBe(200);
         expect(res.body.refund_amount).toBe('0.00');
-        expect(res.body.uncovered_amount).toBe('3000.00');
+        expect(res.body.uncovered_amount).toBe('1810.00');
         expect(res.body.uncovered_status).toBe('Outstanding');
       } finally {
         await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
@@ -645,19 +646,19 @@ describe('POST /api/deposits/:id/resolve', () => {
     });
 
     it('a goodwill Partial refund against charges raises the shortfall, it does not hide it', async () => {
-      // 16,000 owed; staff hand back 1,000 anyway, so only 12,000 of the
-      // deposit is applied and the customer owes 4,000 — not the 3,000 the
-      // suggestion assumed. The stored figure must follow the real refund.
+      // 20,000 owed; staff hand back 1,000 anyway, so only 17,190 of the
+      // 18,190 deposit is applied and the customer owes 2,810 — not the 1,810
+      // the suggestion assumed. The stored figure must follow the real refund.
       const [result] = await pool.query(
         `INSERT INTO Late_Penalties (rental_id, days_overdue, daily_penalty_rate, status, resolution_method, resolved_by, resolved_at)
-         VALUES (8, 160, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
+         VALUES (8, 200, 100.00, 'Resolved', 'Deposit Deduction', 2, NOW())`
       );
       try {
         const res = await agent
           .post('/api/deposits/8/resolve')
           .send({ status: 'Partial Refund', refund_amount: 1000.0, refund_method: 'Cash' });
         expect(res.status).toBe(200);
-        expect(res.body.uncovered_amount).toBe('4000.00');
+        expect(res.body.uncovered_amount).toBe('2810.00');
       } finally {
         await pool.query('DELETE FROM Late_Penalties WHERE penalty_id = ?', [result.insertId]);
         await restoreDeposit8();
@@ -672,8 +673,8 @@ describe('POST /api/deposits/:id/resolve', () => {
       // the assessment is refused (deposit resolved first), or it is counted
       // (assessment first). Never "charged, but nobody owes it".
       const [{ insertId: unitId }] = await pool.query(
-        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
-         VALUES (5, ?, 'Race Test Unit', 'Test Brand', 100.00, 8000.00, 50000.00, '2026-01-01')`,
+        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, replacement_cost, acquired_date)
+         VALUES (5, ?, 'Race Test Unit', 'Test Brand', 100.00, 50000.00, '2026-01-01')`,
         [`DEP-RACE-${Date.now()}`]
       );
       const checkout = await agent.post('/api/rentals').send({
@@ -719,9 +720,10 @@ describe('POST /api/deposits/:id/resolve', () => {
         expect(resolveRes.status).toBe(200);
         if (damageRes.status === 201) {
           // The assessment won the lock, so its charge had to be counted:
-          // 50,000 owed - 8,000 kept back = 42,000 still owed.
+          // 50,000 owed - 10,000 kept back (category 5's 20% deposit rate on
+          // the 50,000.00 replacement_cost, ADR-0013) = 40,000 still owed.
           expect(Number(charges)).toBe(50000);
-          expect(uncovered).toBe('42000.00');
+          expect(uncovered).toBe('40000.00');
         } else {
           // The resolution won, so the assessment must have been refused —
           // never accepted and then ignored.
@@ -814,7 +816,7 @@ describe('POST /api/deposits/:id/resolve', () => {
       expect(res.status).toBe(401);
     });
 
-    it('deposit 6 (1500.00 Outstanding): Paid -> 200; re-settle -> 409; amount never moves', async () => {
+    it('deposit 6 (8760.00 Outstanding): Paid -> 200; re-settle -> 409; amount never moves', async () => {
       const res = await agent
         .post('/api/deposits/6/settle-balance')
         .send({ uncovered_status: 'Paid', balance_method: 'Cash' });
@@ -822,7 +824,7 @@ describe('POST /api/deposits/:id/resolve', () => {
       expect(res.body.uncovered_status).toBe('Paid');
       // What was owed at settlement is a financial record — settling it says
       // where it stands, never rewrites the figure (ADR-0007).
-      expect(res.body.uncovered_amount).toBe('1500.00');
+      expect(res.body.uncovered_amount).toBe('8760.00');
       expect(res.body.balance_method).toBe('Cash');
 
       const again = await agent.post('/api/deposits/6/settle-balance').send({ uncovered_status: 'Written Off' });
@@ -937,5 +939,69 @@ describe('POST /api/deposits/:id/resolve', () => {
     expect(res.body.uncovered_status).toBeNull();
 
     await restoreDeposit8();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0013 rounding probe (isolated, self-cleaning): proves deposits.create()'s
+// SQL sums PER-UNIT ROUND()s (Σ ROUND(x_i)) rather than rounding the summed
+// total (ROUND(Σ x_i)).
+//
+// Verified live against this DB before picking the numbers: `SELECT
+// ROUND(0.125, 2)` returns 0.13 here (MySQL DECIMAL ROUND is round-half-away-
+// from-zero), so a 12.50% deposit rate on a 1.00 replacement_cost gives a
+// per-unit raw deposit of 0.125:
+//   Σ ROUND(x_i)  = ROUND(0.125,2) + ROUND(0.125,2) = 0.13 + 0.13 = 0.26
+//   ROUND(Σ x_i)  = ROUND(0.125 + 0.125, 2)          = ROUND(0.25,2) = 0.25
+// The two formulas disagree on this input, so a real two-unit checkout that
+// lands on 0.26 (not 0.25) can only be explained by per-unit rounding.
+//
+// Fully isolated: makes its own throwaway Equipment_Categories row and two
+// Inventory rows, checks them out together, then deletes every row it
+// created (deposit/rental_items/rental/inventory/category) in `finally`.
+// Never touches the seeded ids (Inventory 1-40, Deposits 1-30).
+describe('deposits.create() fractional rounding (ADR-0013 probe)', () => {
+  it('two units at 12.50% deposit rate x replacement_cost 1.00 sum to 0.26, not 0.25', async () => {
+    const [catResult] = await pool.query(
+      `INSERT INTO Equipment_Categories (name, description, default_daily_rate, deposit_percentage)
+       VALUES ('Rounding Probe Category', 'Temporary fixture, deleted at test end', 100.00, 12.50)`
+    );
+    const categoryId = catResult.insertId;
+
+    const unitIds = [];
+    for (let i = 0; i < 2; i++) {
+      const [unitResult] = await pool.query(
+        `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, replacement_cost, acquired_date)
+         VALUES (?, ?, 'Rounding Probe Unit', 'Test Brand', 10.00, 1.00, '2026-01-01')`,
+        [categoryId, `ROUND-PROBE-${i}-${Date.now()}`]
+      );
+      unitIds.push(unitResult.insertId);
+    }
+
+    let rentalId;
+    try {
+      const checkout = await agent.post('/api/rentals').send({
+        customer_id: 1,
+        items: unitIds.map((inventory_id) => ({ inventory_id })),
+        expected_return_date: localIsoDate(2),
+        deposit_method: 'Cash',
+      });
+      expect(checkout.status).toBe(201);
+      rentalId = checkout.body.rental_id;
+      // The whole point of the probe: 0.26, never the rounded-sum 0.25.
+      expect(checkout.body.deposit_amount).toBe('0.26');
+
+      const [depRows] = await pool.query('SELECT amount FROM Deposits WHERE rental_id = ?', [rentalId]);
+      expect(depRows[0].amount).toBe('0.26');
+    } finally {
+      if (rentalId) {
+        await pool.query('DELETE FROM Late_Penalties WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Deposits WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Rental_Items WHERE rental_id = ?', [rentalId]);
+        await pool.query('DELETE FROM Rentals WHERE rental_id = ?', [rentalId]);
+      }
+      await pool.query('DELETE FROM Inventory WHERE inventory_id IN (?)', [unitIds]);
+      await pool.query('DELETE FROM Equipment_Categories WHERE category_id = ?', [categoryId]);
+    }
   });
 });

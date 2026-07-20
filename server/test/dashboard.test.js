@@ -33,8 +33,8 @@ beforeAll(async () => {
   const specs = ['dueToday', 'overdue', 'awaiting', 'balance', 'healthyActive', 'penaltyPending'];
   for (const name of specs) {
     const [result] = await pool.query(
-      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
-       VALUES (1, ?, 'Dashboard Test Unit', 'Test Brand', 100.00, 500.00, '2026-01-01')`,
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, replacement_cost, acquired_date)
+       VALUES (1, ?, 'Dashboard Test Unit', 'Test Brand', 100.00, 5000.00, '2026-01-01')`,
       [`DASHBOARD-TEST-${name}-${Date.now()}`]
     );
     UNIT_IDS[name] = result.insertId;

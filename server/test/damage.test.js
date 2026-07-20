@@ -78,8 +78,8 @@ beforeAll(async () => {
 
   for (const [name, cost] of Object.entries(UNIT_COSTS)) {
     const [result] = await pool.query(
-      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, replacement_cost, acquired_date)
-       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, 500.00, ?, '2026-01-01')`,
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, replacement_cost, acquired_date)
+       VALUES (5, ?, 'Damage Test Unit', 'Test Brand', 100.00, ?, '2026-01-01')`,
       [`DAMAGE-TEST-${name}-${Date.now()}`, cost]
     );
     UNIT_IDS[name] = result.insertId;

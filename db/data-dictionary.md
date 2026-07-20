@@ -21,6 +21,7 @@ Tripods, Accessories).
 | name | VARCHAR(100) | NO | — | UNIQUE (`uq_category_name`) | Category label |
 | description | VARCHAR(255) | YES | NULL | — | Free-text description |
 | default_daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 | Suggested rate for new units in this category |
+| deposit_percentage | DECIMAL(5,2) | YES | NULL | CHECK NULL or (0-100) | ADR-0013: this category's deposit rate, as a % of a unit's `replacement_cost`. NULL inherits the house rate in `Settings.deposit_percentage` |
 | created_at | DATETIME | NO | CURRENT_TIMESTAMP | — | Row creation timestamp |
 
 ---
@@ -36,8 +37,7 @@ One row per physical, serialized equipment unit — the core asset ledger.
 | model | VARCHAR(150) | NO | — | — | Model name |
 | brand | VARCHAR(100) | YES | NULL | — | Manufacturer |
 | daily_rate | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_rate`) | Per-day rental rate for this specific unit |
-| deposit_amount | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_deposit`) | Per-unit security deposit (D7) — refundable, and deliberately distinct from `replacement_cost` |
-| replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Multiplied by the severity tier percentage (Minor 10 / Moderate 30 / Severe 60 / Total Loss 100, ADR-0019) to compute `Damage_Assessments.charge_to_customer` server-side inside the assessment transaction. Typically far above `deposit_amount` — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
+| replacement_cost | DECIMAL(10,2) | NO | 0.00 | CHECK >= 0 (`chk_inventory_replacement`) | What the shop pays to put this unit back on the shelf (D7, amended). Multiplied by the severity tier percentage (Minor 10 / Moderate 30 / Severe 60 / Total Loss 100, ADR-0019) to compute `Damage_Assessments.charge_to_customer` server-side inside the assessment transaction. Also the base for the derived `deposit_amount` (ADR-0013, see below) — a deposit is what a customer will plausibly hand over, not what the gear is worth, which is exactly why a loss can outrun it. 0.00 means not yet priced |
 | availability | ENUM('Available','Rented Out','Under Maintenance','Retired') | NO | 'Available' | — | Auto-flipped by checkout/return/maintenance business rules; a Lost line or a Total Loss assessment retires the unit |
 | condition_notes | VARCHAR(255) | YES | NULL | — | Current stored condition summary |
 | acquired_date | DATE | YES | NULL | CHECK >= '1900-01-01' (`chk_inventory_acquired`), NULL allowed | Date unit entered inventory. The real "not in the future" rule is enforced in `inventory.service.js`, not a CHECK — see note below |
@@ -46,6 +46,14 @@ One row per physical, serialized equipment unit — the core asset ledger.
 **FK rationale:** `ON DELETE RESTRICT` — deleting a category while units still
 reference it would orphan financial/rental history; an admin must reassign or
 retire units first.
+
+**`deposit_amount` is not a stored column (ADR-0013):** it used to be, but is
+now a query-time projection — `ROUND(replacement_cost x
+COALESCE(Equipment_Categories.deposit_percentage,
+Settings.deposit_percentage), 2)` — exposed under that same alias so existing
+consumers are unaffected. This removed `chk_inventory_deposit` and the old
+column entirely; a unit's deposit can no longer drift out of sync with its
+`replacement_cost` or its category's rate.
 
 **Why `acquired_date`'s future-date rule is not a CHECK constraint:** MySQL 8
 rejects any non-deterministic function — `CURDATE()`, `NOW()`, etc. — inside a
@@ -158,7 +166,7 @@ overwritten the moment resolution ran.
 |---|---|---|---|---|---|
 | deposit_id | INT | NO | AUTO_INCREMENT | PK | Surrogate key |
 | rental_id | INT | NO | — | FK → Rentals, `ON DELETE RESTRICT`; UNIQUE (`uq_deposit_rental`) | 1:1 with the rental; RESTRICT protects a financial record from disappearing with its parent |
-| amount | DECIMAL(10,2) | NO | — | CHECK >= 0 | D7: auto-computed as the sum of the rented units' `deposit_amount`s, staff-overridable at checkout |
+| amount | DECIMAL(10,2) | NO | — | CHECK >= 0 | D7: auto-computed (ADR-0013) as the per-unit-rounded sum of the rented units' derived deposits — `Σ ROUND(replacement_cost x pct/100, 2)`, never `ROUND(Σ)` — staff-overridable at checkout |
 | status | ENUM('Held','Full Refund','Partial Refund','Forfeited') | NO | 'Held' | — | Resolves to exactly one state once the rental is closed out (Returned/Cancelled) |
 | refund_amount | DECIMAL(10,2) | YES | NULL | CHECK NULL or (0 <= refund_amount <= amount) (`chk_deposit_refund`) | Staff-entered on resolution (A7); server shows a computed suggestion of `amount − penalty − damage charges` alongside it. Floored at 0 — a refund can never go negative, so a shortfall is recorded separately rather than as a negative refund |
 | collection_method | ENUM('Cash','GCash') | YES | NULL | — | How the deposit was collected at checkout. Written once by `checkout` and never touched again |
@@ -307,6 +315,7 @@ Single-row admin-editable configuration.
 | shop_name | VARCHAR(150) | NO | 'GGF Rentals' | — | Shop name shown on printable receipts; admin-editable |
 | shop_address | VARCHAR(255) | NO | '' | — | Shop address shown on printable receipts; admin-editable |
 | shop_phone | VARCHAR(50) | NO | '' | — | Shop phone number shown on printable receipts; admin-editable |
+| deposit_percentage | DECIMAL(5,2) | NO | 10.00 | CHECK 0-100 | ADR-0013: house-default deposit rate, as a % of `replacement_cost`, used whenever a unit's category has no override (`Equipment_Categories.deposit_percentage IS NULL`) |
 | updated_at | DATETIME | NO | CURRENT_TIMESTAMP | auto-updates | Last change timestamp |
 
 **Singleton by convention**: the application always reads/updates the single

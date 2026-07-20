@@ -341,12 +341,24 @@ export async function create(executor, { rentalId, collectionMethod, referenceNo
     return result.insertId;
   }
 
+  // ADR-0013: derive the deposit from each unit's replacement_cost x its
+  // resolved percentage (category rate, else the house rate), ROUNDed PER UNIT
+  // then summed — Sigma ROUND(x), never ROUND(Sigma x), matching the per-unit
+  // figures the client preview displays and inventory.js's DERIVED_DEPOSIT.
+  // The Inventory rows are already X-locked from lockByIds; this SELECT does
+  // NOT re-lock them, and the category/Settings join is a plain (non-FOR-UPDATE)
+  // read, so it never locks the shared config rows or serializes checkouts.
   const placeholders = inventoryIds.map(() => '?').join(', ');
   const [result] = await executor.query(
     `INSERT INTO Deposits (rental_id, amount, collection_method, reference_no)
-     SELECT ?, COALESCE(SUM(deposit_amount), 0), ?, ?
-       FROM Inventory
-      WHERE inventory_id IN (${placeholders})`,
+     SELECT ?,
+            COALESCE(SUM(ROUND(i.replacement_cost *
+                    COALESCE(c.deposit_percentage, s.deposit_percentage) / 100, 2)), 0),
+            ?, ?
+       FROM Inventory i
+       JOIN Equipment_Categories c ON c.category_id = i.category_id
+       CROSS JOIN Settings s
+      WHERE i.inventory_id IN (${placeholders})`,
     [rentalId, collectionMethod, referenceNo ?? null, ...inventoryIds]
   );
   return result.insertId;

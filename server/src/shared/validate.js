@@ -84,6 +84,19 @@ export function money(value, field) {
   return n;
 }
 
+/**
+ * Accepts a percentage in [0, 100] that fits a DECIMAL(5,2) column (ADR-0013).
+ * money() cannot stand in: its bound is the DECIMAL(10,2) money max, so it
+ * would accept a 5000% deposit rate.
+ */
+export function percent(value, field) {
+  const n = decimal(value, field);
+  if (n < 0 || n > 100) {
+    throw new AppError(400, `${field} must be a percentage between 0 and 100`);
+  }
+  return n;
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Accepts a date string in YYYY-MM-DD format and validates it is a real calendar date. */

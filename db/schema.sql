@@ -41,9 +41,14 @@ CREATE TABLE Equipment_Categories (
   name               VARCHAR(100)  NOT NULL,
   description        VARCHAR(255)  NULL,
   default_daily_rate DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  deposit_percentage DECIMAL(5,2)  NULL,   -- ADR-0013: per-class deposit rate as a
+                                           -- % of replacement_cost; NULL inherits the
+                                           -- house rate in Settings.deposit_percentage
   created_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_category_name UNIQUE (name),
-  CONSTRAINT chk_category_rate CHECK (default_daily_rate >= 0)
+  CONSTRAINT chk_category_rate CHECK (default_daily_rate >= 0),
+  CONSTRAINT chk_category_deposit_pct
+      CHECK (deposit_percentage IS NULL OR (deposit_percentage >= 0 AND deposit_percentage <= 100))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------
@@ -56,9 +61,12 @@ CREATE TABLE Inventory (
   model            VARCHAR(150)  NOT NULL,
   brand            VARCHAR(100)  NULL,
   daily_rate       DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-  deposit_amount   DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  -- ADR-0013: the deposit is no longer stored per unit. It is derived at
+  -- checkout from replacement_cost x the unit's category deposit_percentage
+  -- (falling back to Settings.deposit_percentage). Projections still expose
+  -- the derived figure under the alias `deposit_amount` for consumers.
   replacement_cost DECIMAL(10,2) NOT NULL DEFAULT 0.00,   -- what the unit costs to replace (D7);
-                                                          -- anchors the Lost/Total-Loss charge, distinct from the deposit
+                                                          -- anchors the Lost/Total-Loss charge AND the derived deposit
   availability     ENUM('Available','Rented Out','Under Maintenance','Retired')
                                  NOT NULL DEFAULT 'Available',
   condition_notes  VARCHAR(255)  NULL,
@@ -71,7 +79,6 @@ CREATE TABLE Inventory (
       REFERENCES Equipment_Categories (category_id)
       ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT chk_inventory_rate        CHECK (daily_rate >= 0),
-  CONSTRAINT chk_inventory_deposit     CHECK (deposit_amount >= 0),
   CONSTRAINT chk_inventory_replacement CHECK (replacement_cost >= 0),
   -- Deliberately NOT `acquired_date <= CURDATE()`: MySQL 8 rejects any
   -- non-deterministic function (CURDATE(), NOW(), ...) inside a CHECK
@@ -423,12 +430,15 @@ CREATE TABLE Late_Penalties (
 CREATE TABLE Settings (
   setting_id         INT AUTO_INCREMENT PRIMARY KEY,
   daily_penalty_rate DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  deposit_percentage DECIMAL(5,2)  NOT NULL DEFAULT 10.00,   -- ADR-0013: house-default
+                                                             -- deposit rate (% of replacement_cost)
   shop_name          VARCHAR(150)  NOT NULL DEFAULT 'GGF Rentals',
   shop_address       VARCHAR(255)  NOT NULL DEFAULT '',
   shop_phone         VARCHAR(50)   NOT NULL DEFAULT '',
   updated_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
                                    ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT chk_settings_penalty CHECK (daily_penalty_rate >= 0)
+  CONSTRAINT chk_settings_penalty CHECK (daily_penalty_rate >= 0),
+  CONSTRAINT chk_settings_deposit_pct CHECK (deposit_percentage >= 0 AND deposit_percentage <= 100)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------

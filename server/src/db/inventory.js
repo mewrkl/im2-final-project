@@ -2,9 +2,22 @@
 // transaction. Inventory writes here are single-statement, so services
 // below pass `pool` directly — no transaction needed here.
 
+// ADR-0013: `deposit_amount` is no longer a stored column. It is derived from
+// replacement_cost x the resolved deposit percentage (category rate, else the
+// house rate in the Settings singleton), ROUNDed per unit. Exposed under the
+// old name so Inventory.jsx / NewRental.jsx consumers are unaffected. The
+// per-unit ROUND here MUST match deposits.create()'s SUM(ROUND(...)) exactly,
+// so the client preview (which sums these per-unit figures) equals the stored
+// deposit total.
+const DERIVED_DEPOSIT = `
+  ROUND(i.replacement_cost *
+        COALESCE(c.deposit_percentage, (SELECT deposit_percentage FROM Settings LIMIT 1))
+        / 100, 2)
+`;
+
 const EXPOSED_COLUMNS = `
   i.inventory_id, i.category_id, c.name AS category_name, i.serial_number,
-  i.model, i.brand, i.daily_rate, i.deposit_amount, i.replacement_cost,
+  i.model, i.brand, i.daily_rate, ${DERIVED_DEPOSIT} AS deposit_amount, i.replacement_cost,
   i.availability, i.condition_notes, i.acquired_date, i.created_at, i.updated_at
 `;
 
@@ -122,16 +135,15 @@ export async function findBySerial(executor, serial) {
 export async function create(executor, data) {
   const [result] = await executor.query(
     `INSERT INTO Inventory
-       (category_id, serial_number, model, brand, daily_rate, deposit_amount,
+       (category_id, serial_number, model, brand, daily_rate,
         replacement_cost, condition_notes, acquired_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.category_id,
       data.serial_number,
       data.model,
       data.brand,
       data.daily_rate,
-      data.deposit_amount,
       data.replacement_cost,
       data.condition_notes,
       data.acquired_date,
@@ -149,7 +161,7 @@ export async function update(executor, id, data) {
   const [result] = await executor.query(
     `UPDATE Inventory
         SET category_id = ?, serial_number = ?, model = ?, brand = ?,
-            daily_rate = ?, deposit_amount = ?, replacement_cost = ?,
+            daily_rate = ?, replacement_cost = ?,
             condition_notes = ?, acquired_date = ?
       WHERE inventory_id = ?`,
     [
@@ -158,7 +170,6 @@ export async function update(executor, id, data) {
       data.model,
       data.brand,
       data.daily_rate,
-      data.deposit_amount,
       data.replacement_cost,
       data.condition_notes,
       data.acquired_date,
@@ -195,7 +206,7 @@ export async function setAvailability(executor, id, availability) {
 export async function lockByIds(executor, ids) {
   const placeholders = ids.map(() => '?').join(', ');
   const [rows] = await executor.query(
-    `SELECT inventory_id, serial_number, daily_rate, deposit_amount, replacement_cost, availability
+    `SELECT inventory_id, serial_number, daily_rate, replacement_cost, availability
        FROM Inventory
       WHERE inventory_id IN (${placeholders})
       FOR UPDATE`,

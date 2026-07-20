@@ -37,8 +37,8 @@ beforeAll(async () => {
   ];
   for (const name of names) {
     const [result] = await pool.query(
-      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, deposit_amount, acquired_date)
-       VALUES (5, ?, 'Maintenance Test Unit', 'Test Brand', 100.00, 500.00, '2026-01-01')`,
+      `INSERT INTO Inventory (category_id, serial_number, model, brand, daily_rate, acquired_date)
+       VALUES (5, ?, 'Maintenance Test Unit', 'Test Brand', 100.00, '2026-01-01')`,
       [`MAINT-TEST-${name}-${Date.now()}`]
     );
     UNIT_IDS[name] = result.insertId;

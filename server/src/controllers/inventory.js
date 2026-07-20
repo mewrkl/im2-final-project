@@ -40,7 +40,9 @@ function validateFields(body) {
   const model = requiredString(body.model, 'model', 150);
   const brand = trimmedOrNull(body.brand, 'brand', 100);
   const daily_rate = money(body.daily_rate, 'daily_rate');
-  const deposit_amount = money(body.deposit_amount, 'deposit_amount');
+  // ADR-0013: the deposit is derived, not stored — no `deposit_amount` is read
+  // from the body. A stray one (an old client, a stale form) is silently
+  // ignored, since this validator only picks the fields it names.
   const condition_notes = trimmedOrNull(body.condition_notes, 'condition_notes', 255);
 
   // Optional, mirroring the column's DEFAULT 0.00: a unit whose replacement
@@ -64,7 +66,6 @@ function validateFields(body) {
     model,
     brand,
     daily_rate,
-    deposit_amount,
     replacement_cost,
     condition_notes,
     acquired_date,

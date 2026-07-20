@@ -482,7 +482,7 @@ describe('GET /api/rentals/:id', () => {
     expect(res.body.items[0].line_subtotal).toBe('2250.00');
 
     expect(res.body.deposit.status).toBe('Partial Refund');
-    expect(res.body.deposit.refund_amount).toBe('4550.00');
+    expect(res.body.deposit.refund_amount).toBe('6268.80');
 
     expect(res.body.penalty.status).toBe('Resolved');
     expect(res.body.penalty.days_overdue).toBe(3);
@@ -544,7 +544,7 @@ describe('POST /api/rentals (checkout)', () => {
     expect(res.body.status).toBe('Active');
     expect(res.body.total_amount).toBe('5100.00'); // (1000*3) + (700*3)
     expect(res.body.deposit_id).toBeTruthy();
-    expect(res.body.deposit_amount).toBe('21000.00'); // 13000 + 8000
+    expect(res.body.deposit_amount).toBe('33909.76'); // unit 3: 181900*10% + unit 4: 130998*12%
 
     const [rentalRows] = await pool.query('SELECT * FROM Rentals WHERE rental_id = ?', [res.body.rental_id]);
     expect(rentalRows[0].status).toBe('Active');
@@ -563,7 +563,7 @@ describe('POST /api/rentals (checkout)', () => {
     const [depositRows] = await pool.query('SELECT * FROM Deposits WHERE rental_id = ?', [res.body.rental_id]);
     expect(depositRows[0].status).toBe('Held');
     expect(depositRows[0].collection_method).toBe('Cash');
-    expect(depositRows[0].amount).toBe('21000.00');
+    expect(depositRows[0].amount).toBe('33909.76');
 
     const [unitRows] = await pool.query('SELECT inventory_id, availability FROM Inventory WHERE inventory_id IN (3, 4)');
     expect(unitRows.every((r) => r.availability === 'Rented Out')).toBe(true);
