@@ -85,6 +85,20 @@ export function money(value, field) {
 }
 
 /**
+ * Accepts a strictly-positive money value (> 0) that fits a DECIMAL(10,2)
+ * column. `money()` allows 0; this is for anchors that must not be zero —
+ * `replacement_cost` (ADR-0035) drives the derived deposit and the loss/damage
+ * charges, so a 0 there silently zeroes all three.
+ */
+export function positiveMoney(value, field) {
+  const n = money(value, field);
+  if (n <= 0) {
+    throw new AppError(400, `${field} must be greater than 0`);
+  }
+  return n;
+}
+
+/**
  * Accepts a percentage in [0, 100] that fits a DECIMAL(5,2) column (ADR-0013).
  * money() cannot stand in: its bound is the DECIMAL(10,2) money max, so it
  * would accept a 5000% deposit rate.

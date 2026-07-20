@@ -42,18 +42,21 @@ const RETURN_MAX_ATTEMPTS = 3;
  * completed` can match nothing) or redundant, so there is no valid use.
  * Returns the paginated `{ rows, total, page, pageSize }` shape.
  */
-export async function list({ status, customer, search, settlement, page, pageSize } = {}) {
+export async function list({ status, customer, search, settlement, condition, page, pageSize } = {}) {
   const validatedStatus = status !== undefined ? enumOf(status, ENUMS.rentalStatus, 'status') : undefined;
   const validatedSettlement =
     settlement !== undefined ? enumOf(settlement, ENUMS.rentalSettlement, 'settlement') : undefined;
   if (validatedStatus && validatedSettlement) {
     throw new AppError(400, 'status and settlement cannot be combined');
   }
+  // Return condition (Good/Damaged/Lost) is a separate, third facet — it AND-
+  // combines with a status OR settlement pick rather than excluding them.
+  const returnCondition = condition !== undefined ? enumOf(condition, ENUMS.returnCondition, 'condition') : undefined;
   const customerId = customer !== undefined ? positiveInt(customer, 'customer') : undefined;
   const pagination = parsePagination({ page, pageSize });
 
   await rentalsDb.markOverdue(pool);
-  const filters = { status: validatedStatus, customerId, search, settlement: validatedSettlement };
+  const filters = { status: validatedStatus, customerId, search, settlement: validatedSettlement, returnCondition };
   const rows = await rentalsDb.list(pool, filters, { limit: pagination.limit, offset: pagination.offset });
   const total = await rentalsDb.count(pool, filters);
   return { rows, total, page: pagination.page, pageSize: pagination.pageSize };

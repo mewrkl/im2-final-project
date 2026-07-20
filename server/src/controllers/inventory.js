@@ -1,5 +1,5 @@
 import * as inventoryService from '../services/inventory.service.js';
-import { string, positiveInt, money, enumOf, dateString } from '../shared/validate.js';
+import { string, positiveInt, money, positiveMoney, enumOf, dateString } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 import { ENUMS } from '../shared/enums.js';
 
@@ -45,15 +45,12 @@ function validateFields(body) {
   // ignored, since this validator only picks the fields it names.
   const condition_notes = trimmedOrNull(body.condition_notes, 'condition_notes', 255);
 
-  // Optional, mirroring the column's DEFAULT 0.00: a unit whose replacement
-  // cost the shop has not priced yet is still a valid unit, and 0 reads as "no
-  // anchor recorded" — staff then type the Lost charge themselves, exactly as
-  // before this column existed. Like every other field here, PUT replaces it
-  // wholesale, so an omitted value resets it.
-  let replacement_cost = 0;
-  if (body.replacement_cost !== undefined && body.replacement_cost !== null && body.replacement_cost !== '') {
-    replacement_cost = money(body.replacement_cost, 'replacement_cost');
-  }
+  // Required and strictly positive (ADR-0035). Since ADR-0013 the deposit is
+  // derived from replacement_cost, and it also anchors the loss (D11) and
+  // damage (ADR-0019) charges — so a missing or 0 value would silently create a
+  // unit that rents with no deposit and no liability coverage. PUT replaces it
+  // wholesale like every other field here, so the rule holds on edit too.
+  const replacement_cost = positiveMoney(body.replacement_cost, 'replacement_cost');
 
   let acquired_date = null;
   if (body.acquired_date !== undefined && body.acquired_date !== null && body.acquired_date !== '') {

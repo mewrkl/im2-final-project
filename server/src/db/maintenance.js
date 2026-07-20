@@ -192,4 +192,26 @@ export async function summaryByStatus(executor) {
   return rows;
 }
 
-export default { listLogs, count, getLogById, lockLogById, insertLog, updateStage, summaryByStatus };
+/**
+ * Overwrites a log's estimate in place. No timestamp or status side effects —
+ * revising the forecast is not a stage move (ADR-0026 amendment). `estimatedCost`
+ * is nullable: null clears it back to "not yet quoted". Returns affectedRows.
+ */
+export async function updateEstimatedCost(executor, id, estimatedCost) {
+  const [result] = await executor.query(
+    'UPDATE Maintenance_Logs SET estimated_cost = ? WHERE maintenance_id = ?',
+    [estimatedCost, id]
+  );
+  return result.affectedRows;
+}
+
+export default {
+  listLogs,
+  count,
+  getLogById,
+  lockLogById,
+  insertLog,
+  updateStage,
+  summaryByStatus,
+  updateEstimatedCost,
+};

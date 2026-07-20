@@ -407,6 +407,132 @@ describe('PATCH /api/maintenance/:id/status', () => {
   });
 });
 
+describe('PATCH /api/maintenance/:id — revise estimate', () => {
+  it('revises the estimate on a Scheduled log, and a follow-up GET reflects it', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    expect(created.status).toBe(201);
+    const id = created.body.maintenance_id;
+
+    const revised = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: 450.5 });
+    expect(revised.status).toBe(200);
+    expect(revised.body.estimated_cost).toBe('450.50');
+
+    const after = await agent.get(`/api/maintenance/${id}`);
+    expect(after.body.estimated_cost).toBe('450.50');
+
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('revises the estimate again once the log has moved to In Progress', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    const id = created.body.maintenance_id;
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'In Progress' });
+
+    const revised = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: 600 });
+    expect(revised.status).toBe(200);
+    expect(revised.body.estimated_cost).toBe('600.00');
+    expect(revised.body.status).toBe('In Progress');
+
+    await agent.patch(`/api/maintenance/${id}/status`).send({ status: 'Completed', actual_cost: 0 });
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('clearing the estimate back to null is legal', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    const id = created.body.maintenance_id;
+
+    const cleared = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.estimated_cost).toBeNull();
+
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('revising writes no event — overwrite, not a stage move (ADR-0026 amendment)', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    const id = created.body.maintenance_id;
+
+    const [before] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Events WHERE maintenance_id = ?', [id]);
+
+    const revised = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: 700 });
+    expect(revised.status).toBe(200);
+    expect(revised.body.events).toHaveLength(before[0].n);
+
+    const [after] = await pool.query('SELECT COUNT(*) AS n FROM Maintenance_Events WHERE maintenance_id = ?', [id]);
+    expect(after[0].n).toBe(before[0].n);
+
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+
+  it('a Completed or Cancelled log rejects the edit -> 409, and the value is unchanged', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const completedLog = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    const completedId = completedLog.body.maintenance_id;
+    await agent.patch(`/api/maintenance/${completedId}/status`).send({ status: 'Completed', actual_cost: 300 });
+
+    const onCompleted = await agent.patch(`/api/maintenance/${completedId}`).send({ estimated_cost: 999 });
+    expect(onCompleted.status).toBe(409);
+    const stillCompleted = await agent.get(`/api/maintenance/${completedId}`);
+    expect(stillCompleted.body.estimated_cost).toBe('300.00');
+    await deleteLog(completedId);
+
+    const cancelledLog = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective', estimated_cost: 300 });
+    const cancelledId = cancelledLog.body.maintenance_id;
+    await agent.patch(`/api/maintenance/${cancelledId}/status`).send({ status: 'Cancelled', note: 'cleanup' });
+
+    const onCancelled = await agent.patch(`/api/maintenance/${cancelledId}`).send({ estimated_cost: 999 });
+    expect(onCancelled.status).toBe(409);
+    const stillCancelled = await agent.get(`/api/maintenance/${cancelledId}`);
+    expect(stillCancelled.body.estimated_cost).toBe('300.00');
+    await deleteLog(cancelledId);
+  });
+
+  it('unknown log id -> 404', async () => {
+    const res = await agent.patch('/api/maintenance/999999').send({ estimated_cost: 100 });
+    expect(res.status).toBe(404);
+  });
+
+  it('bad money -> 400: negative, non-numeric string, and over MONEY_MAX', async () => {
+    const unitId = UNIT_IDS.estimate;
+    const created = await agent
+      .post('/api/maintenance')
+      .send({ inventory_id: unitId, maintenance_type: 'Corrective' });
+    const id = created.body.maintenance_id;
+
+    const negative = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: -1 });
+    expect(negative.status).toBe(400);
+
+    const junk = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: 'lots' });
+    expect(junk.status).toBe(400);
+
+    const tooBig = await agent.patch(`/api/maintenance/${id}`).send({ estimated_cost: 100000000 });
+    expect(tooBig.status).toBe(400);
+
+    await deleteLog(id);
+    await pool.query('UPDATE Inventory SET availability = ? WHERE inventory_id = ?', ['Available', unitId]);
+  });
+});
+
 describe('GET /api/maintenance', () => {
   it('returns the paginated shape and honors the inventory filter', async () => {
     const res = await agent.get('/api/maintenance?inventory=9');

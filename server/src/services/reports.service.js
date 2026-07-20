@@ -8,6 +8,7 @@ import * as reportsDb from '../db/reports.js';
 import { REVENUE_GRANULARITIES } from '../db/reports.js';
 import * as rentalsDb from '../db/rentals.js';
 import { required, date, positiveInt, enumOf } from '../shared/validate.js';
+import { ENUMS } from '../shared/enums.js';
 import { AppError } from '../shared/AppError.js';
 
 /** start/end are both required and validated as real calendar dates, then compared as strings (YYYY-MM-DD is lexicographically ordered — ADR-0006, no JS Date parsing). */
@@ -33,12 +34,18 @@ export async function rentalHistory(query) {
   const customer = optionalId(query.customer, 'customer');
   const category = optionalId(query.category, 'category');
   const unit = optionalId(query.unit, 'unit');
+  // Not an id — absent means skip, else it must be a real deposit status
+  // (enumOf 400s on anything else), mirroring revenueByPeriod's granularity.
+  const deposit =
+    query.deposit === undefined || query.deposit === null || query.deposit === ''
+      ? undefined
+      : enumOf(query.deposit, ENUMS.depositStatus, 'deposit');
 
   // The only report whose row content (the `status` column) depends on the
   // lazy overdue flip (ADR-0009) — always a plain pool await, never wrapped
   // in a transaction, and always run before the SELECT below.
   await rentalsDb.markOverdue(pool);
-  return reportsDb.rentalHistory(pool, { start, end, customer, category, unit });
+  return reportsDb.rentalHistory(pool, { start, end, customer, category, unit, deposit });
 }
 
 /**

@@ -245,10 +245,11 @@ export default function RentalDetail() {
           <button
             type="button"
             onClick={() => setDamageTarget({ line: row, assessmentId: assessment.assessment_id })}
-            className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-gray-50"
+            className="flex flex-col items-start gap-0.5 rounded-md px-1 py-0.5 hover:bg-gray-50"
           >
             <StatusBadge value={assessment.severity} />
-            <span className="text-sm text-gray-700">{formatMoney(assessment.charge_to_customer)}</span>
+            <span className="text-sm font-medium text-gray-800">{formatMoney(assessment.charge_to_customer)}</span>
+            <span className="text-[11px] uppercase tracking-wide text-gray-400">Charge to customer</span>
           </button>
         );
       },

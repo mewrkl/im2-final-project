@@ -212,16 +212,22 @@ export default function Maintenance() {
     });
   }
 
-  function closeDetail(updated) {
+  function closeDetail() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('log');
       return next;
     }, { replace: true });
-    if (updated) {
-      showToast('Log updated');
-      setRefreshKey((k) => k + 1);
-    }
+  }
+
+  // Refreshes the grouped/filtered list WITHOUT closing the modal — the
+  // estimate-revision path in MaintenanceDetailModal wants exactly this (it
+  // is not a stage move, so the modal stays open showing the new value). The
+  // stage-move path (advance/complete/cancel) still closes, but it does so
+  // via its own onClose() call after this one runs.
+  function refreshList() {
+    showToast('Log updated');
+    setRefreshKey((k) => k + 1);
   }
 
   function setFilter(value) {
@@ -357,8 +363,8 @@ export default function Maintenance() {
       <MaintenanceDetailModal
         maintenanceId={selectedId ? Number(selectedId) : null}
         open={selectedId !== null}
-        onClose={() => closeDetail(false)}
-        onUpdated={() => closeDetail(true)}
+        onClose={closeDetail}
+        onUpdated={refreshList}
       />
 
       <MaintenanceLogModal open={createOpen} onClose={() => closeCreate(false)} onCreated={() => closeCreate(true)} />

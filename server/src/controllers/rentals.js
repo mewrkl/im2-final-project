@@ -22,12 +22,14 @@ export async function list(req, res) {
   const customer = typeof req.query.customer === 'string' && req.query.customer !== '' ? req.query.customer : undefined;
   const search = typeof req.query.search === 'string' && req.query.search.trim() !== '' ? req.query.search.trim() : undefined;
   const settlement = typeof req.query.settlement === 'string' && req.query.settlement !== '' ? req.query.settlement : undefined;
+  const condition = typeof req.query.condition === 'string' && req.query.condition !== '' ? req.query.condition : undefined;
 
   const result = await rentalsService.list({
     status,
     customer,
     search,
     settlement,
+    condition,
     page: req.query.page,
     pageSize: req.query.pageSize,
   });

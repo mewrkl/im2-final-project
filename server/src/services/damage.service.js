@@ -277,24 +277,24 @@ export async function create(sessionUser, payload = {}) {
 
     if (spawnMaintenance) {
       // Most spawned-log fields are still derived rather than client-supplied
-      // (decision 5): Scheduled / the assessment's own description /
-      // estimated_cost = repair_cost. The TYPE is the exception — it is a
-      // judgement about what the unit needs, not a fact the assessment
-      // already carries, and hardcoding 'Corrective' filed every knocked-over
-      // unit as a repair even when it only needed a clean or a recalibration.
-      // Reuses F11's insertLog + markUnderMaintenance so there is one
-      // availability-flip implementation in the codebase.
+      // (decision 5): Scheduled / the assessment's own description. The TYPE is
+      // the exception — it is a judgement about what the unit needs, not a fact
+      // the assessment already carries, and hardcoding 'Corrective' filed every
+      // knocked-over unit as a repair even when it only needed a clean or a
+      // recalibration. Reuses F11's insertLog + markUnderMaintenance so there
+      // is one availability-flip implementation in the codebase.
       //
-      // repair_cost lands on the ESTIMATE, not the bill: it is what the
-      // assessor expects the repair to run, recorded before anyone has
-      // opened the unit. What the job actually costs is recorded when the
-      // log completes, and the two are worth comparing.
+      // The spawned log opens with NO estimate ("awaiting quote", not 0): the
+      // repair cost is no longer collected when filing damage — you rarely know
+      // it before anyone has opened the unit — so the estimate is left for the
+      // Maintenance page to set later (or never). The bill is what the job
+      // actually costs, recorded when the log completes.
       const maintenanceId = await maintenanceDb.insertLog(conn, {
         inventoryId: line.inventory_id,
         maintenanceType,
         status: 'Scheduled',
         description,
-        estimatedCost: repairCost,
+        estimatedCost: null,
         performedBy: null,
         assessmentId,
       });

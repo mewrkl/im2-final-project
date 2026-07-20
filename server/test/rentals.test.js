@@ -157,6 +157,33 @@ describe('GET /api/rentals', () => {
     expect(ids).toContain(7);
   });
 
+  it('?condition= filters to rentals with a matching returned item; bogus -> 400', async () => {
+    // Seeded returned lines: Damaged on rentals 5 and 21, Lost on rentals 6
+    // and 22 (db/seed.sql). Presence-by-id, not an exact list — other suites
+    // run against the same live DB in parallel.
+    const damaged = await agent.get('/api/rentals?condition=Damaged&pageSize=100');
+    expect(damaged.status).toBe(200);
+    const damagedIds = damaged.body.rows.map((r) => r.rental_id);
+    expect(damagedIds).toContain(5);
+    expect(damagedIds).toContain(21);
+    // A Lost-only rental must not appear under Damaged.
+    expect(damagedIds).not.toContain(6);
+
+    const lost = await agent.get('/api/rentals?condition=Lost&pageSize=100');
+    expect(lost.status).toBe(200);
+    const lostIds = lost.body.rows.map((r) => r.rental_id);
+    expect(lostIds).toContain(6);
+    expect(lostIds).toContain(22);
+
+    // total must count the same filtered set the rows come from (count() and
+    // list() share the WHERE builder) — a returned page can't exceed its total.
+    expect(damaged.body.total).toBeGreaterThanOrEqual(2);
+    expect(damaged.body.rows.length).toBeLessThanOrEqual(damaged.body.total);
+
+    const bogus = await agent.get('/api/rentals?condition=Scratched');
+    expect(bogus.status).toBe(400);
+  });
+
   it('?page=&pageSize= paginates: shape, slice size, and page-2 differs from page-1; pageSize clamps, junk page -> 400', async () => {
     const res = await agent.get('/api/rentals?page=1&pageSize=2');
     expect(res.status).toBe(200);

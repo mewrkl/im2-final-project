@@ -158,7 +158,7 @@ describe('Penalties page', () => {
     expect(screen.queryByText('Paolo Garcia')).not.toBeInTheDocument();
     expect(screen.queryByText('Nina Cruz')).not.toBeInTheDocument();
 
-    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending', page: 1, pageSize: 100 }));
+    expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending', page: 1, pageSize: 5 }));
     expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Resolved', page: 1, pageSize: 5 }));
     expect(penaltiesApi.listPenalties).toHaveBeenCalledWith(expect.objectContaining({ status: 'Waived', page: 1, pageSize: 5 }));
     // getPenaltiesSummary no longer exists on the api module at all — the
@@ -178,12 +178,13 @@ describe('Penalties page', () => {
     expect(within(waivedSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
   });
 
-  it('Pending only offers "View all" once its total exceeds the rows actually rendered', async () => {
+  it('Pending offers "View all" whenever it has rows, like the terminal previews (not gated on truncation)', async () => {
     penaltiesApi.listPenalties.mockImplementation(({ status, page = 1, pageSize = 20 } = {}) => {
       if (status === 'Pending') {
-        // Simulates a Pending queue deeper than the 100-row section cap:
-        // the fetch returns 100 rows but reports a larger grand total.
-        return Promise.resolve({ rows: [PENDING_ROW], total: 150, page, pageSize });
+        // A single Pending row, nothing truncated — it must STILL offer "View
+        // all" so the queue reads the same as the Resolved/Waived previews
+        // rather than dumping its whole list inline.
+        return Promise.resolve({ rows: [PENDING_ROW], total: 1, page, pageSize });
       }
       const all = [RESOLVED_ROW];
       const rows = status ? all.filter((r) => r.status === status) : all;
@@ -191,7 +192,7 @@ describe('Penalties page', () => {
     });
     const user = userEvent.setup();
     renderPage();
-    await within(sectionToggle('Pending')).findByText('150');
+    await within(sectionToggle('Pending')).findByText('1');
 
     const pendingSection = await openSection(user, 'Pending');
     expect(within(pendingSection).getByRole('button', { name: 'View all →' })).toBeInTheDocument();

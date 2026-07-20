@@ -216,10 +216,11 @@ describe('POST /api/damage', () => {
     // that keeps every pre-existing caller working unchanged.
     expect(logRows[0].maintenance_type).toBe('Corrective');
     expect(logRows[0].status).toBe('Scheduled');
-    // repair_cost lands on the ESTIMATE — it is what the assessor expects the
-    // repair to run, not a bill anyone has paid. The spawned log is Scheduled,
-    // so nothing has been spent on it yet.
-    expect(logRows[0].estimated_cost).toBe('1200.00');
+    // The spawn estimate is DECOUPLED from repair_cost: even though this request
+    // still carries repair_cost (the API accepts it), the spawned log opens
+    // "awaiting quote" (NULL), not seeded from it — the repair estimate is set
+    // later on the Maintenance page, and the bill is recorded on completion.
+    expect(logRows[0].estimated_cost).toBeNull();
     expect(logRows[0].actual_cost).toBeNull();
     expect(logRows[0].assessment_id).toBe(res.body.assessment_id);
 

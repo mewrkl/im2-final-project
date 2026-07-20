@@ -5,12 +5,15 @@ import { ApiError } from '../api/client.js';
 import Modal from './Modal.jsx';
 import Spinner from './Spinner.jsx';
 import Field from './form/Field.jsx';
-import Select from './form/Select.jsx';
+import Combobox from './form/Combobox.jsx';
+import RadioCardGroup from './form/RadioCardGroup.jsx';
 import TextInput from './form/TextInput.jsx';
 import TextArea from './form/TextArea.jsx';
 import MoneyInput from './form/MoneyInput.jsx';
 import FormActions from './form/FormActions.jsx';
 import { useEnums } from '../context/EnumsContext.jsx';
+import { typeCaption } from '../lib/maintenanceTypes.js';
+import { CREATE_STATUS_CAPTIONS } from '../lib/maintenanceStages.js';
 
 // A unit already `Under Maintenance` is still a legal POST target: a unit can
 // legitimately need a second job booked against it while the first is open
@@ -79,6 +82,20 @@ export default function MaintenanceLogModal({ open, onClose, onCreated }) {
     label: `${unit.serial_number} — ${unit.brand ? `${unit.brand} ` : ''}${unit.model} (${unit.availability})`,
   }));
 
+  // Enum LISTS stay server-owned (ADR-0004); the client only glosses each value
+  // with a plain-language description from the caption maps. A value with no
+  // caption renders as a bare label.
+  const typeOptions = (enums?.maintenanceType ?? []).map((type) => ({
+    value: type,
+    label: type,
+    description: typeCaption(type),
+  }));
+  const statusOptions = createStatuses.map((status) => ({
+    value: status,
+    label: status,
+    description: CREATE_STATUS_CAPTIONS[status] ?? '',
+  }));
+
   async function handleSubmit(event) {
     event.preventDefault();
     setFormError('');
@@ -125,32 +142,31 @@ export default function MaintenanceLogModal({ open, onClose, onCreated }) {
           )}
 
           <Field label="Unit" required>
-            <Select
+            <Combobox
               options={unitOptions}
-              placeholder={unitOptions.length === 0 ? 'No eligible units' : 'Select a unit'}
+              placeholder={unitOptions.length === 0 ? 'No eligible units' : 'Search serial, brand, model…'}
+              noMatchLabel="No units match"
               value={form.inventory_id}
-              onChange={(e) => updateField('inventory_id', e.target.value)}
+              onChange={(next) => updateField('inventory_id', next)}
               disabled={submitting || unitOptions.length === 0}
-              required
             />
           </Field>
 
           <Field label="Type" required>
-            <Select
-              enumKey="maintenanceType"
-              placeholder="Select a type"
+            <RadioCardGroup
+              options={typeOptions}
+              columns={2}
               value={form.maintenance_type}
-              onChange={(e) => updateField('maintenance_type', e.target.value)}
+              onChange={(next) => updateField('maintenance_type', next)}
               disabled={submitting}
-              required
             />
           </Field>
 
           <Field label="Initial status">
-            <Select
-              options={createStatuses}
+            <RadioCardGroup
+              options={statusOptions}
               value={form.status}
-              onChange={(e) => updateField('status', e.target.value)}
+              onChange={(next) => updateField('status', next)}
               disabled={submitting}
             />
           </Field>

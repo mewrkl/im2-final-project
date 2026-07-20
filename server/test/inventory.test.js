@@ -182,7 +182,7 @@ describe('inventory CRUD', () => {
       model: 'Test Model',
       brand: 'Test Brand',
       daily_rate: 100,
-      deposit_amount: 500,
+      replacement_cost: 25000,
       condition_notes: 'Brand new',
       acquired_date: '2026-01-01',
     });
@@ -197,7 +197,7 @@ describe('inventory CRUD', () => {
       serial_number: SERIAL,
       model: 'Another Model',
       daily_rate: 50,
-      deposit_amount: 100,
+      replacement_cost: 25000,
     });
     expect(dup.status).toBe(409);
     expect(dup.body).toEqual({ error: 'A unit with this serial number already exists' });
@@ -207,7 +207,7 @@ describe('inventory CRUD', () => {
       serial_number: `${SERIAL}-B`,
       model: 'Model B',
       daily_rate: 50,
-      deposit_amount: 100,
+      replacement_cost: 25000,
     });
     expect(unknownCategory.status).toBe(422);
 
@@ -216,7 +216,7 @@ describe('inventory CRUD', () => {
       serial_number: `${SERIAL}-C`,
       model: 'Model C',
       daily_rate: -5,
-      deposit_amount: 100,
+      replacement_cost: 25000,
     });
     expect(negativeRate.status).toBe(400);
 
@@ -224,9 +224,34 @@ describe('inventory CRUD', () => {
       category_id: 1,
       serial_number: `${SERIAL}-D`,
       daily_rate: 50,
-      deposit_amount: 100,
+      replacement_cost: 25000,
     });
     expect(missingModel.status).toBe(400);
+  });
+
+  it('replacement_cost is required and must be > 0 (ADR-0035): missing -> 400, zero -> 400, and no row is written', async () => {
+    const missing = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-NORC`,
+      model: 'No Replacement Cost',
+      daily_rate: 50,
+    });
+    expect(missing.status).toBe(400);
+
+    const zero = await agent.post('/api/inventory').send({
+      category_id: 1,
+      serial_number: `${SERIAL}-ZRC`,
+      model: 'Zero Replacement Cost',
+      daily_rate: 50,
+      replacement_cost: 0,
+    });
+    expect(zero.status).toBe(400);
+
+    const [rows] = await pool.query('SELECT inventory_id FROM Inventory WHERE serial_number IN (?, ?)', [
+      `${SERIAL}-NORC`,
+      `${SERIAL}-ZRC`,
+    ]);
+    expect(rows).toHaveLength(0);
   });
 
   it('future acquired_date -> 400 on both POST and PUT; nothing written', async () => {
@@ -241,7 +266,7 @@ describe('inventory CRUD', () => {
       serial_number: `${SERIAL}-FUTURE`,
       model: 'Future Model',
       daily_rate: 50,
-      deposit_amount: 100,
+      replacement_cost: 25000,
       acquired_date: tomorrow,
     });
     expect(futurePost.status).toBe(400);
@@ -254,7 +279,7 @@ describe('inventory CRUD', () => {
       serial_number: SERIAL,
       model: 'Test Model',
       daily_rate: 100,
-      deposit_amount: 500,
+      replacement_cost: 25000,
       acquired_date: tomorrow,
     });
     expect(futurePut.status).toBe(400);
@@ -270,7 +295,7 @@ describe('inventory CRUD', () => {
       model: 'Updated Model',
       brand: 'Test Brand',
       daily_rate: 150,
-      deposit_amount: 500,
+      replacement_cost: 25000,
       availability: 'Available', // must be ignored -- state unchanged by PUT
     });
     expect(res.status).toBe(200);
@@ -283,7 +308,7 @@ describe('inventory CRUD', () => {
       serial_number: `${SERIAL}-notfound`,
       model: 'X',
       daily_rate: 1,
-      deposit_amount: 1,
+      replacement_cost: 25000,
     });
     expect(notFound.status).toBe(404);
   });

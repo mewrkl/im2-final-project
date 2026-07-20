@@ -46,12 +46,23 @@ export const OUTSTANDING_DEPOSIT_EXISTS = `EXISTS (
 export const PENDING_PENALTY_EXISTS = `EXISTS (
   SELECT 1 FROM Late_Penalties slp WHERE slp.rental_id = r.rental_id AND slp.status = 'Pending')`;
 
-// The three "needs attention" classes. Overdue is OVERDUE_CONDITION above.
+// The "needs attention" classes. Overdue is OVERDUE_CONDITION above.
 //
-// These are mutually exclusive by construction: PENALTY_PENDING requires a
-// Held deposit and BALANCE_OWED requires a resolved one, and OVERDUE_CONDITION
-// requires a rental status the other two exclude. So their counts may be
-// summed — which is exactly what the dashboard's attention total does.
+// UNSETTLED (a Returned rental whose deposit is still Held) and BALANCE_OWED
+// (a Returned rental whose deposit resolved with an Outstanding shortfall) are
+// mutually exclusive: a Held deposit's uncovered_status is NULL, so Held and
+// Outstanding can't both hold for one row (app-enforced, see the note at
+// SETTLEMENT_STATE_COLUMN below). OVERDUE_CONDITION requires a rental status
+// the other two exclude. So their counts may be summed — which is exactly what
+// the dashboard's attention total does.
+//
+// PENALTY_PENDING is a strict SUBSET of UNSETTLED (Held AND an undecided
+// penalty). The dashboard's attention queue counts the broader UNSETTLED
+// (every still-Held deposit is work waiting to be settled); PENALTY_PENDING
+// stays exported for the Rentals page's ?settlement=penalty_pending deep-link
+// drill-in only.
+export const UNSETTLED_CONDITION = `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS})`;
+
 export const PENALTY_PENDING_CONDITION = `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS} AND ${PENDING_PENALTY_EXISTS})`;
 
 export const BALANCE_OWED_CONDITION = `(${CLOSED_RENTAL_CONDITION} AND ${OUTSTANDING_DEPOSIT_EXISTS})`;
@@ -86,6 +97,7 @@ export default {
   HELD_DEPOSIT_EXISTS,
   OUTSTANDING_DEPOSIT_EXISTS,
   PENDING_PENALTY_EXISTS,
+  UNSETTLED_CONDITION,
   PENALTY_PENDING_CONDITION,
   BALANCE_OWED_CONDITION,
   SETTLEMENT_STATE_COLUMN,

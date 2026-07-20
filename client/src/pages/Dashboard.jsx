@@ -18,10 +18,10 @@ import { COL } from '../lib/tableWidths.js';
 
 // "Recent rentals" — the 5 most recently rented-out rentals, newest first,
 // one row per rental with a derived `status` (server's listRecentRentals:
-// Due today, Active, Unsettled, Completed, or Cancelled). Excludes
-// every rental Needs-attention claims instead (Overdue, Penalty pending,
-// Balance owed) — a rental never appears in both tables. `rental_date` is
-// the checkout date, not the return date.
+// Due today, Active, Completed, or Cancelled). Excludes every rental
+// Needs-attention claims instead (Overdue, Unsettled, Balance owed) — a rental
+// never appears in both tables. `rental_date` is the checkout date, not the
+// return date.
 //
 // Four columns, matching Needs attention: the two tables share a row of equal
 // halves, and a fifth track (44rem of fixed+floor width against ~35rem of
@@ -45,11 +45,11 @@ const RECENT_COLUMNS = [
 ];
 
 // "Needs attention" — the three alarm classes merged, worst-first (server's
-// listAttention: Overdue by days_overdue, then Penalty pending by return
-// date, then Balance owed by amount).
+// listAttention: Overdue by days_overdue, then Unsettled by return date, then
+// Balance owed by amount).
 //
 // The server's `amount` is polysemous — the held deposit on Overdue and
-// Penalty-pending rows, the uncovered balance on Balance-owed ones — so the
+// Unsettled rows, the uncovered balance on Balance-owed ones — so the
 // column showed two different quantities under one "Amount" header. It now
 // renders ONLY on the Balance-owed arm, where the number is money the
 // customer still owes; on the other two the actionable figure is the day
@@ -93,7 +93,7 @@ const ATTENTION_COLUMNS = [
 // matches the length of the list that opens.
 const ATTENTION_CLASSES = [
   { key: 'overdue', label: 'overdue', to: '/rentals?status=Overdue' },
-  { key: 'penalty_pending', label: 'penalty pending', to: '/rentals?settlement=penalty_pending' },
+  { key: 'unsettled', label: 'unsettled', to: '/rentals?settlement=unsettled' },
   { key: 'balance_owed', label: 'balance owed', to: '/rentals?settlement=balance_owed' },
 ];
 
@@ -346,7 +346,7 @@ export default function Dashboard() {
                   // with the breakdown links on its right, and a longer line
                   // squeezes them into a second row that pushes this table
                   // out of alignment with Recent rentals beside it.
-                  caption="Overdue returns, penalties, and unpaid balances."
+                  caption="Overdue returns, unsettled deposits, and unpaid balances."
                   // The per-class links take the top-right slot (where the
                   // sibling table's View-all sits). AttentionBreakdown renders
                   // null when every arm is 0, leaving the slot empty.

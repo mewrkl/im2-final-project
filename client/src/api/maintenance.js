@@ -27,3 +27,7 @@ export function createMaintenance(body) {
 export function updateMaintenanceStatus(id, body) {
   return apiFetch(`/maintenance/${id}/status`, { method: 'PATCH', body });
 }
+
+export function updateMaintenanceEstimate(id, body) {
+  return apiFetch(`/maintenance/${id}`, { method: 'PATCH', body });
+}

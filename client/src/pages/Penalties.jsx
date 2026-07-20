@@ -104,10 +104,13 @@ export default function Penalties() {
   const showAll = filter === '';
 
   // ---- "All" grouped sections ----------------------------------------------
+  // Every section is a 5-row preview that drills into its own filter via
+  // "View all →", Pending included — so the queue reads the same as the
+  // Resolved/Waived previews instead of dumping its whole list inline.
   const pendingSection = useSectionList(
-    () => listPenalties({ status: 'Pending', page: 1, pageSize: 100 }),
+    () => listPenalties({ status: 'Pending', page: 1, pageSize: 5 }),
     [refreshKey],
-    { pageSize: 100, enabled: showAll }
+    { pageSize: 5, enabled: showAll }
   );
   const resolvedPreview = useSectionList(
     () => listPenalties({ status: 'Resolved', page: 1, pageSize: 5 }),
@@ -168,7 +171,7 @@ export default function Penalties() {
             tone={toneOf('Pending')}
             summary={SECTION_SUMMARY.Pending}
             count={pendingSection.loading ? undefined : pendingSection.total}
-            onViewAll={pendingSection.total > pendingSection.rows.length ? () => setFilter('Pending') : undefined}
+            onViewAll={pendingSection.total > 0 ? () => setFilter('Pending') : undefined}
             loading={pendingSection.loading}
             error={pendingSection.error}
             columns={columns}

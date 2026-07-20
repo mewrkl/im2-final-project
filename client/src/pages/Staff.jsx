@@ -244,7 +244,7 @@ export default function Staff() {
       truncate: false,
       render: (row) =>
         isOwnRow(row) ? (
-          <span className="text-xs text-gray-400">You can't change your own access</span>
+          <span className="text-xs text-gray-400">Your account</span>
         ) : (
           <Button
             variant={row.is_active ? 'secondary' : 'primary'}
@@ -335,7 +335,7 @@ export default function Staff() {
           </button>
 
           {inactiveOpen && (
-            <div className="flex flex-col gap-3 pl-4">
+            <div className="flex flex-col gap-3">
               {inactiveStaff.error && (
                 <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
                   {inactiveStaff.error}

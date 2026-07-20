@@ -22,4 +22,17 @@ export function stageCaption(stage) {
   return STAGE_CAPTIONS[stage] ?? '';
 }
 
+// Captions for the two statuses a log may be OPENED at (the
+// maintenanceCreateStatuses whitelist). Deliberately not the same as
+// STAGE_CAPTIONS above: at create time the choice carries a consequence the
+// tracker can't take back. Moves are forward-only (ADR-0024), so opening a log
+// straight at 'In Progress' permanently skips Diagnosing and Awaiting Parts —
+// they render as "skipped", never done. This spells that out where the choice
+// is made, not after the fact.
+export const CREATE_STATUS_CAPTIONS = {
+  Scheduled: 'Booked in. Work starts at the first stage.',
+  'In Progress':
+    'Repair is already underway — the Diagnosing and Awaiting Parts stages will be marked skipped.',
+};
+
 export default STAGE_CAPTIONS;

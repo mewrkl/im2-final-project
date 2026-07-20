@@ -196,7 +196,7 @@ describe('Deposits page — grouped "All" view', () => {
     expect(screen.queryByText('Mark Villanueva')).not.toBeInTheDocument();
   });
 
-  it('renders Held in full plus a preview for each terminal status, with no single table on screen', async () => {
+  it('renders a 5-row preview for Held and each terminal status, with no single table on screen', async () => {
     const { container } = renderPage();
 
     const heldSection = await openSection(userEvent.setup(), 'Held');
@@ -208,7 +208,9 @@ describe('Deposits page — grouped "All" view', () => {
     expect(within(forfeitedSection).getByText('Rico Alonzo')).toBeInTheDocument();
 
     expect(screen.queryByText('No deposits are currently Held.')).not.toBeInTheDocument();
-    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held', page: 1, pageSize: 100 }));
+    // Held previews at the same 5-row size as the terminal sections — it no
+    // longer fetches a 100-row queue that dumped its whole list inline.
+    expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Held', page: 1, pageSize: 5 }));
     expect(depositsApi.listDeposits).toHaveBeenCalledWith(expect.objectContaining({ status: 'Forfeited', page: 1, pageSize: 5 }));
     void container;
   });
@@ -223,13 +225,19 @@ describe('Deposits page — grouped "All" view', () => {
     expect(within(partialSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
   });
 
-  it('the Held section has no "View all" link when its queue isn\'t truncated (1 row of 1 total)', async () => {
+  it('the Held section shows "View all" like the terminal previews, and clicking it drops to the paginated Held table', async () => {
     const user = userEvent.setup();
     renderPage();
     await within(sectionToggle('Held')).findByText('1');
 
     const heldSection = await openSection(user, 'Held');
-    expect(within(heldSection).queryByRole('button', { name: 'View all →' })).not.toBeInTheDocument();
+    // Consistent with the terminal previews: any non-empty section offers
+    // "View all", so Held no longer dumps its whole list inline.
+    await user.click(within(heldSection).getByRole('button', { name: 'View all →' }));
+
+    expect(await screen.findByRole('heading', { name: 'Held', level: 2 })).toBeInTheDocument();
+    expect(sectionToggle('Full Refund')).toBeUndefined();
+    expect(screen.getByTestId('location')).toHaveTextContent('/deposits?status=Held');
   });
 
   it('a non-empty terminal preview (Forfeited, 2 rows) shows "View all", and clicking it drops to the single paginated Forfeited table', async () => {

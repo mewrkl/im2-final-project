@@ -312,7 +312,11 @@ export default function Receipt() {
                               <span className="text-gray-900">{formatMoney(assessment.charge_to_customer)}</span>
                             </div>
                             <p className="text-xs text-gray-500">{assessment.description}</p>
-                            <p className="text-xs text-gray-400">Repair cost: {formatMoney(assessment.repair_cost)}</p>
+                            {/* Repair cost is no longer collected at damage time; only older
+                                assessments that carry a figure still print it. */}
+                            {Number(assessment.repair_cost) > 0 && (
+                              <p className="text-xs text-gray-400">Repair cost: {formatMoney(assessment.repair_cost)}</p>
+                            )}
                           </li>
                         ));
                       })}

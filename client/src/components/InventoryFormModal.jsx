@@ -110,13 +110,12 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       errors.daily_rate = 'Enter a non-negative amount.';
     }
 
-    // Optional — an unset replacement cost defaults to 0.00 server-side
-    // (not yet priced), but a value staff DID type must still be sane.
-    if (form.replacement_cost.trim() !== '') {
-      const replacement = Number(form.replacement_cost);
-      if (Number.isNaN(replacement) || replacement < 0) {
-        errors.replacement_cost = 'Enter a non-negative amount.';
-      }
+    // Required and strictly positive (ADR-0035): it anchors the derived deposit
+    // and the loss/damage charges, so a unit with no replacement cost would
+    // rent with no deposit and no liability coverage.
+    const replacement = Number(form.replacement_cost);
+    if (form.replacement_cost.trim() === '' || Number.isNaN(replacement) || replacement <= 0) {
+      errors.replacement_cost = 'Enter an amount greater than 0.';
     }
 
     // A unit can't be acquired in the future — mirrors the server-side
@@ -140,7 +139,7 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       model: form.model.trim(),
       brand: form.brand.trim(),
       daily_rate: Number(form.daily_rate),
-      replacement_cost: form.replacement_cost.trim() === '' ? 0 : Number(form.replacement_cost),
+      replacement_cost: Number(form.replacement_cost),
       condition_notes: form.condition_notes.trim(),
       acquired_date: form.acquired_date || '',
     };
@@ -236,10 +235,10 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
               disabled={submitting}
             />
           </Field>
-          <Field label="Replacement cost" error={fieldErrors.replacement_cost}>
+          <Field label="Replacement cost" required error={fieldErrors.replacement_cost}>
             <TextInput
               type="number"
-              min="0"
+              min="0.01"
               step="0.01"
               placeholder="0.00"
               value={form.replacement_cost}

@@ -114,7 +114,7 @@ describe('Staff page', () => {
     renderStaff();
     await screen.findByText('Maria Santos');
 
-    expect(screen.getByText("You can't change your own access")).toBeInTheDocument();
+    expect(screen.getByText('Your account')).toBeInTheDocument();
     // Other rows still expose a toggle action.
     expect(screen.getAllByRole('button', { name: /Deactivate|Reactivate/ }).length).toBeGreaterThan(0);
   });

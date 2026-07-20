@@ -36,22 +36,23 @@ export async function countOutstandingUncovered(executor) {
   return rows[0].count;
 }
 
-// The three "Needs attention" membership predicates come from
-// db/rentalPredicates.js, NOT from local copies. The dashboard now publishes
-// a per-class breakdown whose counts link straight into the matching
+// The "Needs attention" membership predicates come from
+// db/rentalPredicates.js, NOT from local copies. The dashboard publishes a
+// per-class breakdown whose counts link straight into the matching
 // ?settlement= / ?status= filter on the Rentals page, so a locally-spelled
 // predicate here would let "2 balance owed" open a list of 1. Membership is
 // shared; only the per-arm projections below (which need `d.amount` from the
 // enclosing join) stay local.
 //
-// This narrowed the penalty-pending and balance-owed arms from "any rental
-// with such a deposit" to "a Returned rental with such a deposit". No
-// Cancelled rental has a deposit row, and `uncovered_status` is only written
-// by a resolve that is blocked while a rental is Active — so the rows
-// selected are identical, and the definitions can no longer drift.
+// The middle arm counts UNSETTLED_CONDITION — every Returned rental whose
+// deposit is still Held, i.e. money not yet settled — the same predicate the
+// Rentals page's ?settlement=unsettled filter uses. (Penalty-pending is a
+// subset of this; it keeps its own ?settlement=penalty_pending drill-in but no
+// longer defines a dashboard arm of its own.) The unsettled and balance-owed
+// arms are disjoint (Held vs Outstanding), so the total stays a plain sum.
 import {
   OVERDUE_CONDITION,
-  PENALTY_PENDING_CONDITION,
+  UNSETTLED_CONDITION,
   BALANCE_OWED_CONDITION,
 } from './rentalPredicates.js';
 
@@ -68,15 +69,20 @@ const DUE_TODAY_CONDITION = "r.status = 'Active' AND r.expected_return_date = CU
 /**
  * "Recent rentals": the most recently rented-out rentals, newest first,
  * EXCLUDING every rental that belongs in `listAttention` instead (Overdue,
- * Penalty pending, Balance owed) — a rental never appears in both tables.
+ * Unsettled, Balance owed) — a rental never appears in both tables.
  * One row per rental with a derived `status`:
  *
  *   'Due today'          — Active, expected_return_date = CURDATE()
  *   'Active'             — Active, expected_return_date in the future
- *   'Unsettled'          — Returned/Cancelled, deposit still Held (and, by
- *                          the exclusion above, no pending penalty) — the same
- *                          word the Rentals/Deposits pages badge for a closed
- *                          rental whose deposit is still Held (ADR-0033).
+ *   'Unsettled'          — Returned/Cancelled, deposit still Held. Defensive
+ *                          only now: the UNSETTLED exclusion below already
+ *                          removes every Returned+Held rental (they're an
+ *                          attention row), so this can fire solely for the
+ *                          Cancelled+Held case, which does not occur today (no
+ *                          Cancelled rental carries a deposit row). Kept so a
+ *                          stray such row still badges the same word the
+ *                          Rentals/Deposits pages use (ADR-0033) rather than
+ *                          falling through to a blank status.
  *   'Completed'          — Returned, deposit resolved (not Held) and not
  *                          Outstanding (excluded above) — the same settled
  *                          state the Rentals/Deposits pages badge 'Completed'.
@@ -106,7 +112,7 @@ export async function listRecentRentals(executor, { limit } = {}) {
        LEFT JOIN Deposits d ON d.rental_id = r.rental_id
       WHERE r.status IN ('Active', 'Returned', 'Cancelled')
         AND NOT ${BALANCE_OWED_CONDITION}
-        AND NOT ${PENALTY_PENDING_CONDITION}
+        AND NOT ${UNSETTLED_CONDITION}
       ORDER BY r.rental_date DESC, r.rental_id DESC
       LIMIT ?`,
     [limit]
@@ -122,10 +128,10 @@ export async function listRecentRentals(executor, { limit } = {}) {
  *   0 — Overdue: worst (most days overdue) first. amount = the held deposit
  *       (MAX(d.amount) under a defensive LEFT JOIN + GROUP BY, so a rental
  *       can never fan out even if `uq_deposit_rental` ever changed).
- *   1 — Penalty pending: a Held deposit on a Returned rental with an
- *       undecided Late_Penalties row (PENALTY_PENDING_CONDITION).
+ *   1 — Unsettled: a Returned rental whose deposit is still Held
+ *       (UNSETTLED_CONDITION) — money not yet settled, penalty-pending or not.
  *       amount = the held deposit; sorts by the rental's actual return date,
- *       soonest first (the longer a decision has waited, the more urgent).
+ *       soonest first (the longer it has waited, the more urgent).
  *   2 — Balance owed: a resolved deposit with a shortfall still Outstanding
  *       (BALANCE_OWED_CONDITION). amount = the uncovered balance, biggest
  *       first.
@@ -136,9 +142,9 @@ export async function listRecentRentals(executor, { limit } = {}) {
  * join — projection stays local, membership is shared.
  *
  * `rental_id ASC` is the final tiebreak in every class. A rental can only
- * ever land in one arm (Overdue is its own status; the penalty-pending and
- * balance-owed arms are mutually exclusive resolution outcomes of a closed
- * rental's single Deposits row), so no row is ever double-counted.
+ * ever land in one arm (Overdue is its own status; the unsettled and
+ * balance-owed arms are mutually exclusive states of a closed rental's single
+ * Deposits row — Held vs Outstanding), so no row is ever double-counted.
  */
 export async function listAttention(executor, { limit } = {}) {
   const [rows] = await executor.query(
@@ -158,14 +164,14 @@ export async function listAttention(executor, { limit } = {}) {
          UNION ALL
          SELECT 1 AS sort_class, r.rental_id,
                 CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-                'Penalty pending' AS status,
+                'Unsettled' AS status,
                 d.amount AS amount,
                 NULL AS days_overdue,
                 DATE(r.actual_return_date) AS sort_return_date
            FROM Deposits d
            JOIN Rentals r ON r.rental_id = d.rental_id
            JOIN Customers c ON c.customer_id = r.customer_id
-          WHERE ${PENALTY_PENDING_CONDITION}
+          WHERE ${UNSETTLED_CONDITION}
          UNION ALL
          SELECT 2 AS sort_class, d.rental_id,
                 CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
@@ -194,8 +200,8 @@ export async function listAttention(executor, { limit } = {}) {
  * count per arm, plus their sum.
  *
  * Per-arm and not just the total because the card publishes the breakdown as
- * three links ("4 overdue · 1 penalty pending · 2 balance owed"), each opening
- * the matching Rentals filter. Every count is a COUNT(*) FROM Rentals over the
+ * three links ("4 overdue · 1 unsettled · 2 balance owed"), each opening the
+ * matching Rentals filter. Every count is a COUNT(*) FROM Rentals over the
  * SAME shared predicate that filter uses, so a link can never open a list of a
  * different size than the number that was clicked.
  *
@@ -206,15 +212,15 @@ export async function countAttention(executor) {
   const [rows] = await executor.query(
     `SELECT
        (SELECT COUNT(*) FROM Rentals r WHERE ${OVERDUE_CONDITION}) AS overdue,
-       (SELECT COUNT(*) FROM Rentals r WHERE ${PENALTY_PENDING_CONDITION}) AS penalty_pending,
+       (SELECT COUNT(*) FROM Rentals r WHERE ${UNSETTLED_CONDITION}) AS unsettled,
        (SELECT COUNT(*) FROM Rentals r WHERE ${BALANCE_OWED_CONDITION}) AS balance_owed`
   );
-  const { overdue, penalty_pending, balance_owed } = rows[0];
+  const { overdue, unsettled, balance_owed } = rows[0];
   return {
     overdue,
-    penalty_pending,
+    unsettled,
     balance_owed,
-    total: overdue + penalty_pending + balance_owed,
+    total: overdue + unsettled + balance_owed,
   };
 }
 

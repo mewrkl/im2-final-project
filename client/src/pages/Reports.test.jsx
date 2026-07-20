@@ -226,9 +226,11 @@ describe('Reports page', () => {
   it('renders all 4 tabs and defaults to Rental History', async () => {
     renderPage();
     await screen.findAllByText('Doe, Jane');
-    ['Rental History', 'Equipment Performance', 'Recovery', 'Revenue'].forEach((label) => {
+    ['Rental History', 'Equipment Performance', 'Penalties', 'Revenue'].forEach((label) => {
       expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     });
+    // Deposits folded into Rental History — no standalone Deposits tab.
+    expect(screen.queryByRole('tab', { name: 'Deposits' })).not.toBeInTheDocument();
     expect(reportsApi.rentalHistory).toHaveBeenCalled();
   });
 
@@ -251,7 +253,7 @@ describe('Reports page', () => {
     await waitFor(() => expect(reportsApi.equipmentPerformance).toHaveBeenCalled());
     expect(screen.queryByLabelText('Customer')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
+    await user.click(screen.getByRole('tab', { name: 'Penalties' }));
     await waitFor(() => expect(reportsApi.recovery).toHaveBeenCalled());
 
     await user.click(screen.getByRole('tab', { name: 'Revenue' }));
@@ -277,6 +279,31 @@ describe('Reports page', () => {
         expect.objectContaining({ customer: '5', category: '2', unit: '9' }),
       ),
     );
+  });
+
+  it('the deposit-status filter reaches the rental-history api after Apply, and is Rental-History-only', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findAllByText('Doe, Jane');
+    reportsApi.rentalHistory.mockClear();
+
+    // Deposits fold into this tab as a status filter (Held / Forfeited / …).
+    await user.selectOptions(screen.getByLabelText('Deposit'), 'Forfeited');
+    expect(reportsApi.rentalHistory).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() =>
+      expect(reportsApi.rentalHistory).toHaveBeenCalledWith(expect.objectContaining({ deposit: 'Forfeited' })),
+    );
+
+    // The filter is specific to rental history, like Customer/Category/Unit.
+    await user.click(screen.getByRole('tab', { name: 'Penalties' }));
+    expect(screen.queryByLabelText('Deposit')).not.toBeInTheDocument();
+  });
+
+  it('restores a deposit-status filter from the URL', async () => {
+    renderPage(['/reports?tab=rental-history&start=2026-01-01&end=2026-02-01&deposit=Held']);
+    await waitFor(() => expect(reportsApi.rentalHistory).toHaveBeenCalledWith(expect.objectContaining({ deposit: 'Held' })));
   });
 
   it('start > end disables Apply, shows an inline message, and fires no fetch', async () => {
@@ -447,21 +474,20 @@ describe('Reports page', () => {
     expect(pdfLib.downloadReportPdf.mock.calls[0][0].sections[0].rows).toHaveLength(25);
   });
 
-  it('a merged tab contributes every table it shows, chart rollup included', async () => {
+  it('the Penalties tab PDF carries the derived rollup and the detail, on its own date basis', async () => {
     const user = userEvent.setup();
-    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
-    await screen.findByText('Full Refund');
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
 
     await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
     await waitFor(() => expect(pdfLib.downloadReportPdf).toHaveBeenCalled());
 
     const { sections, masthead } = pdfLib.downloadReportPdf.mock.calls[0][0];
-    expect(sections.map((s) => s.title)).toEqual(['Deposits', 'Penalties by status & resolution', 'Penalty detail']);
+    expect(sections.map((s) => s.title)).toEqual(['Penalties by status & resolution', 'Penalty detail']);
     // The rollup section is the derived one — three detail rows in two groups.
-    expect(sections[1].rows).toHaveLength(2);
-    expect(sections[2].rows).toHaveLength(3);
-    // One date range over two date columns has to be stated on paper too.
-    expect(masthead.scopeSummary).toMatch(/Deposits by rental date/);
+    expect(sections[0].rows).toHaveLength(2);
+    expect(sections[1].rows).toHaveLength(3);
+    expect(masthead.scopeSummary).toMatch(/Penalties by date assessed/);
   });
 
   it('start and end date inputs carry a max of today, so a future range cannot be picked', async () => {
@@ -493,8 +519,9 @@ describe('legacy tab keys from the six-tab layout', () => {
   it.each([
     ['utilization', 'Equipment Performance'],
     ['maintenance', 'Equipment Performance'],
-    ['deposits', 'Recovery'],
-    ['penalties', 'Recovery'],
+    // Deposits folded into Rental History; the old combined 'recovery' bookmark
+    // keeps its surviving half, Penalties.
+    ['recovery', 'Penalties'],
   ])('?tab=%s opens %s, not the default tab', async (legacyKey, expectedTab) => {
     renderPage([`/reports?tab=${legacyKey}&start=2026-01-01&end=2026-02-01`]);
     await waitFor(() => expect(screen.getByRole('tab', { name: expectedTab })).toHaveAttribute('aria-selected', 'true'));
@@ -537,10 +564,12 @@ describe('Equipment Performance (merged utilization + maintenance)', () => {
     await screen.findByText('NK-Z6M3-003');
 
     // The two measures are windowed on different columns; a reader comparing
-    // them is entitled to know that without reading the SQL.
-    expect(screen.getByText(/Revenue \(rented in range\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Upkeep \(completed in range\)/)).toBeInTheDocument();
-    expect(screen.getByText(/repairs completed in it/i)).toBeInTheDocument();
+    // them is entitled to know that without reading the SQL. Headers stay short
+    // ('Revenue' / 'Maintenance'); the note under the table carries the basis in
+    // full and spells out how Net is derived.
+    const note = screen.getByText(/rentals that started in the selected date range/i);
+    expect(note).toHaveTextContent(/maintenance counts repairs completed in it/i);
+    expect(note).toHaveTextContent(/Net = Revenue − Maintenance/i);
   });
 
   it('the print-only chart fallback carries a column per series, not just the first', async () => {
@@ -550,15 +579,39 @@ describe('Equipment Performance (merged utilization + maintenance)', () => {
     // Ctrl+P never runs the page's own print handler and the chart itself is
     // print:hidden, so this table IS the printed record of the chart. A
     // one-column fallback behind a two-series chart prints a report that
-    // silently omits every upkeep figure.
-    const fallbackHeader = screen.getByRole('columnheader', { name: 'Upkeep' });
-    const table = fallbackHeader.closest('table');
-    expect(table.className).toContain('print:table');
+    // silently omits every maintenance figure. The 'Revenue'/'Maintenance'
+    // headers now match the per-unit table too, so anchor on the print-only
+    // table by its class rather than an unscoped header lookup.
+    const table = screen.getAllByRole('table').find((t) => t.className.includes('print:table'));
+    expect(table).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Maintenance' })).toBeInTheDocument();
     expect(within(table).getByRole('columnheader', { name: 'Revenue' })).toBeInTheDocument();
+  });
+
+  it('the Category filter narrows the unit table to one category after Apply', async () => {
+    categoriesApi.listCategories.mockResolvedValue([
+      { category_id: 2, name: 'Cameras' },
+      { category_id: 3, name: 'Lenses' },
+    ]);
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=equipment&start=2026-01-01&end=2026-02-01']);
+
+    // Both units are listed before filtering (Cameras + Lenses).
+    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+    expect(screen.getByText('ZERO-001')).toBeInTheDocument();
+
+    // Wait for the category options to load, then pick Cameras and apply.
+    await screen.findByRole('option', { name: 'Cameras' });
+    await user.selectOptions(screen.getByLabelText('Category'), '2');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+    // Only the Cameras unit survives; the Lenses unit (ZERO-001) is filtered out.
+    await waitFor(() => expect(screen.queryByText('ZERO-001')).not.toBeInTheDocument());
+    expect(screen.getByText('NK-Z6M3-003')).toBeInTheDocument();
   });
 });
 
-describe('Recovery (deposits + penalties, rollup derived client-side)', () => {
+describe('Penalties tab (deposits folded into Rental History)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
@@ -571,18 +624,19 @@ describe('Recovery (deposits + penalties, rollup derived client-side)', () => {
     settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
   });
 
-  it('shows both sections with their own date basis stated', async () => {
-    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
-    await screen.findByText('Full Refund');
+  it('the Penalties tab shows only the penalties section, on its own date basis', async () => {
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
 
-    // One date picker, two different date columns underneath.
-    expect(screen.getByText(/Deposits on rentals that started in this range/i)).toBeInTheDocument();
     expect(screen.getByText(/Late penalties assessed in this range/i)).toBeInTheDocument();
+    // The deposit rollup no longer lives here (nor anywhere in Reports).
+    expect(screen.queryByText(/Deposits on rentals that started in this range/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Full Refund')).not.toBeInTheDocument();
   });
 
   it('derives the by-status-and-method rollup from the detail rows', async () => {
-    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
-    await screen.findByText('Full Refund');
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
 
     // Two Pending/NULL penalties of 200 each collapse into one rollup row of
     // count 2 / 400.00; the single Resolved one stays at 1 / 100.00. The
@@ -599,8 +653,8 @@ describe('Recovery (deposits + penalties, rollup derived client-side)', () => {
   });
 
   it('totals the penalty tiles off the detail rows', async () => {
-    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
-    await screen.findByText('Full Refund');
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
 
     expect(screen.getByText('Total penalties')).toBeInTheDocument();
     // 200 + 200 + 100 across the three detail rows.
@@ -608,11 +662,30 @@ describe('Recovery (deposits + penalties, rollup derived client-side)', () => {
   });
 
   it('keeps the per-penalty detail table — the list page has no date filter or export', async () => {
-    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
-    await screen.findByText('Full Refund');
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
 
     expect(screen.getByText('Detail')).toBeInTheDocument();
     expect(screen.getByText('#1')).toBeInTheDocument();
+    expect(screen.getByText('Poe, Pat')).toBeInTheDocument();
+  });
+
+  it('the Penalty status filter narrows the detail rows to one status after Apply', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=penalties&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Poe, Pat');
+
+    // All three penalties present before filtering (two Pending, one Resolved).
+    expect(screen.getByText('Doe, Jane')).toBeInTheDocument();
+    expect(screen.getByText('Roe, Ray')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Penalty status'), 'Resolved');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+    // Only the single Resolved penalty (Poe, Pat) remains; the two Pending
+    // rows drop, and the tiles/rollup — derived from the same detail — follow.
+    await waitFor(() => expect(screen.queryByText('Doe, Jane')).not.toBeInTheDocument());
+    expect(screen.queryByText('Roe, Ray')).not.toBeInTheDocument();
     expect(screen.getByText('Poe, Pat')).toBeInTheDocument();
   });
 });
@@ -641,6 +714,17 @@ describe('Revenue granularity', () => {
     expect(await screen.findByText('1,400.00')).toBeInTheDocument();
     expect(screen.getByText('2,600.00')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Revenue' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('sums the periods-with-data into a Total row beneath the table', async () => {
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-03']);
+    await screen.findByText('1,400.00');
+
+    // 1,400 + 2,600 across the two returned periods; the chart's zero-filled
+    // buckets add nothing. Rendered with formatMoney (₱, one text node), unlike
+    // the MoneyCell rows above it.
+    expect(screen.getByText('Total')).toBeInTheDocument();
+    expect(screen.getByText('₱4,000.00')).toBeInTheDocument();
   });
 
   it('the granularity select is applied behind Apply, like every other filter', async () => {
@@ -727,12 +811,12 @@ describe('Revenue granularity', () => {
     const user = userEvent.setup();
     renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30&granularity=month']);
     await screen.findByText('1,400.00');
-    expect(screen.getByText(/first and last bars cover only the part/i)).toBeInTheDocument();
+    expect(screen.getByText(/first and last periods cover only the part/i)).toBeInTheDocument();
 
     // A day bucket is never partial, so the caveat would be noise.
     await user.selectOptions(screen.getByLabelText('Group by'), 'day');
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(screen.queryByText(/first and last bars cover only the part/i)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/first and last periods cover only the part/i)).not.toBeInTheDocument());
   });
 
   it('the CSV header follows the granularity on screen', async () => {
@@ -887,13 +971,13 @@ describe('Reports pagination', () => {
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
     expect(isOffPage('UNIT-011')).toBe(true);
 
-    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
+    await user.click(screen.getByRole('tab', { name: 'Penalties' }));
     await screen.findByText('#1');
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Revenue' }));
     // "Jun 1, 2026" etc. appear twice — once in the chart's print-fallback
-    // table (CategoryBarChart, zero-filled full range, plain <td> text) and
+    // table (CategoryChart, zero-filled full range, plain <td> text) and
     // once in the real periods-with-data PaginatedTable below it, whose cells
     // are wrapped in Table's truncating <div title="…">. Scope to that one.
     await waitFor(() => expect(screen.getAllByText('Jun 1, 2026').length).toBeGreaterThan(0));
@@ -907,12 +991,12 @@ describe('Reports pagination', () => {
     renderPage();
     await screen.findByText('#1');
 
-    // Recovery shows two bounded rollups (deposits by status, penalties by
-    // status+method) above the unbounded penalty detail. Only the detail
-    // pages — several controls on one screen could not all persist, since the
-    // remembered size is a single app-wide key.
-    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
-    await screen.findByText('Full Refund');
+    // The Penalties tab shows a bounded rollup (by status+method) above the
+    // unbounded penalty detail. Only the detail pages — several controls on one
+    // screen could not all persist, since the remembered size is a single
+    // app-wide key.
+    await user.click(screen.getByRole('tab', { name: 'Penalties' }));
+    await screen.findByText('#1');
     expect(screen.getAllByLabelText('Rows per page')).toHaveLength(1);
   });
 

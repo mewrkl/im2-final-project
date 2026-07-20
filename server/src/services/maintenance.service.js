@@ -273,4 +273,41 @@ export async function advanceStage(sessionUser, id, body = {}) {
   }
 }
 
-export default { list, summary, getById, create, advanceStage };
+/**
+ * PATCH /:id — revise the estimate on an open log. This is a plain overwrite,
+ * not a stage move: no event is recorded (Maintenance_Events models pipeline
+ * transitions per ADR-0025, not field edits), and no timestamp changes. Only
+ * open (non-terminal) logs may be revised — once a log is Completed or
+ * Cancelled, `actual_cost` is the operative figure and the estimate is
+ * history, not a forecast still in motion.
+ */
+export async function reviseEstimate(id, body = {}) {
+  const estimatedCost = optionalMoney(body.estimated_cost, 'estimated_cost');
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const existing = await maintenanceDb.lockLogById(conn, id);
+    if (!existing) {
+      throw new AppError(404, 'Maintenance log not found');
+    }
+    if (!isOpen(existing.status)) {
+      throw new AppError(409, `Cannot revise the estimate on a ${existing.status} log — it is closed`);
+    }
+
+    await maintenanceDb.updateEstimatedCost(conn, id, estimatedCost);
+
+    const row = await maintenanceDb.getLogById(conn, id);
+    const events = await maintenanceEventsDb.listEvents(conn, id);
+    await conn.commit();
+    return { ...row, events };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export default { list, summary, getById, create, advanceStage, reviseEstimate };

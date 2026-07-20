@@ -74,7 +74,8 @@ beforeAll(async () => {
   // deposit deliberately left alone afterwards. No special setup is needed to
   // reach this state: returnRental never touches the Deposits row, so every
   // return lands here, and resolving is a separate call this fixture simply
-  // never makes. Recent rentals: status "Unsettled".
+  // never makes. Needs attention: status "Unsettled" (a still-Held deposit is
+  // now an attention row, penalty-pending or not).
   const awaitingRes = await agent.post('/api/rentals').send({
     customer_id: 1,
     items: [{ inventory_id: UNIT_IDS.awaiting }],
@@ -145,7 +146,8 @@ beforeAll(async () => {
   // transaction, landing a fresh 'Pending' Late_Penalties row — the server
   // never lets a return decide its own penalty, so this fixture reaches
   // 'Penalty pending' the same way production traffic would, with no direct
-  // Late_Penalties UPDATE. Needs attention: 'Penalty pending'.
+  // Late_Penalties UPDATE. Needs attention: 'Unsettled' (its Held deposit puts
+  // it in the broadened arm; penalty-pending is a subset of unsettled).
   const penaltyPendingRes = await agent.post('/api/rentals').send({
     customer_id: 1,
     items: [{ inventory_id: UNIT_IDS.penaltyPending }],
@@ -223,11 +225,11 @@ describe('GET /api/dashboard', () => {
 
     const { by_class: byClass, total } = res.body.attention;
     expect(typeof byClass.overdue).toBe('number');
-    expect(typeof byClass.penalty_pending).toBe('number');
+    expect(typeof byClass.unsettled).toBe('number');
     expect(typeof byClass.balance_owed).toBe('number');
     // The arms are mutually exclusive, so this is a plain sum — a regression
     // that let them overlap would break it.
-    expect(byClass.overdue + byClass.penalty_pending + byClass.balance_owed).toBe(total);
+    expect(byClass.overdue + byClass.unsettled + byClass.balance_owed).toBe(total);
   });
 
   // THE drift regression. The card renders each by_class count as a link into
@@ -242,7 +244,7 @@ describe('GET /api/dashboard', () => {
 
     const cases = [
       ['overdue', '/api/rentals?status=Overdue&pageSize=100'],
-      ['penalty_pending', '/api/rentals?settlement=penalty_pending&pageSize=100'],
+      ['unsettled', '/api/rentals?settlement=unsettled&pageSize=100'],
       ['balance_owed', '/api/rentals?settlement=balance_owed&pageSize=100'],
     ];
 
@@ -380,23 +382,32 @@ describe('GET /api/dashboard', () => {
     expect(res.body.revenue_3m.length).toBeLessThanOrEqual(3);
   });
 
-  it('recent includes the returned-but-unsettled fixture as "Unsettled"', async () => {
-    // Direct db call, big limit — same crowding rationale as the recent/
-    // attention content checks above.
-    const rows = await dashboardDb.listRecentRentals(pool, { limit: 1000 });
-    const row = rows.find((r) => r.rental_id === rentalIds.awaiting);
+  it('attention reads a returned-but-Held fixture as "Unsettled", and it is excluded from recent', async () => {
+    // The awaiting fixture is Returned with its deposit still Held and no
+    // pending penalty. Broadening the middle arm to every still-Held deposit
+    // (UNSETTLED_CONDITION) means it is now an attention row, not a recent one.
+    // Direct db call, big limit — same crowding rationale as the other content
+    // checks above.
+    const attentionRows = await dashboardDb.listAttention(pool, { limit: 1000 });
+    const row = attentionRows.find((r) => r.rental_id === rentalIds.awaiting);
     expect(row).toBeTruthy();
     expect(row.status).toBe('Unsettled');
+
+    // The exclusion is the point: an Unsettled rental must never also show up
+    // in Recent rentals.
+    const recentRows = await dashboardDb.listRecentRentals(pool, { limit: 1000 });
+    expect(recentRows.find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
   });
 
-  it('attention reads the penalty-pending fixture as "Penalty pending", never "Unsettled" anywhere', async () => {
+  it('attention reads the penalty-pending fixture as "Unsettled" (penalty-pending is a subset), and excludes it from recent', async () => {
+    // A Held deposit behind a Pending penalty is still an unsettled deposit, so
+    // it lands in the same broadened middle arm labelled "Unsettled".
     const attentionRows = await dashboardDb.listAttention(pool, { limit: 1000 });
     const row = attentionRows.find((r) => r.rental_id === rentalIds.penaltyPending);
     expect(row).toBeTruthy();
-    expect(row.status).toBe('Penalty pending');
+    expect(row.status).toBe('Unsettled');
 
-    // The exclusion is the point: a Penalty-pending rental must never also
-    // show up in Recent rentals (e.g. mislabeled "Unsettled").
+    // Still never in Recent rentals.
     const recentRows = await dashboardDb.listRecentRentals(pool, { limit: 1000 });
     expect(recentRows.find((r) => r.rental_id === rentalIds.penaltyPending)).toBeFalsy();
   });
@@ -414,13 +425,6 @@ describe('GET /api/dashboard', () => {
     // show up in Recent rentals.
     const recentRows = await dashboardDb.listRecentRentals(pool, { limit: 1000 });
     expect(recentRows.find((r) => r.rental_id === rentalIds.balance)).toBeFalsy();
-  });
-
-  it('the awaiting fixture is in no attention row — a Held deposit with no pending penalty is not an alarm', async () => {
-    const res = await agent.get('/api/dashboard');
-    expect(res.status).toBe(200);
-
-    expect(res.body.attention.rows.find((r) => r.rental_id === rentalIds.awaiting)).toBeFalsy();
   });
 
   it('every recent row is Due today, Active, Unsettled, Completed, or Cancelled', async () => {
@@ -446,26 +450,26 @@ describe('GET /api/dashboard', () => {
     expect(rows.every((r) => r.status !== 'Returned')).toBe(true);
   });
 
-  it('every attention row is Overdue, Penalty pending, or Balance owed, sorted worst class first', async () => {
+  it('every attention row is Overdue, Unsettled, or Balance owed, sorted worst class first', async () => {
     const res = await agent.get('/api/dashboard');
     expect(res.status).toBe(200);
 
     const statuses = res.body.attention.rows.map((r) => r.status);
     for (const status of statuses) {
-      expect(['Overdue', 'Penalty pending', 'Balance owed']).toContain(status);
+      expect(['Overdue', 'Unsettled', 'Balance owed']).toContain(status);
     }
-    // Once a Penalty-pending row is seen, no later row may be Overdue; once a
-    // Balance-owed row is seen, no later row may be Overdue or Penalty
-    // pending (checks the "never returns to an earlier class" direction).
-    const firstPenalty = statuses.indexOf('Penalty pending');
-    const lateOverdue = firstPenalty === -1 ? -1 : statuses.slice(firstPenalty).indexOf('Overdue');
+    // Once an Unsettled row is seen, no later row may be Overdue; once a
+    // Balance-owed row is seen, no later row may be Overdue or Unsettled
+    // (checks the "never returns to an earlier class" direction).
+    const firstUnsettled = statuses.indexOf('Unsettled');
+    const lateOverdue = firstUnsettled === -1 ? -1 : statuses.slice(firstUnsettled).indexOf('Overdue');
     expect(lateOverdue).toBe(-1);
 
     const firstBalance = statuses.indexOf('Balance owed');
     const lateEarlier =
       firstBalance === -1
         ? -1
-        : statuses.slice(firstBalance).findIndex((s) => s === 'Overdue' || s === 'Penalty pending');
+        : statuses.slice(firstBalance).findIndex((s) => s === 'Overdue' || s === 'Unsettled');
     expect(lateEarlier).toBe(-1);
   });
 
@@ -488,13 +492,16 @@ describe('GET /api/dashboard', () => {
   // of clock resolution.
   it('recent sorts by rental_date DESC, rental_id DESC as the tiebreak, among same-day fixtures', async () => {
     const rows = await dashboardDb.listRecentRentals(pool, { limit: 1000 });
-    const sameDayIds = [rentalIds.dueToday, rentalIds.awaiting, rentalIds.healthyActive]
+    // Only the two still-Active same-day fixtures remain in recent — the
+    // awaiting fixture is now an Unsettled attention row (a still-Held deposit),
+    // so it's excluded here.
+    const sameDayIds = [rentalIds.dueToday, rentalIds.healthyActive]
       .map((id) => rows.findIndex((r) => r.rental_id === id))
       .filter((idx) => idx !== -1);
     // Every one of this suite's own same-day recent fixtures must be
     // present, and their positions must agree with rental_id DESC (later
     // insert = higher rental_id = created later = sorts earlier).
-    expect(sameDayIds.length).toBe(3);
+    expect(sameDayIds.length).toBe(2);
     const idsInOrder = sameDayIds.map((idx) => rows[idx].rental_id);
     const sortedDesc = [...idsInOrder].sort((a, b) => b - a);
     // Not a strict full-list assertion (other rows from other suites can

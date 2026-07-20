@@ -83,7 +83,7 @@ const DASHBOARD_DATA = {
   },
   attention: {
     total: 7,
-    by_class: { overdue: 4, penalty_pending: 1, balance_owed: 2 },
+    by_class: { overdue: 4, unsettled: 1, balance_owed: 2 },
     rows: [
       {
         rental_id: 2,
@@ -226,7 +226,7 @@ describe('Dashboard page', () => {
     const container = heading.closest('section');
     // The prose subheading sits under the title; the per-class links sit in
     // the top-right slot (asserted separately below).
-    expect(within(container).getByText('Overdue returns, penalties, and unpaid balances.')).toBeInTheDocument();
+    expect(within(container).getByText('Overdue returns, unsettled deposits, and unpaid balances.')).toBeInTheDocument();
     expect(within(container).getByText('Mark Villanueva')).toBeInTheDocument();
     expect(within(container).getByText('7d')).toBeInTheDocument();
     // "Overdue" appears once as the row's status badge; the breakdown link
@@ -247,7 +247,7 @@ describe('Dashboard page', () => {
     const heading = await screen.findByRole('heading', { name: 'Needs attention' });
     const container = heading.closest('section');
     expect(within(container).getByRole('button', { name: '4 overdue' })).toBeInTheDocument();
-    expect(within(container).getByRole('button', { name: '1 penalty pending' })).toBeInTheDocument();
+    expect(within(container).getByRole('button', { name: '1 unsettled' })).toBeInTheDocument();
     expect(within(container).getByRole('button', { name: '2 balance owed' })).toBeInTheDocument();
     // The three arms are what the badge totals — 4 + 1 + 2.
     expect(within(container).getByText('7')).toBeInTheDocument();
@@ -255,7 +255,7 @@ describe('Dashboard page', () => {
 
   it.each([
     ['4 overdue', 'status=Overdue'],
-    ['1 penalty pending', 'settlement=penalty_pending'],
+    ['1 unsettled', 'settlement=unsettled'],
     ['2 balance owed', 'settlement=balance_owed'],
   ])('the "%s" link opens the Rentals filter that lists exactly it (%s)', async (name, expected) => {
     dashboardApi.getDashboard.mockResolvedValue(DASHBOARD_DATA);
@@ -275,7 +275,7 @@ describe('Dashboard page', () => {
       attention: {
         ...DASHBOARD_DATA.attention,
         total: 4,
-        by_class: { overdue: 4, penalty_pending: 0, balance_owed: 0 },
+        by_class: { overdue: 4, unsettled: 0, balance_owed: 0 },
       },
     });
     renderPage();
@@ -283,7 +283,7 @@ describe('Dashboard page', () => {
     const heading = await screen.findByRole('heading', { name: 'Needs attention' });
     const container = heading.closest('section');
     expect(within(container).getByRole('button', { name: '4 overdue' })).toBeInTheDocument();
-    expect(within(container).queryByRole('button', { name: /penalty pending/ })).not.toBeInTheDocument();
+    expect(within(container).queryByRole('button', { name: /unsettled/ })).not.toBeInTheDocument();
     expect(within(container).queryByRole('button', { name: /balance owed/ })).not.toBeInTheDocument();
   });
 

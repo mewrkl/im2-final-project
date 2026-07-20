@@ -43,7 +43,7 @@ const rowClassName = (row) => (row.availability === 'Retired' ? 'opacity-60' : '
 
 function buildColumns(openStatusModal) {
   return [
-    { key: 'serial_number', header: 'Serial', width: COL.serial, render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
+    { key: 'serial_number', header: 'Serial #', width: COL.serial, render: (row) => <span className="font-medium text-gray-900">{row.serial_number}</span> },
     { key: 'model', header: 'Model' },
     { key: 'brand', header: 'Brand', render: (row) => row.brand || <span className="text-gray-400">—</span> },
     { key: 'category_name', header: 'Category' },

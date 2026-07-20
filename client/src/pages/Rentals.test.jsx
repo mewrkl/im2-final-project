@@ -351,6 +351,37 @@ describe('Rentals page', () => {
     expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ status: 'Active' }));
   });
 
+  it('picking a return condition drops to a single filtered table and passes condition to the api', async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await user.selectOptions(screen.getByLabelText('Return condition'), 'Damaged');
+
+    // Return condition only exists on returned items, so it exits the grouped
+    // stack to a flat list rather than filtering the Active/Overdue bars.
+    expect(screen.getByTestId('location')).toHaveTextContent('/rentals?condition=Damaged');
+    expect(await screen.findByRole('heading', { name: 'Damaged returns' })).toBeInTheDocument();
+    expect(container.querySelectorAll('table').length).toBe(1);
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(expect.objectContaining({ condition: 'Damaged' }));
+  });
+
+  it('the return-condition filter AND-combines with a settlement pill', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await within(sectionToggle('Active')).findByText('1');
+
+    await user.click(screen.getByRole('button', { name: 'Completed' }));
+    await user.selectOptions(screen.getByLabelText('Return condition'), 'Lost');
+
+    expect(screen.getByTestId('location')).toHaveTextContent('condition=Lost');
+    expect(screen.getByTestId('location')).toHaveTextContent('settlement=completed');
+    expect(await screen.findByRole('heading', { name: 'Completed · Lost returns' })).toBeInTheDocument();
+    expect(rentalsApi.listRentals).toHaveBeenCalledWith(
+      expect.objectContaining({ settlement: 'completed', condition: 'Lost' }),
+    );
+  });
+
   it('clicking the Balance owed pill filters to just the escalated row', async () => {
     const user = userEvent.setup();
     const { container } = renderPage();

@@ -175,13 +175,14 @@ export default function Deposits() {
   const showAll = filter === '' && uncoveredFilter === '';
 
   // ---- "All" grouped sections ----------------------------------------------
-  // Held is the operational queue (capped at 100, with a truncation guard);
-  // the three terminal states are 5-row previews that drill into their own
-  // filter. No summary cards, no charts — those belong to the Dashboard.
+  // Every section is a 5-row preview that drills into its own filter via
+  // "View all →", Held included — so the queue reads the same as the three
+  // terminal states instead of dumping its whole list inline. No summary
+  // cards, no charts — those belong to the Dashboard.
   const heldSection = useSectionList(
-    () => listDeposits({ status: 'Held', page: 1, pageSize: 100 }),
+    () => listDeposits({ status: 'Held', page: 1, pageSize: 5 }),
     [refreshKey],
-    { pageSize: 100, enabled: showAll }
+    { pageSize: 5, enabled: showAll }
   );
   const fullRefundPreview = useSectionList(
     () => listDeposits({ status: 'Full Refund', page: 1, pageSize: 5 }),
@@ -269,7 +270,7 @@ export default function Deposits() {
             tone={toneOf('Held')}
             summary={SECTION_SUMMARY.Held}
             count={heldSection.loading ? undefined : heldSection.total}
-            onViewAll={heldSection.total > heldSection.rows.length ? () => setFilter('Held') : undefined}
+            onViewAll={heldSection.total > 0 ? () => setFilter('Held') : undefined}
             loading={heldSection.loading}
             error={heldSection.error}
             columns={columns}

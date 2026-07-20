@@ -7,6 +7,7 @@ import {
   CLOSED_RENTAL_CONDITION,
   HELD_DEPOSIT_EXISTS,
   OUTSTANDING_DEPOSIT_EXISTS,
+  UNSETTLED_CONDITION,
   PENALTY_PENDING_CONDITION,
   BALANCE_OWED_CONDITION,
   SETTLEMENT_STATE_COLUMN,
@@ -112,7 +113,7 @@ function escapeLikePrefix(term) {
 // builds its "Needs attention" counts from the same strings and links
 // straight into these filters — see that file's header.
 export const SETTLEMENT_CONDITIONS = Object.freeze({
-  unsettled: `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS})`,
+  unsettled: UNSETTLED_CONDITION,
   balance_owed: BALANCE_OWED_CONDITION,
   penalty_pending: PENALTY_PENDING_CONDITION,
   completed: `(${CLOSED_RENTAL_CONDITION} AND NOT ${HELD_DEPOSIT_EXISTS} AND NOT ${OUTSTANDING_DEPOSIT_EXISTS})`,
@@ -129,13 +130,22 @@ export const SETTLEMENT_CONDITIONS = Object.freeze({
 // adds self-contained EXISTS subqueries), so it's equally valid against the
 // grouped list query, the ungrouped count query below, and listOverdue()'s
 // own status-pinned WHERE clause.
-function buildConditions({ status, customerId, search, settlement } = {}) {
+function buildConditions({ status, customerId, search, settlement, returnCondition } = {}) {
   const conditions = [];
   const params = [];
 
   if (status) {
     conditions.push('r.status = ?');
     params.push(status);
+  }
+  // A per-line attribute lifted to a rental-level filter: "this rental has at
+  // least one item that came back in condition X". A self-contained correlated
+  // EXISTS (its own Rental_Items alias, no dependence on the list query's
+  // aggregated `ri` join) so the same builder stays valid for count(), which
+  // joins no Rental_Items at all.
+  if (returnCondition) {
+    conditions.push('EXISTS (SELECT 1 FROM Rental_Items ric WHERE ric.rental_id = r.rental_id AND ric.return_condition = ?)');
+    params.push(returnCondition);
   }
   if (settlement) {
     const condition = SETTLEMENT_CONDITIONS[settlement];
@@ -170,19 +180,19 @@ function buildFilter(filters) {
 
 /**
  * Lists rentals, newest first, one row per rental with an aggregated
- * `item_count`. `status`, `customerId`, and `search` (prefix-matches
- * customer name or the rental #) are optional and AND-combine. GROUP BY
- * includes both r.rental_id and c.customer_id (each a primary key) so every
- * non-aggregated selected column is functionally dependent under
- * ONLY_FULL_GROUP_BY.
+ * `item_count`. `status`, `settlement`, `customerId`, `search` (prefix-matches
+ * customer name or the rental #), and `returnCondition` (rental has ≥1 item
+ * returned in that state) are optional and AND-combine. GROUP BY includes both
+ * r.rental_id and c.customer_id (each a primary key) so every non-aggregated
+ * selected column is functionally dependent under ONLY_FULL_GROUP_BY.
  *
  * `{ limit, offset }` is optional — omitted returns every matching row
  * unchanged (dashboard.service.js's `list(pool, { status: 'Active' })` reuse
  * depends on this); when provided, `LIMIT ? OFFSET ?` is appended after
  * ORDER BY.
  */
-export async function list(executor, { status, customerId, search, settlement } = {}, { limit, offset } = {}) {
-  const { where, params } = buildFilter({ status, customerId, search, settlement });
+export async function list(executor, { status, customerId, search, settlement, returnCondition } = {}, { limit, offset } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search, settlement, returnCondition });
   const allParams = [...params];
 
   let sql = `SELECT ${LIST_COLUMNS}, ${SETTLEMENT_STATE_COLUMN},
@@ -208,8 +218,8 @@ export async function list(executor, { status, customerId, search, settlement } 
  * `list` would produce, without re-deriving item_count. Same WHERE builder
  * as list(), so the two can't drift on which rentals match.
  */
-export async function count(executor, { status, customerId, search, settlement } = {}) {
-  const { where, params } = buildFilter({ status, customerId, search, settlement });
+export async function count(executor, { status, customerId, search, settlement, returnCondition } = {}) {
+  const { where, params } = buildFilter({ status, customerId, search, settlement, returnCondition });
   const [rows] = await executor.query(
     `SELECT COUNT(*) AS total FROM Rentals r JOIN Customers c ON c.customer_id = r.customer_id ${where}`,
     params

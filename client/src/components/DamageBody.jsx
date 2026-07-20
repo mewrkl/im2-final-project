@@ -26,7 +26,6 @@ function Detail({ label, children }) {
 const EMPTY_FORM = {
   severity: '',
   description: '',
-  repair_cost: '',
   // Manual charge — only ever used on an unpriced unit (replacement_cost = 0),
   // where nothing can be computed. On a priced unit the charge is computed
   // from replacement_cost (ADR-0019) and never carried in this field.
@@ -179,7 +178,6 @@ export default function DamageBody({ open, onCancel, onCreated, onVoided, line, 
       severity: form.severity,
       description: form.description.trim(),
     };
-    if (form.repair_cost !== '') body.repair_cost = Number(form.repair_cost);
     // charge_to_customer/charge_override — see damage.service.js's create():
     // a priced unit computes the charge server-side and rejects a plain
     // charge_to_customer outright; only an admin's charge_override may
@@ -231,7 +229,13 @@ export default function DamageBody({ open, onCancel, onCreated, onVoided, line, 
             <Detail label="Severity">
               <StatusBadge value={detail.severity} />
             </Detail>
-            <Detail label="Repair cost">{formatMoney(detail.repair_cost)}</Detail>
+            {/* Repair cost is no longer collected when filing damage — the
+                repair estimate is set later on the maintenance job. Older
+                assessments that carried a figure still show it; new ones (0)
+                don't clutter the record with a defunct field. */}
+            {Number(detail.repair_cost) > 0 && (
+              <Detail label="Repair cost">{formatMoney(detail.repair_cost)}</Detail>
+            )}
             <Detail label="Charge to customer">{formatMoney(detail.charge_to_customer)}</Detail>
             <Detail label="Assessed by">{detail.assessed_by_name}</Detail>
             <Detail label="Assessed at">{formatDate(detail.assessed_at)}</Detail>
@@ -364,70 +368,59 @@ export default function DamageBody({ open, onCancel, onCreated, onVoided, line, 
         />
       </Field>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Repair cost">
-          <MoneyInput
-            value={form.repair_cost}
-            onChange={(e) => updateField('repair_cost', e.target.value)}
-            placeholder="0.00"
-            disabled={submitting}
-          />
-        </Field>
-
-        {isPriced ? (
-          <div className="flex flex-col gap-2">
-            <Field label="Charge to customer">
-              <div className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-900">
-                {form.severity ? formatMoney(computedCharge) : '—'}
-              </div>
-            </Field>
-            <p className="text-xs text-gray-500">
-              {form.severity
-                ? `${form.severity} — ${tierPercent}% of ${formatMoney(replacementCost)} replacement cost`
-                : 'Select a severity to compute the charge.'}
-            </p>
-            {isAdmin && (
-              <div className="flex flex-col gap-2 rounded-md border border-gray-200 p-3">
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={form.overrideEnabled}
-                    onChange={(e) => updateField('overrideEnabled', e.target.checked)}
+      {isPriced ? (
+        <div className="flex flex-col gap-2">
+          <Field label="Charge to customer">
+            <div className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-900">
+              {form.severity ? formatMoney(computedCharge) : '—'}
+            </div>
+          </Field>
+          <p className="text-xs text-gray-500">
+            {form.severity
+              ? `${form.severity} — ${tierPercent}% of ${formatMoney(replacementCost)} replacement cost`
+              : 'Select a severity to compute the charge.'}
+          </p>
+          {isAdmin && (
+            <div className="flex flex-col gap-2 rounded-md border border-gray-200 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={form.overrideEnabled}
+                  onChange={(e) => updateField('overrideEnabled', e.target.checked)}
+                  disabled={submitting}
+                  className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
+                />
+                Override computed charge (admin)
+              </label>
+              {form.overrideEnabled && (
+                <Field label="Override amount">
+                  <MoneyInput
+                    value={form.charge_override}
+                    onChange={(e) => updateField('charge_override', e.target.value)}
+                    placeholder="0.00"
                     disabled={submitting}
-                    className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
                   />
-                  Override computed charge (admin)
-                </label>
-                {form.overrideEnabled && (
-                  <Field label="Override amount">
-                    <MoneyInput
-                      value={form.charge_override}
-                      onChange={(e) => updateField('charge_override', e.target.value)}
-                      placeholder="0.00"
-                      disabled={submitting}
-                    />
-                  </Field>
-                )}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            <Field label="Charge to customer" required>
-              <MoneyInput
-                value={form.charge_to_customer}
-                onChange={(e) => updateField('charge_to_customer', e.target.value)}
-                placeholder="0.00"
-                disabled={submitting}
-              />
-            </Field>
-            <p className="text-xs text-gray-500">
-              This unit has no replacement cost on file, so the charge can&apos;t be computed automatically —
-              enter it manually.
-            </p>
-          </div>
-        )}
-      </div>
+                </Field>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Field label="Charge to customer" required>
+            <MoneyInput
+              value={form.charge_to_customer}
+              onChange={(e) => updateField('charge_to_customer', e.target.value)}
+              placeholder="0.00"
+              disabled={submitting}
+            />
+          </Field>
+          <p className="text-xs text-gray-500">
+            This unit has no replacement cost on file, so the charge can&apos;t be computed automatically —
+            enter it manually.
+          </p>
+        </div>
+      )}
 
       {isLostLine ? (
         <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
@@ -447,20 +440,29 @@ export default function DamageBody({ open, onCancel, onCreated, onVoided, line, 
               disabled={submitting}
               className="h-4 w-4 rounded border-gray-300 text-accent-600 focus-visible:outline-2 focus-visible:outline-accent-500"
             />
-            Send unit to maintenance
+            Schedule this unit for maintenance
           </label>
 
           {/* Only once the box is ticked — an inert dropdown for a job nobody
-              has decided to book is noise on an already-long form. */}
+              has decided to book is noise on an already-long form. The note
+              names what the checkbox actually does: it books a Scheduled job,
+              it does not start the repair — so the user isn't surprised later
+              to find the log sitting at Scheduled rather than in progress. */}
           {form.spawnMaintenance && (
-            <Field label="Maintenance type">
-              <Select
-                enumKey="maintenanceType"
-                value={form.maintenance_type}
-                onChange={(e) => updateField('maintenance_type', e.target.value)}
-                disabled={submitting}
-              />
-            </Field>
+            <>
+              <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-500 ring-1 ring-inset ring-gray-200">
+                The unit is booked in as <span className="font-medium text-gray-700">Scheduled</span> — a technician
+                starts the actual repair later from the Maintenance page. This doesn&apos;t begin the work now.
+              </p>
+              <Field label="Maintenance type">
+                <Select
+                  enumKey="maintenanceType"
+                  value={form.maintenance_type}
+                  onChange={(e) => updateField('maintenance_type', e.target.value)}
+                  disabled={submitting}
+                />
+              </Field>
+            </>
           )}
         </div>
       )}

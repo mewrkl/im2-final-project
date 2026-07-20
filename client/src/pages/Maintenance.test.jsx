@@ -17,6 +17,7 @@ vi.mock('../api/maintenance.js', () => ({
   getMaintenance: vi.fn(),
   createMaintenance: vi.fn(),
   updateMaintenanceStatus: vi.fn(),
+  updateMaintenanceEstimate: vi.fn(),
 }));
 
 vi.mock('../api/inventory.js', () => ({
@@ -424,19 +425,135 @@ describe('Maintenance page', () => {
     expect(screen.getByTestId('location')).not.toHaveTextContent('inventory=9');
   });
 
-  it('an open log offers the next stage, the completion form, and a cancel path', async () => {
+  it('an open mid-pipeline log leads with the next-stage move, tucks completion away, and offers a cancel path', async () => {
     const user = userEvent.setup();
     renderPage('/maintenance?status=In+Progress');
     await user.click(await screen.findByText('GDSL60-009'));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Move this job on')).toBeInTheDocument();
-    // In Progress sits at index 3, so the only intermediate stage ahead of it
-    // is Testing — the button names the actual next step rather than a
-    // generic "Start" that stopped describing the pipeline.
+    // In Progress sits at index 3, so the only stage ahead of it is Testing —
+    // the primary button names that single step.
     expect(within(dialog).getByRole('button', { name: 'Move to Testing' })).toBeInTheDocument();
+    // Completing before the last stage is possible but deliberately quiet: the
+    // "Mark completed" button is behind a "Complete this job now" disclosure,
+    // so a reflex click on the primary button can't end a repair mid-flight.
+    expect(within(dialog).queryByRole('button', { name: 'Mark completed' })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Complete this job now' }));
     expect(within(dialog).getByRole('button', { name: 'Mark completed' })).toBeInTheDocument();
+
     expect(within(dialog).getByRole('button', { name: 'Cancel this job' })).toBeInTheDocument();
+  });
+
+  it('a log at the last working stage completes directly — the completion form is the primary action', async () => {
+    mockListMaintenance([TESTING_ROW]);
+    maintenanceApi.getMaintenance.mockResolvedValue({
+      ...TESTING_ROW,
+      assessment_id: null,
+      assessment_severity: null,
+      assessment_description: null,
+      events: [],
+    });
+    maintenanceApi.updateMaintenanceStatus.mockResolvedValue({ ...TESTING_ROW, status: 'Completed', actual_cost: '150.00' });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=Testing');
+    await user.click(await screen.findByText('NK-D850-023'));
+
+    const dialog = await screen.findByRole('dialog');
+    // Nothing left to move to — no "Move this job on"; completion is front and
+    // centre (its own primary button), not a tucked-away secondary action.
+    expect(within(dialog).queryByText('Move this job on')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Finish this job')).toBeInTheDocument();
+    // Actual cost pre-fills from the estimate (150), so completing is one click.
+    await user.click(within(dialog).getByRole('button', { name: 'Mark completed' }));
+    await waitFor(() =>
+      expect(maintenanceApi.updateMaintenanceStatus).toHaveBeenCalledWith(13, { status: 'Completed', actual_cost: 150 })
+    );
+  });
+
+  it('a Scheduled log leads with the next step and offers an explicit skip to a later stage', async () => {
+    mockListMaintenance([SCHEDULED_ROW]);
+    maintenanceApi.getMaintenance.mockResolvedValue({
+      ...SCHEDULED_ROW,
+      assessment_id: null,
+      assessment_severity: null,
+      assessment_description: null,
+      events: [],
+    });
+    maintenanceApi.updateMaintenanceStatus.mockResolvedValue({ ...SCHEDULED_ROW, status: 'In Progress' });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=Scheduled');
+    await user.click(await screen.findByText('CN-EOSR5-020'));
+
+    const dialog = await screen.findByRole('dialog');
+    // Default: advance one step to Diagnosing.
+    expect(within(dialog).getByRole('button', { name: 'Move to Diagnosing' })).toBeInTheDocument();
+    // Skipping is an explicit, secondary choice — a Scheduled job with several
+    // stages ahead can jump straight to, say, In Progress.
+    await user.click(within(dialog).getByRole('button', { name: 'Skip to a later stage' }));
+    const picker = within(dialog).getByRole('combobox');
+    await user.selectOptions(picker, 'In Progress');
+    await user.click(within(dialog).getByRole('button', { name: 'Move to In Progress' }));
+    await waitFor(() =>
+      expect(maintenanceApi.updateMaintenanceStatus).toHaveBeenCalledWith(10, { status: 'In Progress' })
+    );
+  });
+
+  it('an open log offers the estimate editor via a Revise link, seeded from the current estimate, and saves it without closing', async () => {
+    maintenanceApi.updateMaintenanceEstimate.mockResolvedValue({ ...IN_PROGRESS_ROW, estimated_cost: '425.00' });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=In+Progress');
+    await user.click(await screen.findByText('GDSL60-009'));
+
+    const dialog = await screen.findByRole('dialog');
+    // Collapsed by default (the #1 length complaint) — revealed by the Revise
+    // link that sits on the Estimated cost row.
+    await user.click(within(dialog).getByRole('button', { name: 'Revise' }));
+    const estimateInput = within(dialog).getByPlaceholderText('What the job is expected to cost');
+    expect(estimateInput).toHaveValue(350);
+
+    await user.clear(estimateInput);
+    await user.type(estimateInput, '425');
+    await user.click(within(dialog).getByRole('button', { name: 'Save estimate' }));
+
+    await waitFor(() =>
+      expect(maintenanceApi.updateMaintenanceEstimate).toHaveBeenCalledWith(2, { estimated_cost: 425 })
+    );
+    // Exercises the FULL page, not the modal in isolation: onUpdated wiring
+    // (Maintenance.jsx) refreshes the grouped list and fires a toast, and
+    // that re-render must not carry the modal down with it. A render-timing
+    // coincidence would pass an immediate assertion, so wait for the toast
+    // (the visible sign the refresh actually ran) before checking the
+    // dialog is still there and showing the value the server sent back.
+    await screen.findByText('Log updated');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(await within(screen.getByRole('dialog')).findByText('₱425.00')).toBeInTheDocument();
+  });
+
+  it('a stage move (unlike an estimate revision) closes the modal, refreshes the list, and toasts', async () => {
+    maintenanceApi.updateMaintenanceStatus.mockResolvedValue({ ...IN_PROGRESS_ROW, status: 'Testing' });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=In+Progress');
+    await user.click(await screen.findByText('GDSL60-009'));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Move to Testing' }));
+
+    await waitFor(() => expect(maintenanceApi.updateMaintenanceStatus).toHaveBeenCalledWith(2, { status: 'Testing' }));
+    await screen.findByText('Log updated');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('a terminal (Completed) log offers no estimate editor', async () => {
+    maintenanceApi.getMaintenance.mockResolvedValue({ ...COMPLETED_ROW, assessment_id: null, assessment_severity: null, assessment_description: null });
+    const user = userEvent.setup();
+    renderPage('/maintenance?status=Completed');
+    await user.click(await screen.findByText('NK-Z6M3-003'));
+
+    const dialog = await screen.findByRole('dialog');
+    // No Revise link on the Estimated cost row once the job is closed.
+    expect(within(dialog).queryByRole('button', { name: 'Revise' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Revise the estimate')).not.toBeInTheDocument();
   });
 
   it('the tracker marks visited stages done, unvisited earlier ones skipped, and later ones pending', async () => {
@@ -581,8 +698,13 @@ describe('Maintenance page', () => {
     await user.click(screen.getByRole('button', { name: 'New Log' }));
     const dialog = await screen.findByRole('dialog');
 
-    await user.selectOptions(await within(dialog).findByLabelText(/Unit/), '4');
-    await user.selectOptions(within(dialog).getByLabelText(/Type/), 'Preventive');
+    // Unit is a search combobox now: focus opens the list, then pick the row.
+    const unitInput = await within(dialog).findByRole('combobox', { name: /Unit/ });
+    await user.click(unitInput);
+    await user.click(within(dialog).getByRole('option', { name: /RF2470-004/ }));
+    // Type is a radio-card group; the card's accessible name starts with the
+    // enum word, so match on it rather than the whole label+description.
+    await user.click(within(dialog).getByRole('radio', { name: /Preventive/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Create log' }));
 
     await waitFor(() =>
@@ -610,8 +732,10 @@ describe('Maintenance page', () => {
 
     await user.click(screen.getByRole('button', { name: 'New Log' }));
     const dialog = await screen.findByRole('dialog');
-    await user.selectOptions(await within(dialog).findByLabelText(/Unit/), '4');
-    await user.selectOptions(within(dialog).getByLabelText(/Type/), 'Preventive');
+    const unitInput = await within(dialog).findByRole('combobox', { name: /Unit/ });
+    await user.click(unitInput);
+    await user.click(within(dialog).getByRole('option', { name: /RF2470-004/ }));
+    await user.click(within(dialog).getByRole('radio', { name: /Preventive/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Create log' }));
 
     await waitFor(() => expect(maintenanceApi.listMaintenance).toHaveBeenCalled());

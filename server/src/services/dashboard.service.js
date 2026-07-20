@@ -1,6 +1,6 @@
 // Operational landing-screen snapshot — Staff-visible (no admin-report data,
 // just live counts + the two operational lists: a recency feed of ordinary
-// rentals, and the merged Overdue/Penalty-pending/Balance-owed attention
+// rentals, and the merged Overdue/Unsettled/Balance-owed attention
 // queue). Same lazy overdue flip ordering as reports.service.js (ADR-0009):
 // always on the pool, before any SELECT below, never inside a transaction.
 
@@ -31,9 +31,9 @@ export async function getDashboard() {
   const recentRows = await dashboardDb.listRecentRentals(pool, { limit: PREVIEW_LIMIT });
 
   const attentionRows = await dashboardDb.listAttention(pool, { limit: PREVIEW_LIMIT });
-  // { overdue, penalty_pending, balance_owed, total } — the card shows the
-  // total as its badge and the three arms as links into the matching Rentals
-  // filter, so every number here has a list behind it.
+  // { overdue, unsettled, balance_owed, total } — the card shows the total as
+  // its badge and the three arms as links into the matching Rentals filter, so
+  // every number here has a list behind it.
   const attentionCounts = await dashboardDb.countAttention(pool);
 
   const fleetByAvailability = await dashboardDb.fleetByAvailability(pool);
@@ -48,7 +48,7 @@ export async function getDashboard() {
       total: attentionCounts.total,
       by_class: {
         overdue: attentionCounts.overdue,
-        penalty_pending: attentionCounts.penalty_pending,
+        unsettled: attentionCounts.unsettled,
         balance_owed: attentionCounts.balance_owed,
       },
     },

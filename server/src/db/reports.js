@@ -9,13 +9,13 @@ import { SETTLEMENT_STATE_COLUMN } from './rentalPredicates.js';
 
 /**
  * Report 1 twin (rental-history.sql). The canonical file has no filter
- * beyond the date range; `customer`/`category`/`unit` are optional API
- * additions (PRD 5.12), built with the conditions-array pattern so the
+ * beyond the date range; `customer`/`category`/`unit`/`deposit` are optional
+ * API additions (PRD 5.12), built with the conditions-array pattern so the
  * unfiltered SQL text stays byte-identical to the canonical file's WHERE.
  * `category`/`unit` are appended EXISTS subqueries (not a JOIN) so a rental
  * spanning several matching lines can't fan out into duplicate header rows.
  */
-export async function rentalHistory(executor, { start, end, customer, category, unit }) {
+export async function rentalHistory(executor, { start, end, customer, category, unit, deposit }) {
   const conditions = ['r.rental_date >= ?', 'r.rental_date < DATE_ADD(?, INTERVAL 1 DAY)'];
   const params = [start, end];
 
@@ -33,6 +33,13 @@ export async function rentalHistory(executor, { start, end, customer, category, 
   if (unit) {
     conditions.push('EXISTS (SELECT 1 FROM Rental_Items ri2 WHERE ri2.rental_id = r.rental_id AND ri2.inventory_id = ?)');
     params.push(unit);
+  }
+  // Deposits is a LEFT JOIN, so `d.status = ?` intentionally drops rentals
+  // that never took a deposit (NULL status) — filtering by a concrete deposit
+  // state means "rentals whose deposit is in that state", nothing else.
+  if (deposit) {
+    conditions.push('d.status = ?');
+    params.push(deposit);
   }
 
   const [rows] = await executor.query(

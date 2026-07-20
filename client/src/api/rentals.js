@@ -6,12 +6,14 @@ import { apiFetch } from './client.js';
  * settlement partitions CLOSED rentals by deposit state
  * (unsettled | balance_owed | completed).
  */
-export function listRentals({ status, settlement, customer, search, page, pageSize } = {}) {
+export function listRentals({ status, settlement, customer, search, condition, page, pageSize } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (settlement) params.set('settlement', settlement);
   if (customer) params.set('customer', customer);
   if (search) params.set('search', search);
+  // Return-condition facet (Good/Damaged/Lost) — AND-combines with the others.
+  if (condition) params.set('condition', condition);
   if (page) params.set('page', page);
   if (pageSize) params.set('pageSize', pageSize);
   const query = params.toString();

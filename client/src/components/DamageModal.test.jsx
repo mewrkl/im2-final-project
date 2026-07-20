@@ -79,14 +79,14 @@ describe('DamageModal — record damage (create mode)', () => {
     expect(options).toEqual(expect.arrayContaining(['Minor', 'Moderate', 'Severe', 'Total Loss']));
   });
 
-  it('shows the "Send unit to maintenance" checkbox for a Damaged line', () => {
+  it('shows the "Schedule this unit for maintenance" checkbox for a Damaged line', () => {
     renderModal({ line: DAMAGED_LINE });
-    expect(screen.getByRole('checkbox', { name: 'Send unit to maintenance' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Schedule this unit for maintenance' })).toBeInTheDocument();
   });
 
   it('hides the spawn checkbox for a Lost line and shows a hint instead', () => {
     renderModal({ line: LOST_LINE });
-    expect(screen.queryByRole('checkbox', { name: 'Send unit to maintenance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Schedule this unit for maintenance' })).not.toBeInTheDocument();
     expect(screen.getByText(/already Retired/)).toBeInTheDocument();
   });
 
@@ -98,8 +98,7 @@ describe('DamageModal — record damage (create mode)', () => {
 
     await user.selectOptions(screen.getByLabelText(/Severity/), 'Moderate');
     await user.type(screen.getByLabelText(/Description/), 'Cracked leg lock');
-    await user.type(screen.getByLabelText('Repair cost'), '800');
-    await user.click(screen.getByRole('checkbox', { name: 'Send unit to maintenance' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Schedule this unit for maintenance' }));
     await user.click(screen.getByRole('button', { name: 'Record damage' }));
 
     await waitFor(() =>
@@ -107,7 +106,6 @@ describe('DamageModal — record damage (create mode)', () => {
         rental_item_id: 6,
         severity: 'Moderate',
         description: 'Cracked leg lock',
-        repair_cost: 800,
         spawnMaintenance: true,
         // Rides along whenever the box is ticked, defaulted rather than
         // hardcoded server-side, so the assessor can file a clean or a
@@ -125,7 +123,7 @@ describe('DamageModal — record damage (create mode)', () => {
 
     expect(screen.queryByLabelText('Maintenance type')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('checkbox', { name: 'Send unit to maintenance' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Schedule this unit for maintenance' }));
     const picker = screen.getByLabelText('Maintenance type');
     expect(picker).toBeInTheDocument();
 

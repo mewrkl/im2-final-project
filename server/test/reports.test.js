@@ -161,13 +161,16 @@ describe('validation', () => {
     expect(res.status).toBe(400);
   });
 
-  it('junk customer/category/unit -> 400 each', async () => {
+  it('junk customer/category/unit/deposit -> 400 each', async () => {
     const base = `/api/reports/rental-history?start=${SEED_START}&end=${SEED_END}`;
     const results = await Promise.all([
       admin.get(`${base}&customer=abc`),
       admin.get(`${base}&category=abc`),
       admin.get(`${base}&unit=abc`),
       admin.get(`${base}&customer=-1`),
+      // deposit is an ENUM, not an id — anything outside the enum is a 400,
+      // never a silent no-op filter.
+      admin.get(`${base}&deposit=NotAStatus`),
     ]);
     for (const res of results) {
       expect(res.status).toBe(400);
@@ -391,6 +394,18 @@ describe('fixture-scoped filter correctness (rental-history)', () => {
     const res = await admin.get(`${base()}&category=1&unit=${UNIT_IDS.unitA}`);
     expect(res.status).toBe(200);
     expect(res.body.some((r) => r.rental_id === rentalIds.A)).toBe(true);
+  });
+
+  it('deposit=<A\'s status> includes it; deposit=<a different status> excludes it', async () => {
+    // Both fixture rentals took a Cash deposit at checkout, which defaults to
+    // 'Held' — so Held includes A, and any concrete other status excludes it.
+    const included = await admin.get(`${base()}&deposit=Held`);
+    expect(included.status).toBe(200);
+    expect(included.body.some((r) => r.rental_id === rentalIds.A)).toBe(true);
+
+    const excluded = await admin.get(`${base()}&deposit=Forfeited`);
+    expect(excluded.status).toBe(200);
+    expect(excluded.body.some((r) => r.rental_id === rentalIds.A)).toBe(false);
   });
 });
 

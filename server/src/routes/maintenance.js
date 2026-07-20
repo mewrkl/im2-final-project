@@ -15,5 +15,6 @@ router.get('/', asyncHandler(maintenanceController.list));
 router.post('/', asyncHandler(maintenanceController.create));
 router.get('/:id', asyncHandler(maintenanceController.getById));
 router.patch('/:id/status', asyncHandler(maintenanceController.updateStatus));
+router.patch('/:id', asyncHandler(maintenanceController.updateEstimate));
 
 export default router;

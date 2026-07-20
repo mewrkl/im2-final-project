@@ -16,6 +16,7 @@ import MoneyCell from '../components/MoneyCell.jsx';
 import { PlusIcon } from '../components/icons.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import Select from '../components/form/Select.jsx';
 import { COL } from '../lib/tableWidths.js';
 
 // Two mutually-exclusive facets share one pill row: lifecycle statuses
@@ -35,6 +36,11 @@ const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'penalty_pending', 'comple
 // Rows shown when a grouped section is opened — a taste of the newest, not
 // the queue itself. "View all →" is what leads to the full table.
 const PREVIEW_SIZE = 5;
+
+// Return-condition facet options. Mirrors shared/enums.js returnCondition
+// (ADR-0004) / the Rental_Items.return_condition ENUM; the server 400s on any
+// other value. A rental matches if ANY of its items came back in this state.
+const RETURN_CONDITIONS = ['Good', 'Damaged', 'Lost'];
 
 // The closed bars carry these one-liners so the collapsed landing reads as
 // an index of the page rather than four bare words. Static by design: they
@@ -106,6 +112,9 @@ export default function Rentals() {
   const status = searchParams.get('status') || '';
   const settlement = searchParams.get('settlement') || '';
   const search = (searchParams.get('search') || '').trim();
+  // Return-condition facet — independent of the status/settlement pills, so it
+  // rides its own param and AND-combines with whichever pill is active.
+  const condition = searchParams.get('condition') || '';
 
   // The text input keeps local state for keystrokes; the debounced write
   // below is what the fetches actually read (via the URL).
@@ -122,6 +131,18 @@ export default function Rentals() {
       next.delete('settlement');
       if (SETTLEMENT_KEYS.includes(value)) next.set('settlement', value);
       else if (value) next.set('status', value);
+      return next;
+    });
+  }
+
+  // Return-condition dropdown writes ?condition= (PUSH, like the pills, so
+  // Back walks out of the filtered view). Only meaningful for returned items,
+  // so picking one drops to the flat list rather than the grouped stack.
+  function setCondition(value) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('condition', value);
+      else next.delete('condition');
       return next;
     });
   }
@@ -151,7 +172,11 @@ export default function Rentals() {
   // itself — so All keeps its shape instead of collapsing to a flat table.
   // Computed here, above the fetch hooks, because it also GATES them: only
   // the view actually on screen gets to spend requests.
-  const showAll = !status && !settlement;
+  // A condition pick forces the flat list too (unlike search, which stays on
+  // the grouped stack): return condition only exists on returned items, so a
+  // grouped view would show empty Active/Overdue bars — a single filtered
+  // table answers "which rentals came back damaged/lost" directly.
+  const showAll = !status && !settlement && !condition;
 
   // ---- "All" grouped sections -------------------------------------------
   // Reading order: the two open lifecycle states, then the settlement split
@@ -242,7 +267,11 @@ export default function Rentals() {
   // of `days_overdue`) instead of the generic `listRentals` — but goes
   // through the same `usePaginatedList`/`Pagination` machinery as every
   // other facet, rather than fetching every overdue rental unbounded.
-  const isOverdueOnly = status === 'Overdue';
+  // The dedicated overdue endpoint can't filter by return condition (overdue
+  // items aren't returned yet), so a condition pick always routes through
+  // listRentals — where the EXISTS filter lives — even if the Overdue pill is
+  // also active (that pairing correctly yields nothing).
+  const isOverdueOnly = status === 'Overdue' && !condition;
   const singleFetch = useCallback(
     ({ page, pageSize }) =>
       isOverdueOnly
@@ -251,14 +280,20 @@ export default function Rentals() {
             status: status || undefined,
             settlement: settlement || undefined,
             search: search || undefined,
+            condition: condition || undefined,
             page,
             pageSize,
           }),
-    [status, settlement, isOverdueOnly, search],
+    [status, settlement, isOverdueOnly, search, condition],
   );
-  const singleList = usePaginatedList(singleFetch, { status, settlement, search }, { pageSize: 10, persist: true, enabled: !showAll });
+  const singleList = usePaginatedList(singleFetch, { status, settlement, search, condition }, { pageSize: 10, persist: true, enabled: !showAll });
 
-  const singleTitle = status || SETTLEMENT_LABELS[settlement] || 'All';
+  const baseTitle = status || SETTLEMENT_LABELS[settlement] || 'All';
+  const singleTitle = condition
+    ? baseTitle === 'All'
+      ? `${condition} returns`
+      : `${baseTitle} · ${condition} returns`
+    : baseTitle;
 
   return (
     <div className="flex flex-col gap-5">
@@ -274,16 +309,28 @@ export default function Rentals() {
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <FilterPills options={FILTERS} value={status || settlement} onChange={setFilter} />
-        <div className="max-w-sm sm:w-64">
-          <Field label="Search">
-            <TextInput
-              type="search"
-              placeholder="Customer or rental #…"
-              value={searchInput}
-              onChange={(event) => handleSearchChange(event.target.value)}
-              aria-label="Search rentals"
-            />
-          </Field>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="sm:w-44">
+            <Field label="Return condition">
+              <Select
+                options={RETURN_CONDITIONS.map((c) => ({ value: c, label: c }))}
+                placeholder="Any condition"
+                value={condition}
+                onChange={(event) => setCondition(event.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="max-w-sm sm:w-64">
+            <Field label="Search">
+              <TextInput
+                type="search"
+                placeholder="Customer or rental #…"
+                value={searchInput}
+                onChange={(event) => handleSearchChange(event.target.value)}
+                aria-label="Search rentals"
+              />
+            </Field>
+          </div>
         </div>
       </div>
 

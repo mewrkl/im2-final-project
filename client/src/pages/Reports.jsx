@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
+import { ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { rentalHistory, equipmentPerformance, recovery, revenueByPeriod } from '../api/reports.js';
 import { listCustomers } from '../api/customers.js';
 import { listCategories } from '../api/categories.js';
@@ -28,7 +28,7 @@ import { COL } from '../lib/tableWidths.js';
 const TABS = [
   { key: 'rental-history', label: 'Rental History' },
   { key: 'equipment', label: 'Equipment Performance' },
-  { key: 'recovery', label: 'Recovery' },
+  { key: 'penalties', label: 'Penalties' },
   { key: 'revenue', label: 'Revenue' },
 ];
 
@@ -39,8 +39,11 @@ const TABS = [
 const LEGACY_TAB_KEYS = {
   utilization: 'equipment',
   maintenance: 'equipment',
-  deposits: 'recovery',
-  penalties: 'recovery',
+  // Deposits folded into Rental History (a per-rental Deposit column + a
+  // deposit-status filter), so its old tab is gone — bookmarks land there.
+  // The old combined 'recovery' tab keeps its surviving half, Penalties.
+  deposits: 'rental-history',
+  recovery: 'penalties',
 };
 
 function resolveTabKey(key) {
@@ -57,10 +60,17 @@ const GRANULARITIES = [
 
 const GRANULARITY_KEYS = GRANULARITIES.map((g) => g.value);
 
+// Deposit-status filter options for the Rental History tab. Mirrors
+// shared/enums.js depositStatus (ADR-0004) / the Deposits.status ENUM; the
+// server 400s on any other value, so this list must stay in step with it.
+const DEPOSIT_STATUSES = ['Held', 'Full Refund', 'Partial Refund', 'Forfeited'];
+
 const FETCHERS = {
-  'rental-history': ({ start, end, customer, category, unit }) => rentalHistory({ start, end, customer, category, unit }),
+  'rental-history': ({ start, end, customer, category, unit, deposit }) => rentalHistory({ start, end, customer, category, unit, deposit }),
   equipment: ({ start, end }) => equipmentPerformance({ start, end }),
-  recovery: ({ start, end }) => recovery({ start, end }),
+  // Deposits now live on the Rental History tab; only the penalty half of the
+  // old recovery response still gets its own tab.
+  penalties: ({ start, end }) => recovery({ start, end }),
   revenue: ({ start, end, granularity }) => revenueByPeriod({ start, end, granularity }),
 };
 
@@ -235,13 +245,14 @@ function ChartTooltip({ active, payload, label }) {
 // the two charts read as one system.
 const SERIES_FILLS = ['#2955c7', '#c2410c'];
 
-function CategoryBarChart({
+function CategoryChart({
   title,
   data,
   xKey,
   yKey,
   valueLabel,
   series,
+  chartType = 'bar',
   xTickFormatter,
   tickInterval = 0,
   angle = -30,
@@ -258,12 +269,18 @@ function CategoryBarChart({
     });
     return next;
   });
+  // Bars compare discrete categories (equipment per category); a line traces a
+  // continuous time series (revenue per period) so a run of periods reads as a
+  // trend, not a row of skewed columns. Axes, grid, tooltip, legend, and the
+  // print-only fallback table are identical either way — only the marks differ.
+  const isLine = chartType === 'line';
+  const ChartRoot = isLine ? LineChart : BarChart;
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-card print:border-none print:p-0 print:shadow-none">
       <h3 className="mb-3 text-sm font-semibold text-gray-900">{title}</h3>
       <div className="print:hidden">
         <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 24 }}>
+          <ChartRoot data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 24 }}>
             <CartesianGrid vertical={false} stroke="#e2e8f0" />
             <XAxis
               dataKey={xKey}
@@ -283,19 +300,32 @@ function CategoryBarChart({
               tick={{ fontSize: 12, fill: '#64748b' }}
               tickFormatter={(v) => axisMoneyFormatter.format(v)}
             />
-            <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+            <Tooltip content={<ChartTooltip />} cursor={isLine ? { stroke: '#cbd5e1' } : { fill: '#f1f5f9' }} />
             {bars.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
-            {bars.map((b, i) => (
-              <Bar
-                key={b.key}
-                dataKey={b.key}
-                name={b.label}
-                fill={b.fill ?? SERIES_FILLS[i % SERIES_FILLS.length]}
-                radius={[4, 4, 0, 0]}
-                maxBarSize={24}
-              />
-            ))}
-          </BarChart>
+            {bars.map((b, i) =>
+              isLine ? (
+                <Line
+                  key={b.key}
+                  type="monotone"
+                  dataKey={b.key}
+                  name={b.label}
+                  stroke={b.fill ?? SERIES_FILLS[i % SERIES_FILLS.length]}
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  activeDot={{ r: 5 }}
+                />
+              ) : (
+                <Bar
+                  key={b.key}
+                  dataKey={b.key}
+                  name={b.label}
+                  fill={b.fill ?? SERIES_FILLS[i % SERIES_FILLS.length]}
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={24}
+                />
+              ),
+            )}
+          </ChartRoot>
         </ResponsiveContainer>
       </div>
       <table className="hidden w-full border-collapse text-sm print:table">
@@ -357,7 +387,7 @@ function PrintHeader({ settings, reportLabel, rangeSummary, scopeSummary }) {
 // stylesheet — Ctrl+P and the browser's own menu are — so a report that is
 // complete only when the button was clicked is one that is silently short the
 // rest of the time. A printed report missing 290 of its 300 rows looks exactly
-// like a report of 10. The same reasoning already shapes CategoryBarChart
+// like a report of 10. The same reasoning already shapes CategoryChart
 // above, which pairs a print:hidden chart with a print-only table instead of
 // swapping content at print time.
 //
@@ -442,18 +472,17 @@ function RentalHistoryView({ rows }) {
 }
 
 // The two measures are windowed on different clocks — revenue on the rental
-// date, upkeep on the maintenance completion date — so the headers name the
-// basis rather than leaving 'Revenue' and 'Upkeep' to imply a shared one.
-// The note under the table says the same thing in full; a reader who only
-// scans headers still gets the caveat.
+// date, maintenance on the completion date — but the headers stay short
+// ('Revenue' / 'Maintenance') and the note under the table carries the basis
+// caveat in full. 'Net' names its own formula so a reader sees how it's derived.
 const EQUIPMENT_COLUMNS = [
-  { key: 'serial_number', header: 'Serial', width: COL.serial },
+  { key: 'serial_number', header: 'Serial #', width: COL.serial },
   { key: 'model', header: 'Model' },
   { key: 'category', header: 'Category' },
   { key: 'times_rented', header: 'Times rented', align: 'center', width: COL.count },
-  { key: 'revenue', header: 'Revenue (rented in range)', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.revenue} />, pdf: pdfMoney('revenue') },
+  { key: 'revenue', header: 'Revenue', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.revenue} />, pdf: pdfMoney('revenue') },
   { key: 'log_count', header: 'Repairs', align: 'center', width: COL.count },
-  { key: 'total_cost', header: 'Upkeep (completed in range)', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_cost} />, pdf: pdfMoney('total_cost') },
+  { key: 'total_cost', header: 'Maintenance', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_cost} />, pdf: pdfMoney('total_cost') },
   { key: 'net', header: 'Net', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.net} />, pdf: pdfMoney('net') },
 ];
 
@@ -463,12 +492,12 @@ const EQUIPMENT_CATEGORY_COLUMNS = [
   { key: 'category', header: 'Category' },
   { key: 'times_rented', header: 'Times rented', align: 'center' },
   { key: 'revenue', header: 'Revenue', align: 'right', pdf: pdfMoney('revenue') },
-  { key: 'total_cost', header: 'Upkeep', align: 'right', pdf: pdfMoney('total_cost') },
+  { key: 'total_cost', header: 'Maintenance', align: 'right', pdf: pdfMoney('total_cost') },
   { key: 'net', header: 'Net', align: 'right', pdf: pdfMoney('net') },
 ];
 
 const EQUIPMENT_BASIS_NOTE =
-  'Revenue counts rentals that started in this range; upkeep counts repairs completed in it. A repair finished in range on an earlier rental appears in only one of the two, so Net is a keep-or-sell signal rather than a per-rental profit.';
+  'Revenue counts rentals that started in the selected date range; maintenance counts repairs completed in it. Net = Revenue − Maintenance. Because a repair finished in range may belong to an earlier rental, Net is a keep-or-sell signal rather than a per-rental profit.';
 
 function EquipmentPerformanceView({ data }) {
   const { perUnit, perCategory } = data;
@@ -478,13 +507,13 @@ function EquipmentPerformanceView({ data }) {
   return (
     <div className="flex flex-col gap-5">
       {perCategory.length > 0 && (
-        <CategoryBarChart
-          title="Revenue and upkeep per category"
+        <CategoryChart
+          title="Revenue and maintenance per category"
           data={perCategory}
           xKey="category"
           series={[
             { key: 'revenue', label: 'Revenue' },
-            { key: 'total_cost', label: 'Upkeep' },
+            { key: 'total_cost', label: 'Maintenance' },
           ]}
         />
       )}
@@ -496,45 +525,6 @@ function EquipmentPerformanceView({ data }) {
   );
 }
 
-const DEPOSIT_COLUMNS = [
-  { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
-  { key: 'deposit_count', header: 'Count', align: 'center', width: COL.count },
-  { key: 'total_held_amount', header: 'Held', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_held_amount} />, pdf: pdfMoney('total_held_amount') },
-  { key: 'total_refunded_amount', header: 'Refunded', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_refunded_amount} />, pdf: pdfMoney('total_refunded_amount') },
-  { key: 'total_retained_amount', header: 'Retained', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_retained_amount} />, pdf: pdfMoney('total_retained_amount') },
-  // What the deposit could not cover. 'Still owed' is the actionable half —
-  // uncovered balances not yet paid or written off.
-  { key: 'total_uncovered_amount', header: 'Uncovered', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.total_uncovered_amount} />, pdf: pdfMoney('total_uncovered_amount') },
-  { key: 'still_outstanding_amount', header: 'Still owed', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.still_outstanding_amount} />, pdf: pdfMoney('still_outstanding_amount') },
-];
-
-function DepositSection({ rows }) {
-  if (rows.length === 0) {
-    return <EmptyState title="No deposits in this range" message="No rentals in this range collected a deposit." />;
-  }
-  const totals = rows.reduce(
-    (acc, row) => ({
-      count: acc.count + Number(row.deposit_count),
-      held: acc.held + Number(row.total_held_amount),
-      refunded: acc.refunded + Number(row.total_refunded_amount),
-      retained: acc.retained + Number(row.total_retained_amount),
-      stillOwed: acc.stillOwed + Number(row.still_outstanding_amount ?? 0),
-    }),
-    { count: 0, held: 0, refunded: 0, retained: 0, stillOwed: 0 },
-  );
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-        <StatTile label="Deposits" value={totals.count} />
-        <StatTile label="Total held" value={formatMoney(totals.held)} />
-        <StatTile label="Total refunded" value={formatMoney(totals.refunded)} />
-        <StatTile label="Total retained" value={formatMoney(totals.retained)} />
-        <StatTile label="Still owed" value={formatMoney(totals.stillOwed)} />
-      </div>
-      <Table columns={DEPOSIT_COLUMNS} rows={rows} rowKey="status" />
-    </div>
-  );
-}
 
 const PENALTY_ROLLUP_COLUMNS = [
   { key: 'status', header: 'Status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
@@ -637,12 +627,19 @@ function PenaltySection({ detail }) {
     byStatus.set(row.status, (byStatus.get(row.status) ?? 0) + row.penalty_count);
   });
 
+  // 2 headline totals + one tile per status present (1–3) = 3–5 tiles. Give the
+  // row exactly that many columns on desktop so a full row never spills a lone
+  // tile onto a second line — the old fixed 4-col grid stranded the 5th.
+  const statusEntries = [...byStatus.entries()];
+  const LG_TILE_COLS = { 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5' };
+  const tileColsClass = LG_TILE_COLS[2 + statusEntries.length] ?? 'lg:grid-cols-5';
+
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${tileColsClass}`}>
         <StatTile label="Total penalties" value={totalCount} />
         <StatTile label="Total amount" value={formatMoney(totalAmount)} />
-        {[...byStatus.entries()].map(([status, count]) => (
+        {statusEntries.map(([status, count]) => (
           <StatTile key={status} label={status} value={count} />
         ))}
       </div>
@@ -658,37 +655,20 @@ function PenaltySection({ detail }) {
   );
 }
 
-/**
- * Deposits and penalties in one view: money withheld from or owed by
- * customers, and whether it came back.
- *
- * The two sections are bounded by DIFFERENT date columns — deposits by the
- * rental date, penalties by the date the penalty was assessed — so each
- * subhead names its own basis. One date picker over two clocks is only
- * honest if the page says so.
- */
-function RecoveryView({ data }) {
-  const { deposits, penalties } = data;
-  if (deposits.length === 0 && penalties.length === 0) {
-    return <EmptyState title="Nothing to recover in this range" message="Adjust the filters and try again." />;
-  }
+// Deposits and penalties once shared a 'recovery' tab. Deposits are 1:1 with a
+// rental and on the same clock (rental date), so they folded into the Rental
+// History tab as a per-rental Deposit column + a deposit-status filter — no
+// value in a parallel per-deposit list that just points back at rentals.
+// Penalties run on their own clock (date assessed) and keep this dedicated tab.
+function PenaltiesView({ data }) {
   return (
-    <div className="flex flex-col gap-8">
-      <section className="flex flex-col gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-gray-900">Deposits</h3>
-          <p className="text-xs text-gray-500">Deposits on rentals that started in this range.</p>
-        </div>
-        <DepositSection rows={deposits} />
-      </section>
-      <section className="flex flex-col gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-gray-900">Penalties</h3>
-          <p className="text-xs text-gray-500">Late penalties assessed in this range.</p>
-        </div>
-        <PenaltySection detail={penalties} />
-      </section>
-    </div>
+    <section className="flex flex-col gap-3">
+      <div>
+        <h3 className="text-sm font-semibold text-gray-900">Penalties</h3>
+        <p className="text-xs text-gray-500">Late penalties assessed in this range.</p>
+      </div>
+      <PenaltySection detail={data.penalties} />
+    </section>
   );
 }
 
@@ -720,14 +700,18 @@ function revenueColumns(granularity) {
 function RevenueView({ rows, start, end, granularity }) {
   const periods = useMemo(() => fillPeriodRange(rows, start, end, granularity), [rows, start, end, granularity]);
   const columns = useMemo(() => revenueColumns(granularity), [granularity]);
+  // Sum the raw server rows (periods-with-data), matching what the table lists;
+  // the chart's zero-filled buckets add nothing to a total.
+  const totalRevenue = useMemo(() => rows.reduce((sum, row) => sum + (Number(row.revenue) || 0), 0), [rows]);
   return (
     <div className="flex flex-col gap-5">
-      <CategoryBarChart
+      <CategoryChart
         title={CHART_TITLES[granularity] ?? 'Revenue'}
         data={periods}
         xKey="period"
         yKey="revenue"
         valueLabel="Revenue"
+        chartType="line"
         xHeader={PERIOD_HEADERS[granularity] ?? 'Period'}
         xCellFormatter={(v) => formatPeriod(v, granularity)}
         xTickFormatter={(v) => formatPeriodTick(v, granularity)}
@@ -737,10 +721,18 @@ function RevenueView({ rows, start, end, granularity }) {
         footnote={
           granularity === 'day'
             ? undefined
-            : 'The first and last bars cover only the part of their period that falls inside the selected dates.'
+            : 'The first and last periods cover only the part of their span that falls inside the selected dates.'
         }
       />
-      <PaginatedTable columns={columns} rows={rows} rowKey="period" emptyMessage="No revenue in this range." />
+      <div className="flex flex-col gap-2">
+        <PaginatedTable columns={columns} rows={rows} rowKey="period" emptyMessage="No revenue in this range." />
+        {rows.length > 0 && (
+          <div className="flex items-baseline justify-between border-t border-gray-200 px-4 pt-3 text-sm">
+            <span className="font-semibold uppercase tracking-wide text-gray-500">Total</span>
+            <span className="font-semibold text-gray-900">{formatMoney(totalRevenue)}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -750,13 +742,13 @@ function RevenueView({ rows, start, end, granularity }) {
 // {deposits,penalties}) counts as its "primary" dataset.
 //
 // `columns` is a function of the filters, not a constant, because revenue's
-// header depends on the chosen granularity. Recovery exports the penalty
-// detail — one row per penalty, the finest grain on the tab; its deposit
-// half is already a rollup and rides along on the printed page.
+// header depends on the chosen granularity. Penalties exports its per-penalty
+// detail — the finest grain on the tab. (Deposits export via Rental History
+// now, which carries the per-rental deposit columns.)
 const EXPORT_CONFIG = {
   'rental-history': { columns: () => RENTAL_HISTORY_COLUMNS, getRows: (data) => data },
   equipment: { columns: () => EQUIPMENT_COLUMNS, getRows: (data) => data.perUnit },
-  recovery: { columns: () => PENALTY_DETAIL_COLUMNS, getRows: (data) => data.penalties },
+  penalties: { columns: () => PENALTY_DETAIL_COLUMNS, getRows: (data) => data.penalties },
   revenue: { columns: (filters) => revenueColumns(filters.granularity), getRows: (data) => data },
 };
 
@@ -783,14 +775,8 @@ function pdfSectionsFor(tab, data, filters) {
       { title: 'By unit', columns: EQUIPMENT_COLUMNS, rows: data.perUnit, footnote: EQUIPMENT_BASIS_NOTE },
     ];
   }
-  if (tab === 'recovery') {
+  if (tab === 'penalties') {
     return [
-      {
-        title: 'Deposits',
-        subtitle: 'Deposits on rentals that started in this range.',
-        columns: DEPOSIT_COLUMNS,
-        rows: data.deposits,
-      },
       {
         title: 'Penalties by status & resolution',
         subtitle: 'Late penalties assessed in this range.',
@@ -821,12 +807,17 @@ export default function Reports() {
 
   const [applied, setApplied] = useState(() => {
     const fromUrl = searchParams.get('granularity');
+    const statusFromUrl = searchParams.get('status');
     return {
       start: searchParams.get('start') || fallbackRange.start,
       end: searchParams.get('end') || fallbackRange.end,
       customer: searchParams.get('customer') || '',
       category: searchParams.get('category') || '',
       unit: searchParams.get('unit') || '',
+      deposit: searchParams.get('deposit') || '',
+      // Penalty-status filter (Penalties tab), whitelisted like granularity so a
+      // hand-edited URL can't leave a bogus value stuck in the control.
+      penaltyStatus: PENALTY_STATUS_ORDER.includes(statusFromUrl) ? statusFromUrl : '',
       // Same whitelist-or-fallback treatment the tab key gets: an unknown
       // value in a hand-edited URL must not reach the server as a 400.
       granularity: GRANULARITY_KEYS.includes(fromUrl) ? fromUrl : 'day',
@@ -872,7 +863,12 @@ export default function Reports() {
       if (filters.customer) next.set('customer', filters.customer);
       if (filters.category) next.set('category', filters.category);
       if (filters.unit) next.set('unit', filters.unit);
+      if (filters.deposit) next.set('deposit', filters.deposit);
     }
+    // The Equipment tab reuses the same category filter (client-side here); the
+    // Penalties tab has its own status filter.
+    if (nextTab === 'equipment' && filters.category) next.set('category', filters.category);
+    if (nextTab === 'penalties' && filters.penaltyStatus) next.set('status', filters.penaltyStatus);
     // Only on revenue, and only when it isn't the default — the dashboard
     // deep-links here with a bare range, and a URL that grows a redundant
     // `granularity=day` on arrival makes that link look like it was rewritten.
@@ -913,6 +909,7 @@ export default function Reports() {
         customer: filters.customer || undefined,
         category: filters.category || undefined,
         unit: filters.unit || undefined,
+        deposit: filters.deposit || undefined,
         granularity: filters.granularity,
       });
       if (requestIdRef.current !== requestId) return; // superseded by a newer tab/filter change
@@ -938,10 +935,36 @@ export default function Reports() {
     syncSearchParams(tab, draft);
   }
 
+  // The Equipment (category) and Penalties (status) filters are applied
+  // client-side: both reports fetch their full set and paginate in the browser,
+  // so narrowing them is a view concern, not a re-fetch. One derived
+  // `filteredData` up here keeps the on-screen tables, the CSV, and the PDF all
+  // reading the same rows — a filter that only touched the view would silently
+  // export the unfiltered set.
+  const appliedCategoryName = useMemo(() => {
+    if (!applied.category) return '';
+    const match = categories.find((c) => String(c.category_id) === String(applied.category));
+    return match ? match.name : '';
+  }, [applied.category, categories]);
+
+  const filteredData = useMemo(() => {
+    if (!data) return data;
+    if (tab === 'equipment' && appliedCategoryName) {
+      return {
+        perUnit: data.perUnit.filter((r) => r.category === appliedCategoryName),
+        perCategory: data.perCategory.filter((r) => r.category === appliedCategoryName),
+      };
+    }
+    if (tab === 'penalties' && applied.penaltyStatus) {
+      return { ...data, penalties: data.penalties.filter((r) => r.status === applied.penaltyStatus) };
+    }
+    return data;
+  }, [data, tab, appliedCategoryName, applied.penaltyStatus]);
+
   const exportRows = useMemo(() => {
-    if (!data) return [];
-    return EXPORT_CONFIG[tab].getRows(data);
-  }, [data, tab]);
+    if (!filteredData) return [];
+    return EXPORT_CONFIG[tab].getRows(filteredData);
+  }, [filteredData, tab]);
   const csvDisabled = loading || exportRows.length === 0;
 
   function handleDownloadCsv() {
@@ -984,7 +1007,7 @@ export default function Reports() {
           scopeSummary,
           generatedOn: formatDate(todayIso()),
         },
-        sections: pdfSectionsFor(tab, data, applied),
+        sections: pdfSectionsFor(tab, filteredData, applied),
       });
       showToast('Report saved as PDF.');
     } catch {
@@ -1016,9 +1039,10 @@ export default function Reports() {
 
   const reportLabel = TABS.find((t) => t.key === tab)?.label ?? 'Report';
   const rangeSummary = `${formatDate(applied.start)} – ${formatDate(applied.end)}`;
-  // On the two merged tabs this line is what keeps the printed page honest:
-  // one date range in the masthead covers two different date columns, and a
-  // reader holding only the paper has no other way to know which is which.
+  // On the merged Equipment tab this line keeps the printed page honest: one
+  // date range in the masthead covers two different date columns (revenue vs
+  // maintenance), and a reader holding only the paper couldn't otherwise tell.
+  // On Rental History it also names which filters were applied.
   function buildScopeSummary() {
     if (tab === 'rental-history') {
       return (
@@ -1026,16 +1050,19 @@ export default function Reports() {
           applied.customer && `Customer: ${customerOptions.find((o) => String(o.value) === applied.customer)?.label ?? applied.customer}`,
           applied.category && `Category: ${categoryOptions.find((o) => String(o.value) === applied.category)?.label ?? applied.category}`,
           applied.unit && `Unit: ${unitOptions.find((o) => String(o.value) === applied.unit)?.label ?? applied.unit}`,
+          applied.deposit && `Deposit: ${applied.deposit}`,
         ]
           .filter(Boolean)
           .join(' · ') || 'All customers, categories, and units'
       );
     }
     if (tab === 'equipment') {
-      return 'Revenue by rental date · Upkeep by maintenance completion date';
+      const base = 'Revenue by rental date · Maintenance by completion date';
+      return appliedCategoryName ? `Category: ${appliedCategoryName} · ${base}` : base;
     }
-    if (tab === 'recovery') {
-      return 'Deposits by rental date · Penalties by date assessed';
+    if (tab === 'penalties') {
+      const base = 'Penalties by date assessed';
+      return applied.penaltyStatus ? `Status: ${applied.penaltyStatus} · ${base}` : base;
     }
     if (tab === 'revenue') {
       return `Grouped by ${GRANULARITIES.find((g) => g.value === applied.granularity)?.label.toLowerCase() ?? applied.granularity}`;
@@ -1125,29 +1152,73 @@ export default function Reports() {
                 />
               </Field>
             </div>
+            <div className="w-full sm:w-44">
+              <Field label="Deposit">
+                <Select
+                  options={DEPOSIT_STATUSES.map((s) => ({ value: s, label: s }))}
+                  placeholder="Any deposit"
+                  value={draft.deposit}
+                  onChange={(e) => setDraft((d) => ({ ...d, deposit: e.target.value }))}
+                />
+              </Field>
+            </div>
           </>
         )}
 
-        <Button variant="primary" onClick={handleApply} disabled={applyDisabled}>
-          Apply
-        </Button>
+        {tab === 'equipment' && (
+          <div className="w-full sm:w-48">
+            <Field label="Category">
+              <Select
+                options={categoryOptions}
+                placeholder="All categories"
+                value={draft.category}
+                onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}
+              />
+            </Field>
+          </div>
+        )}
 
-        <Button variant="secondary" onClick={handleDownloadCsv} disabled={csvDisabled}>
-          Download CSV
-        </Button>
+        {tab === 'penalties' && (
+          <div className="w-full sm:w-44">
+            <Field label="Penalty status">
+              <Select
+                options={PENALTY_STATUS_ORDER.map((s) => ({ value: s, label: s }))}
+                placeholder="All statuses"
+                value={draft.penaltyStatus}
+                onChange={(e) => setDraft((d) => ({ ...d, penaltyStatus: e.target.value }))}
+              />
+            </Field>
+          </div>
+        )}
 
-        <Button variant="secondary" onClick={handlePrint} disabled={printDisabled} title="Open your browser's print dialog.">
-          Print
-        </Button>
+        {/* One flex group so the four actions wrap as a unit and never split
+            across rows — on the Rental History tab the extra filters would
+            otherwise push 'Save as PDF' onto a second line on its own. Rental
+            History has the most filters, so its actions wrap to a second row;
+            they sit at the LEFT there (no ml-auto). The other tabs, whose
+            actions stay on the first row, keep them at the trailing edge. */}
+        <div className={`flex flex-wrap items-end gap-2 shrink-0 ${tab === 'rental-history' ? '' : 'sm:ml-auto'}`}>
+          <Button variant="primary" onClick={handleApply} disabled={applyDisabled}>
+            Apply
+          </Button>
 
-        <Button
-          variant="secondary"
-          onClick={handleDownloadPdf}
-          disabled={pdfDisabled}
-          title="Save this report to your device as a PDF, without opening the print dialog."
-        >
-          {generatingPdf ? 'Saving…' : 'Save as PDF'}
-        </Button>
+          <Button variant="secondary" onClick={handleDownloadCsv} disabled={csvDisabled}>
+            Download CSV
+          </Button>
+
+          <Button variant="secondary" onClick={handlePrint} disabled={printDisabled} title="Open your browser's print dialog.">
+            Print
+          </Button>
+
+          <Button
+            variant="secondary"
+            onClick={handleDownloadPdf}
+            disabled={pdfDisabled}
+            title="Save this report to your device as a PDF, without opening the print dialog."
+          >
+            {generatingPdf ? 'Saving…' : 'Save as PDF'}
+          </Button>
+        </div>
 
         {rangeInvalid && (
           <p role="alert" className="w-full text-sm text-red-600">
@@ -1171,8 +1242,8 @@ export default function Reports() {
           <div className="print-page flex flex-col gap-5">
             <PrintHeader settings={settings} reportLabel={reportLabel} rangeSummary={rangeSummary} scopeSummary={scopeSummary} />
             {tab === 'rental-history' && <RentalHistoryView rows={data} />}
-            {tab === 'equipment' && <EquipmentPerformanceView data={data} />}
-            {tab === 'recovery' && <RecoveryView data={data} />}
+            {tab === 'equipment' && <EquipmentPerformanceView data={filteredData} />}
+            {tab === 'penalties' && <PenaltiesView data={filteredData} />}
             {tab === 'revenue' && (
               <RevenueView rows={data} start={applied.start} end={applied.end} granularity={applied.granularity} />
             )}
