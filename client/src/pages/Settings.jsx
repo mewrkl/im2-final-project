@@ -130,41 +130,42 @@ export default function Settings() {
         </div>
       ) : (
         settings && (
-          <div className="max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-card">
-            <h2 className="text-sm font-semibold text-gray-900">Daily penalty rate</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Charged per day overdue on a late return (₱ per day).
-            </p>
+          <form onSubmit={handleSubmit} noValidate className="flex max-w-4xl flex-col gap-6">
+            {formError && (
+              <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
+                {formError}
+              </div>
+            )}
 
-            <form onSubmit={handleSubmit} noValidate className="mt-4 flex flex-col gap-4">
-              {formError && (
-                <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-600/20">
-                  {formError}
+            {/* Top row — the two policy rates, side by side */}
+            <div className="grid gap-6 md:grid-cols-2">
+              <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
+                <h2 className="text-sm font-semibold text-gray-900">Daily penalty rate</h2>
+                <p className="mt-1 text-sm text-gray-500">Charged per day overdue on a late return (₱ per day).</p>
+                <div className="mt-4">
+                  <Field label="Daily penalty rate" required error={fieldError}>
+                    <MoneyInput
+                      value={rateInput}
+                      onChange={(e) => {
+                        setRateInput(e.target.value);
+                        setFieldError('');
+                      }}
+                      disabled={submitting}
+                    />
+                  </Field>
+                  <p className="mt-2 text-xs text-gray-500">
+                    Applies to returns processed after saving — penalties already on record keep the rate they were
+                    charged at.
+                  </p>
                 </div>
-              )}
+              </section>
 
-              <Field label="Daily penalty rate" required error={fieldError}>
-                <MoneyInput
-                  value={rateInput}
-                  onChange={(e) => {
-                    setRateInput(e.target.value);
-                    setFieldError('');
-                  }}
-                  disabled={submitting}
-                />
-              </Field>
-              <p className="-mt-2 text-xs text-gray-500">
-                Applies to returns processed after saving — penalties already on record keep the rate they were
-                charged at.
-              </p>
-
-              <div className="mt-2 border-t border-gray-100 pt-4">
+              <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
                 <h2 className="text-sm font-semibold text-gray-900">Deposit rate</h2>
                 <p className="mt-1 text-sm text-gray-500">
-                  House default deposit, as a percentage of each unit's replacement cost. A category can override
-                  it; units in categories that don't fall back to this rate.
+                  House default deposit, as a percentage of a unit's replacement cost. Units in categories without
+                  their own rate fall back to this.
                 </p>
-
                 <div className="mt-4">
                   <Field label="House deposit rate" required error={depositRateError}>
                     <PercentInput
@@ -180,23 +181,32 @@ export default function Settings() {
                     Applies to rentals checked out after saving — deposits already taken keep their amount.
                   </p>
                 </div>
-              </div>
+              </section>
+            </div>
 
-              <div className="mt-2 border-t border-gray-100 pt-4">
-                <h2 className="text-sm font-semibold text-gray-900">Shop identity</h2>
-                <p className="mt-1 text-sm text-gray-500">Shown on printable receipts.</p>
-
-                <div className="mt-4 flex flex-col gap-4">
-                  <Field label="Shop name" required error={shopNameError}>
-                    <TextInput
-                      value={shopNameInput}
-                      onChange={(e) => {
-                        setShopNameInput(e.target.value);
-                        setShopNameError('');
-                      }}
-                      disabled={submitting}
-                    />
-                  </Field>
+            {/* Full-width — shop identity, fields in two columns */}
+            <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-card">
+              <h2 className="text-sm font-semibold text-gray-900">Shop identity</h2>
+              <p className="mt-1 text-sm text-gray-500">Shown on printable receipts.</p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <Field label="Shop name" required error={shopNameError}>
+                  <TextInput
+                    value={shopNameInput}
+                    onChange={(e) => {
+                      setShopNameInput(e.target.value);
+                      setShopNameError('');
+                    }}
+                    disabled={submitting}
+                  />
+                </Field>
+                <Field label="Shop phone">
+                  <TextInput
+                    value={shopPhoneInput}
+                    onChange={(e) => setShopPhoneInput(e.target.value)}
+                    disabled={submitting}
+                  />
+                </Field>
+                <div className="sm:col-span-2">
                   <Field label="Shop address">
                     <TextInput
                       value={shopAddressInput}
@@ -204,23 +214,15 @@ export default function Settings() {
                       disabled={submitting}
                     />
                   </Field>
-                  <Field label="Shop phone">
-                    <TextInput
-                      value={shopPhoneInput}
-                      onChange={(e) => setShopPhoneInput(e.target.value)}
-                      disabled={submitting}
-                    />
-                  </Field>
                 </div>
               </div>
+            </section>
 
+            <div className="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-gray-400">Last updated {formatDateTime(settings.updated_at)}</p>
               <FormActions submitLabel="Save" pending={submitting} />
-            </form>
-
-            <p className="mt-4 text-xs text-gray-400">
-              Last updated {formatDateTime(settings.updated_at)}
-            </p>
-          </div>
+            </div>
+          </form>
         )
       )}
     </div>
