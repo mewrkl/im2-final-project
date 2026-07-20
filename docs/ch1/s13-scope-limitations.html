@@ -1,0 +1,110 @@
+<meta charset="utf-8">
+<title>Section 1.3 - Scope and Limitation</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h2 { font-size: 13pt; font-weight: bold; margin: 0 0 0.6em 0; }
+  h3 { font-size: 12pt; font-weight: bold; margin: 1.6em 0 0.5em 0; }
+  p { text-align: justify; margin: 0.8em 0; }
+  ul { margin: 0.8em 0; padding-left: 28px; }
+  li { text-align: justify; margin: 0.6em 0; }
+</style>
+
+<h2>1.3 Scope and Limitation</h2>
+
+<p>The following defines the boundaries of the delivered system, distinguishing
+what the first release provides from what it deliberately excludes.</p>
+
+<h3>1.3.1 Scope</h3>
+
+<p>The Photography Equipment Rental Management System is a relational database
+made of eleven normalized domain tables, plus a single-row settings table,
+designed and implemented in Third Normal Form. The system runs as a web
+application, using a MySQL 8.x database on the back end, a Node.js and Express
+REST API, and a React single-page front end, and can be deployed on a single
+computer or across the shop's own local network. The system provides:</p>
+
+<ul>
+  <li>Two account types, Staff and Administrator, with access to each screen and
+  function controlled by role and enforced through session-based login.</li>
+
+  <li>A landing dashboard that gives both roles a quick view of current operations
+  at a glance, including total deposits being held and rentals that are due today
+  or already overdue.</li>
+
+  <li>Classification of all rental products into specific equipment categories
+  (Camera Bodies, Lenses, Lighting Equipment, Tripods, and Accessories) through
+  the Equipment_Categories table.</li>
+
+  <li>An Inventory table for serialized monitoring of each individual unit,
+  comprising brand, model, serial number, daily rental rate, replacement cost,
+  physical condition, and availability status. Each unit's security deposit is
+  derived from its replacement cost and its category's deposit rate rather than
+  stored separately.</li>
+
+  <li>Customer records (government-issued identification, contact information)
+  stored and verified in the Customers table.</li>
+
+  <li>Rental transactions for several items, stored as grouped checkout orders
+  using the Rentals (header) and Rental_Items (line item) tables, including
+  checkout dates, expected and actual return dates, condition snapshots at
+  checkout and return, and computed line-item totals.</li>
+
+  <li>A Deposits table for security deposit management, including amount, refund
+  amount, refund status (Held, Full Refund, Partial Refund, Forfeited), resolution
+  date, notes, and an uncovered balance recorded when charges exceed the
+  deposit.</li>
+
+  <li>A Damage_Assessments table for recording equipment condition on return, with
+  personnel able to log damage severity and estimated repair cost; the charge to
+  the customer is computed from the unit's replacement cost by severity tier, and
+  an assessment can be voided by an administrator while the deposit is held.</li>
+
+  <li>A Maintenance_Logs table where all preventive and corrective maintenance
+  events are recorded, and a Maintenance_Events table that keeps an append-only
+  history of every stage change.</li>
+
+  <li>A Late_Penalties table for calculating and recording late-return
+  penalties.</li>
+
+  <li>Staff and administrator accounts, managed through the Staff_Users table for
+  role-based access management.</li>
+
+  <li>SQL query procedures and reports for rental-history reporting, current
+  equipment availability, equipment performance (utilization paired with
+  maintenance cost), deposit and penalty recovery, and revenue by period.</li>
+
+  <li>Printable receipts for completed rentals attached to each equipment
+  unit.</li>
+
+  <li>Shop settings that administrators can configure themselves, such as the
+  shop's name, address, and contact details, the default deposit rate, and the
+  daily rate charged for late returns.</li>
+
+  <li>All tables designed in Third Normal Form (3NF).</li>
+</ul>
+
+<h3>1.3.2 Limitations and Exclusions</h3>
+
+<p>The first release is for internal staff usage only. Customers cannot schedule
+or pay online directly, and the system does not support advance reservations or a
+customer-facing booking channel &mdash; a rental is created only at the counter,
+at the point of checkout. It does not process live financial transactions;
+deposit and rental fee records are ledger entries only, with no online payment
+gateway. Condition assessment is performed solely through manual inspection by
+personnel; no computer vision or automated diagnostic instruments are used. The
+technology does require continual internet connectivity and does not permit
+offline syncing. It is designed for a single physical location. It cannot manage
+branch inventory spreads or inter-branch transfers. Integration with external
+e-commerce systems, accounting software, or social media booking channels is
+excluded. The system does not send out SMS or email alerts on its own; staff need
+to check the dashboard or rentals page directly to see which returns are due today
+or already late.</p>

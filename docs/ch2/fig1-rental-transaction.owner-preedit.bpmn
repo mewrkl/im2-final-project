@@ -1,0 +1,354 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_Fig1" targetNamespace="http://cis1204/photorental" exporter="bpmn-js (https://demo.bpmn.io)" exporterVersion="18.16.0">
+  <bpmn:collaboration id="Collaboration_Fig1">
+    <bpmn:participant id="Pool_Customer" name="Customer" />
+    <bpmn:participant id="Pool_Shop" name="Rental Shop" processRef="Process_RentalShop" />
+    <bpmn:messageFlow id="MF_01" name="Rental Request" sourceRef="Pool_Customer" targetRef="Start_Request" />
+    <bpmn:messageFlow id="MF_02" name="Equipment &#38; Receipt" sourceRef="Task_IssueAgreement" targetRef="Pool_Customer" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_RentalShop" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_System" name="System">
+        <bpmn:flowNodeRef>Task_CreateCustomer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_QueryInventory</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeCancel</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_InformAlternatives</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Cancelled</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_1om5a0u</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Staff" name="Rental Shop Staff">
+        <bpmn:flowNodeRef>Start_Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_VerifyIdentity</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Registered</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RequestInfo</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Evt_ReceiveInfo</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeCustomer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_CustomerActive</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SearchAvailability</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Handover</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_IssueAgreement</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CollectDeposit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RecordCondition</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_UnitAvailable</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Request" name="Rental Request Received">
+      <bpmn:outgoing>F_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Start_Request_def" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_VerifyIdentity" name="Verify Customer Identity">
+      <bpmn:incoming>F_01</bpmn:incoming>
+      <bpmn:outgoing>F_02</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_Registered" name="Registered?">
+      <bpmn:incoming>F_02</bpmn:incoming>
+      <bpmn:outgoing>F_03</bpmn:outgoing>
+      <bpmn:outgoing>F_07</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_RequestInfo" name="Request Customer Info">
+      <bpmn:incoming>F_03</bpmn:incoming>
+      <bpmn:outgoing>F_04</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:intermediateCatchEvent id="Evt_ReceiveInfo" name="Receive Info">
+      <bpmn:incoming>F_04</bpmn:incoming>
+      <bpmn:outgoing>F_05</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Evt_ReceiveInfo_def" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:exclusiveGateway id="Gw_MergeCustomer">
+      <bpmn:incoming>F_06</bpmn:incoming>
+      <bpmn:incoming>F_07</bpmn:incoming>
+      <bpmn:outgoing>F_08</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_CustomerActive" name="Customer Active?">
+      <bpmn:incoming>F_08</bpmn:incoming>
+      <bpmn:outgoing>F_09</bpmn:outgoing>
+      <bpmn:outgoing>F_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_SearchAvailability" name="Search Availability (catalog search or QR scan)">
+      <bpmn:incoming>F_09</bpmn:incoming>
+      <bpmn:incoming>Flow_1n6nf8v</bpmn:incoming>
+      <bpmn:outgoing>F_12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Task_CreateCustomer" name="Create Customer Record">
+      <bpmn:incoming>F_05</bpmn:incoming>
+      <bpmn:outgoing>F_06</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_QueryInventory" name="Query Inventory">
+      <bpmn:incoming>F_12</bpmn:incoming>
+      <bpmn:outgoing>F_13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="End_Handover" name="Handover Complete">
+      <bpmn:incoming>F_20</bpmn:incoming>
+      <bpmn:messageEventDefinition id="End_Handover_def" />
+    </bpmn:endEvent>
+    <bpmn:userTask id="Task_IssueAgreement" name="Issue Agreement &#38; Equipment">
+      <bpmn:incoming>F_18</bpmn:incoming>
+      <bpmn:outgoing>F_20</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_CollectDeposit" name="Collect Security Deposit">
+      <bpmn:incoming>F_17</bpmn:incoming>
+      <bpmn:outgoing>F_18</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_RecordCondition" name="Record Condition at Checkout">
+      <bpmn:incoming>F_14</bpmn:incoming>
+      <bpmn:outgoing>F_17</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_UnitAvailable" name="Available?">
+      <bpmn:incoming>F_13</bpmn:incoming>
+      <bpmn:outgoing>F_14</bpmn:outgoing>
+      <bpmn:outgoing>F_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_MergeCancel">
+      <bpmn:incoming>F_15</bpmn:incoming>
+      <bpmn:outgoing>F_15b</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Task_InformAlternatives" name="Inform &#38; Suggest Alternatives">
+      <bpmn:incoming>F_15b</bpmn:incoming>
+      <bpmn:outgoing>F_16</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="End_Cancelled" name="Rental Cancelled">
+      <bpmn:incoming>F_16</bpmn:incoming>
+      <bpmn:messageEventDefinition id="End_Cancelled_def" />
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Activity_1om5a0u" name="Reactivate Customer Account">
+      <bpmn:incoming>F_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_1n6nf8v</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="F_01" sourceRef="Start_Request" targetRef="Task_VerifyIdentity" />
+    <bpmn:sequenceFlow id="F_02" sourceRef="Task_VerifyIdentity" targetRef="Gw_Registered" />
+    <bpmn:sequenceFlow id="F_03" name="No" sourceRef="Gw_Registered" targetRef="Task_RequestInfo" />
+    <bpmn:sequenceFlow id="F_07" name="Yes" sourceRef="Gw_Registered" targetRef="Gw_MergeCustomer" />
+    <bpmn:sequenceFlow id="F_04" sourceRef="Task_RequestInfo" targetRef="Evt_ReceiveInfo" />
+    <bpmn:sequenceFlow id="F_05" sourceRef="Evt_ReceiveInfo" targetRef="Task_CreateCustomer" />
+    <bpmn:sequenceFlow id="F_06" sourceRef="Task_CreateCustomer" targetRef="Gw_MergeCustomer" />
+    <bpmn:sequenceFlow id="F_08" sourceRef="Gw_MergeCustomer" targetRef="Gw_CustomerActive" />
+    <bpmn:sequenceFlow id="F_09" name="Yes" sourceRef="Gw_CustomerActive" targetRef="Task_SearchAvailability" />
+    <bpmn:sequenceFlow id="F_10" name="No" sourceRef="Gw_CustomerActive" targetRef="Activity_1om5a0u" />
+    <bpmn:sequenceFlow id="Flow_1n6nf8v" sourceRef="Activity_1om5a0u" targetRef="Task_SearchAvailability" />
+    <bpmn:sequenceFlow id="F_12" sourceRef="Task_SearchAvailability" targetRef="Task_QueryInventory" />
+    <bpmn:sequenceFlow id="F_13" sourceRef="Task_QueryInventory" targetRef="Gw_UnitAvailable" />
+    <bpmn:sequenceFlow id="F_20" sourceRef="Task_IssueAgreement" targetRef="End_Handover" />
+    <bpmn:sequenceFlow id="F_18" sourceRef="Task_CollectDeposit" targetRef="Task_IssueAgreement" />
+    <bpmn:sequenceFlow id="F_17" sourceRef="Task_RecordCondition" targetRef="Task_CollectDeposit" />
+    <bpmn:sequenceFlow id="F_14" name="Yes" sourceRef="Gw_UnitAvailable" targetRef="Task_RecordCondition" />
+    <bpmn:sequenceFlow id="F_15" name="No" sourceRef="Gw_UnitAvailable" targetRef="Gw_MergeCancel" />
+    <bpmn:sequenceFlow id="F_15b" sourceRef="Gw_MergeCancel" targetRef="Task_InformAlternatives" />
+    <bpmn:sequenceFlow id="F_16" sourceRef="Task_InformAlternatives" targetRef="End_Cancelled" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_Fig1">
+      <bpmndi:BPMNShape id="Pool_Customer_di" bpmnElement="Pool_Customer" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="1700" height="60" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Pool_Shop_di" bpmnElement="Pool_Shop" isHorizontal="true">
+        <dc:Bounds x="160" y="180" width="1700" height="500" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_System_di" bpmnElement="Lane_System" isHorizontal="true">
+        <dc:Bounds x="190" y="400" width="1670" height="280" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Staff_di" bpmnElement="Lane_Staff" isHorizontal="true">
+        <dc:Bounds x="190" y="180" width="1670" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_Request_di" bpmnElement="Start_Request">
+        <dc:Bounds x="272" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="252" y="305" width="76" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_VerifyIdentity_di" bpmnElement="Task_VerifyIdentity">
+        <dc:Bounds x="340" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Registered_di" bpmnElement="Gw_Registered" isMarkerVisible="true">
+        <dc:Bounds x="490" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="485" y="312" width="60" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RequestInfo_di" bpmnElement="Task_RequestInfo">
+        <dc:Bounds x="580" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Evt_ReceiveInfo_di" bpmnElement="Evt_ReceiveInfo">
+        <dc:Bounds x="730" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="717" y="222" width="62" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeCustomer_di" bpmnElement="Gw_MergeCustomer" isMarkerVisible="true">
+        <dc:Bounds x="810" y="255" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_CustomerActive_di" bpmnElement="Gw_CustomerActive" isMarkerVisible="true">
+        <dc:Bounds x="900" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="881" y="231" width="87" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_SearchAvailability_di" bpmnElement="Task_SearchAvailability">
+        <dc:Bounds x="990" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CreateCustomer_di" bpmnElement="Task_CreateCustomer">
+        <dc:Bounds x="580" y="430" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_QueryInventory_di" bpmnElement="Task_QueryInventory">
+        <dc:Bounds x="1065" y="430" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_Handover_di" bpmnElement="End_Handover">
+        <dc:Bounds x="1802" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1797" y="305" width="48" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_IssueAgreement_di" bpmnElement="Task_IssueAgreement">
+        <dc:Bounds x="1650" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CollectDeposit_di" bpmnElement="Task_CollectDeposit">
+        <dc:Bounds x="1490" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RecordCondition_di" bpmnElement="Task_RecordCondition">
+        <dc:Bounds x="1370" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_UnitAvailable_di" bpmnElement="Gw_UnitAvailable" isMarkerVisible="true">
+        <dc:Bounds x="1245" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1244" y="231" width="51" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeCancel_di" bpmnElement="Gw_MergeCancel" isMarkerVisible="true">
+        <dc:Bounds x="1305" y="575" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_InformAlternatives_di" bpmnElement="Task_InformAlternatives">
+        <dc:Bounds x="1390" y="560" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_Cancelled_di" bpmnElement="End_Cancelled">
+        <dc:Bounds x="1540" y="582" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1517" y="625" width="84" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_1lii544" bpmnElement="Activity_1om5a0u">
+        <dc:Bounds x="875" y="490" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="F_01_di" bpmnElement="F_01">
+        <di:waypoint x="308" y="280" />
+        <di:waypoint x="340" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_02_di" bpmnElement="F_02">
+        <di:waypoint x="440" y="280" />
+        <di:waypoint x="490" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_03_di" bpmnElement="F_03">
+        <di:waypoint x="540" y="280" />
+        <di:waypoint x="580" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="553" y="262" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_04_di" bpmnElement="F_04">
+        <di:waypoint x="680" y="280" />
+        <di:waypoint x="730" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_05_di" bpmnElement="F_05">
+        <di:waypoint x="748" y="298" />
+        <di:waypoint x="748" y="410" />
+        <di:waypoint x="630" y="410" />
+        <di:waypoint x="630" y="430" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_06_di" bpmnElement="F_06">
+        <di:waypoint x="680" y="470" />
+        <di:waypoint x="835" y="470" />
+        <di:waypoint x="835" y="305" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_07_di" bpmnElement="F_07">
+        <di:waypoint x="515" y="255" />
+        <di:waypoint x="515" y="210" />
+        <di:waypoint x="835" y="210" />
+        <di:waypoint x="835" y="255" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="663" y="192" width="18" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_08_di" bpmnElement="F_08">
+        <di:waypoint x="860" y="280" />
+        <di:waypoint x="900" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_09_di" bpmnElement="F_09">
+        <di:waypoint x="950" y="280" />
+        <di:waypoint x="990" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="961" y="262" width="18" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_10_di" bpmnElement="F_10">
+        <di:waypoint x="925" y="305" />
+        <di:waypoint x="925" y="490" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="911" y="314" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_12_di" bpmnElement="F_12">
+        <di:waypoint x="1040" y="320" />
+        <di:waypoint x="1040" y="470" />
+        <di:waypoint x="1065" y="470" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_13_di" bpmnElement="F_13">
+        <di:waypoint x="1115" y="430" />
+        <di:waypoint x="1115" y="280" />
+        <di:waypoint x="1245" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_14_di" bpmnElement="F_14">
+        <di:waypoint x="1295" y="280" />
+        <di:waypoint x="1370" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1324" y="262" width="18" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_15_di" bpmnElement="F_15">
+        <di:waypoint x="1270" y="305" />
+        <di:waypoint x="1270" y="600" />
+        <di:waypoint x="1305" y="600" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1280" y="321" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_15b_di" bpmnElement="F_15b">
+        <di:waypoint x="1355" y="600" />
+        <di:waypoint x="1390" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_16_di" bpmnElement="F_16">
+        <di:waypoint x="1490" y="600" />
+        <di:waypoint x="1540" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_17_di" bpmnElement="F_17">
+        <di:waypoint x="1470" y="280" />
+        <di:waypoint x="1490" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_18_di" bpmnElement="F_18">
+        <di:waypoint x="1590" y="280" />
+        <di:waypoint x="1650" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F_20_di" bpmnElement="F_20">
+        <di:waypoint x="1750" y="280" />
+        <di:waypoint x="1802" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_1n6nf8v_di" bpmnElement="Flow_1n6nf8v">
+        <di:waypoint x="975" y="530" />
+        <di:waypoint x="1000" y="530" />
+        <di:waypoint x="1000" y="320" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MF_01_di" bpmnElement="MF_01">
+        <di:waypoint x="290" y="140" />
+        <di:waypoint x="290" y="262" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="300" y="175" width="76" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MF_02_di" bpmnElement="MF_02">
+        <di:waypoint x="1700" y="240" />
+        <di:waypoint x="1700" y="140" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1729" y="165" width="63" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

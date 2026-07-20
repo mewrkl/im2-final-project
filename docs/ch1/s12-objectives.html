@@ -1,0 +1,110 @@
+<meta charset="utf-8">
+<title>Section 1.2 - Objectives</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h2 { font-size: 13pt; font-weight: bold; margin: 0 0 0.6em 0; }
+  h3 { font-size: 12pt; font-weight: bold; margin: 1.6em 0 0.5em 0; }
+  p { text-align: justify; margin: 0.8em 0; }
+  ul { margin: 0.8em 0; padding-left: 28px; }
+  li { text-align: justify; margin: 0.6em 0; }
+</style>
+
+<h2>1.2 Objectives</h2>
+
+<h3>1.2.1 General Objectives</h3>
+
+<p>This project developed and implemented a relational database-driven photography
+equipment rental management system that covers serialized equipment inventory,
+rental periods and return status, and customer records, together with complete
+financial accountability through structured deposit tracking, damage assessment,
+late-penalty computation, and refund status management, and a maintenance history
+for every equipment unit.</p>
+
+<h3>1.2.2 Specific Objectives</h3>
+
+<p>The following specific objectives were formulated to guide the development of
+the system from initial design through implementation:</p>
+
+<ul>
+  <li>An Equipment_Categories table organizes and makes it possible to search and
+  browse all rentable photography equipment, such as camera bodies, lenses,
+  lighting equipment, tripods, and accessories, and carries a default daily rate
+  and deposit rate for each class.</li>
+
+  <li>An Inventory table assigns every individual equipment unit a unique serial
+  number and records its brand, model, daily rental rate, replacement cost,
+  physical condition, and current availability status, so staff can check the
+  state of any specific asset at any time. The replacement cost is required and
+  serves as the anchor for two derived figures: the unit's security deposit and
+  any damage charge, so a single correction to replacement cost keeps both
+  consistent.</li>
+
+  <li>A Customers table holds verified customer profiles, including full name,
+  contact information, government-issued ID type, and account status, with the
+  government ID stored masked (ID type and last four digits only) so every rental
+  transaction stays accountable without keeping full identification numbers on
+  file.</li>
+
+  <li>A Rentals table serves as the main transaction header, recording the
+  checkout date, agreed return date, actual return date, the staff member who
+  processed the rental, the total rental fee, and the rental status, which allows
+  the system to flag overdue rentals and support accurate reporting on rental
+  duration and revenue.</li>
+
+  <li>A Rental_Items table captures each individual equipment unit within a
+  rental, linked to its parent Rentals record, along with checkout condition,
+  return condition, the daily rate applied, and a computed line-item total,
+  supporting multiple items in a single rental transaction.</li>
+
+  <li>A Deposits table, matched one-to-one with its corresponding rental, records
+  the security deposit amount collected, the refund amount disbursed, and the
+  refund status (Held, Full Refund, Partial Refund, or Forfeited), together with
+  the resolution date and notes. When the charges recorded against a rental exceed
+  the deposit, the shortfall is recorded on the same record as an uncovered
+  balance the customer settles later.</li>
+
+  <li>A Damage_Assessments table documents any damage found on equipment during
+  return inspection, recording its severity, the estimated repair cost, and the
+  amount charged to the customer &mdash; which the system computes from the unit's
+  replacement cost using a fixed percentage set by the severity tier. An
+  assessment can be voided by an administrator, with a recorded reason, while the
+  deposit is still held.</li>
+
+  <li>A Maintenance_Logs table records the service history of every equipment
+  unit, including the maintenance type, the quoted and final cost of the work, the
+  stage the job has reached, and the damage assessment that prompted it when there
+  is one.</li>
+
+  <li>A Maintenance_Events table keeps an append-only history of every stage
+  change a maintenance job passes through, recording who moved the job and when,
+  so the full lifecycle of a repair is auditable.</li>
+
+  <li>A Staff_Users table stores staff credentials, assigned role (Staff or
+  Administrator), and account status, putting role-based access control (RBAC) in
+  place across the system.</li>
+
+  <li>A Late_Penalties table, matched one-to-one with the overdue rental it
+  belongs to, computes and stores the penalty owed as the number of days overdue
+  multiplied by a configurable daily penalty rate, resolved by deducting it from
+  the deposit, collecting it separately, or &mdash; for an administrator, with a
+  reason &mdash; waiving it.</li>
+
+  <li>The complete database schema is normalized to Third Normal Form (3NF), with
+  all partial and transitive dependencies eliminated, keeping data integrity
+  intact and redundancy minimized across the system.</li>
+
+  <li>Structured SQL queries and reports give rental staff and administrators a
+  rental-history view, an equipment-performance report that pairs each unit's
+  utilization with its maintenance cost, deposit and penalty recovery tracking,
+  and a revenue report broken down by period, alongside operational views of
+  currently checked-out items and outstanding deposits.</li>
+</ul>

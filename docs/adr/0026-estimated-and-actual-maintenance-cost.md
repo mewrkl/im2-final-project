@@ -109,3 +109,15 @@ truthful than a typed one when the inputs it derives from actually exist and a
 stated policy connects them. Absent that, computing manufactures false
 precision — and a nullable column admitting "nobody has priced this" is the
 more honest schema.
+
+## Amendment (2026-07-20): the estimate is revisable while the log is open
+
+The estimate is quotable only after diagnosis, which happens after the log is
+created — so it has to be editable, not write-once. `PATCH /api/maintenance/:id`
+sets `estimated_cost` on any open (non-terminal) log; a Completed or Cancelled
+log rejects the edit (409), since `actual_cost` is then the operative figure.
+The write overwrites in place and records no event: `Maintenance_Events` models
+stage transitions (ADR-0025), not field edits, and an estimate is an explicitly
+mutable forecast — overwriting it does not recreate the estimate-vs-actual
+conflation this record removed. A field-level change log remains the deferred
+Tier-3 audit concern.

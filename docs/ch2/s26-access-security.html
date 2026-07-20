@@ -1,0 +1,241 @@
+<meta charset="utf-8">
+<title>Section 2.6 - Access and Security Controls (full section)</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  /* Mirrors the .docx: Heading2 = Arial 13pt bold, Heading3 = Arial 12pt bold, both black. */
+  h2 { font-size: 13pt; font-weight: bold; color: #000; margin: 0 0 0.6em 0; }
+  h3 { font-size: 12pt; font-weight: bold; color: #000; margin: 1.6em 0 0.5em 0; }
+  p { text-align: justify; margin: 0.8em 0; }
+  ul { margin: 0.8em 0; padding-left: 32px; }
+  li { text-align: justify; margin: 0.5em 0; }
+  code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 11pt;
+  }
+  pre {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 10pt;
+    background: #f4f4f4;
+    border: 1px solid #999;
+    padding: 10px 12px;
+    overflow-x: auto;
+    white-space: pre;
+    margin: 0.6em 0;
+  }
+  /* All 26 captions in the .docx are plain-weight italic, left-aligned - matched here. */
+  p.caption {
+    font-style: italic;
+    text-align: left;
+    margin: 1.2em 0 0.4em 0;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0 0 1.2em 0;
+    font-size: 10pt;
+  }
+  th, td {
+    border: 1px solid #000;
+    padding: 4px 8px;
+    text-align: left;
+    vertical-align: top;
+    width: 33.33%;
+    line-height: 1.15;
+  }
+  th { background-color: #D9D9D9; font-weight: bold; }
+</style>
+
+<h2>2.6 Access and Security Controls</h2>
+
+<h3>User Roles</h3>
+
+<p>The system defines two user roles for shop personnel: <b>Staff</b> and
+<b>Administrator</b>.</p>
+
+<ul>
+  <li><b>Staff</b> may perform the day-to-day operational work of the shop:
+  registering customers, checking equipment in and out, recording returns,
+  logging damage assessments and maintenance activity, and managing inventory
+  items and categories.</li>
+
+  <li><b>Administrator</b> has every Staff privilege plus access to functions
+  that affect the shop as a whole: viewing and exporting reports, managing staff
+  accounts (creating accounts, resetting roles, activating/deactivating logins),
+  updating shop-wide settings (the daily late-penalty rate and shop identity
+  details), deleting equipment categories, and the two reversal actions that
+  waive a late penalty or void a damage assessment (each requiring a recorded
+  reason).</li>
+</ul>
+
+<p>Every user, regardless of role, must be signed in before touching any
+operational data &mdash; there is no anonymous access to the system. Role checks
+are enforced on the server for every request that reaches a protected endpoint;
+they are not merely hidden or disabled in the browser interface. A user who is
+not an Administrator receives a rejected request directly from the server even if
+they attempt to call a restricted endpoint directly, bypassing the on-screen
+navigation.</p>
+
+<p class="caption">Table 9. Role privilege summary.</p>
+
+<table>
+  <tr>
+    <th>Capability</th>
+    <th>Staff</th>
+    <th>Administrator</th>
+  </tr>
+  <tr>
+    <td>Customers, Inventory, Categories (create/edit)</td>
+    <td>Yes</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Rentals: checkout, return, damage, maintenance</td>
+    <td>Yes</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Category deletion</td>
+    <td>No</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Waive a late penalty; void a damage assessment (with reason)</td>
+    <td>No</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Reports and CSV export</td>
+    <td>No</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Staff account management</td>
+    <td>No</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>Settings update (penalty rate, shop identity)</td>
+    <td>No</td>
+    <td>Yes</td>
+  </tr>
+  <tr>
+    <td>View settings, use own account (change own password)</td>
+    <td>Yes</td>
+    <td>Yes</td>
+  </tr>
+</table>
+
+<h3>Authentication</h3>
+
+<p>Users sign in with a username and password. Passwords are never stored or
+compared in plaintext. Each password is hashed with bcrypt before it is written
+to the database, and login works by hashing the submitted password and comparing
+it against the stored hash. When a login fails, the server returns a single,
+deliberately generic error message. An unknown username, a wrong password, and a
+deactivated account all produce the same message. A failed attempt therefore
+never reveals which of the three applies, and never confirms that a given
+username exists in the system.</p>
+
+<p>On successful login the server creates a server-side session. The session is
+persisted in a MySQL-backed session store rather than trusted to the client, and
+the browser holds only an opaque session-identifier cookie. That cookie carries
+three markings. <code>httpOnly</code> puts it out of reach of JavaScript running
+on the page, which closes off a common cross-site-scripting attack path.
+<code>sameSite: lax</code> restricts the circumstances under which the browser
+sends it with cross-site requests. <code>Secure</code> is applied automatically
+whenever the connection is actually encrypted (TLS), so credentials are never
+sent unprotected once the system is deployed behind HTTPS. Sessions expire after
+a bounded period. Logging out destroys the session on the server, which
+invalidates the cookie immediately rather than just discarding it
+client-side.</p>
+
+<p>A deactivated staff account cannot authenticate, even with the correct
+password: the account's active flag is checked on every login and blocks the
+session from being created. A signed-in user may also change their own password
+at any time. Doing so requires confirming the current password first, and the
+change is rejected if that password does not match. The new password is hashed
+with the same bcrypt process before being stored.</p>
+
+<h3>Role-Based Access Control (RBAC)</h3>
+
+<p>Access control is enforced at the application layer, through a chain of
+middleware that every incoming request passes through before it reaches business
+logic. The first guard authenticates: it rejects any request that lacks a valid
+session with a <code>401 Unauthorized</code> response. Administrator-only
+endpoints add a second, role guard behind it. That guard inspects the role stored
+in the signed-in user's session, and rejects any user whose role is not
+<code>Administrator</code> with a <code>403 Forbidden</code> response. Because
+the guard is attached to the route itself, the check runs identically no matter
+which client or tool sent the request. There is no way to reach a protected
+action by skipping a screen in the browser.</p>
+
+<p>The role that drives this decision is a column on the staff-account table:</p>
+
+<pre>CREATE TABLE Staff_Users (
+  staff_id       INT AUTO_INCREMENT PRIMARY KEY,
+  username       VARCHAR(50)   NOT NULL,
+  password_hash  VARCHAR(255)  NOT NULL,   -- bcrypt, never plaintext
+  full_name      VARCHAR(150)  NOT NULL,
+  role           ENUM('Staff','Administrator') NOT NULL DEFAULT 'Staff',
+  is_active      TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_staff_username UNIQUE (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;</pre>
+
+<p>The <code>ENUM</code> constrains the <code>role</code> column to exactly two
+values, so the database itself rejects any value outside <code>Staff</code> or
+<code>Administrator</code>. At login, the account is looked up with a
+parameterized query. The username supplied by the client is never concatenated
+into the SQL text; it is only bound as a placeholder value, which prevents SQL
+injection:</p>
+
+<pre>SELECT staff_id, username, password_hash, full_name, role, is_active
+FROM Staff_Users
+WHERE username = ?</pre>
+
+<p>All other statements throughout the system follow the same
+parameterized-query discipline. The role value returned by this lookup is copied
+into the server-side session, and that copy is what every subsequent request's
+role guard checks. The client never supplies its own role and cannot alter it.</p>
+
+<p>Privileges are enforced entirely in the application layer against this
+<code>role</code> column, rather than through separate MySQL user accounts and
+<code>GRANT</code> statements per role. The application connects to the database
+through a single pooled connection identity. This is the appropriate model for a
+single deployed application serving all users through its own authenticated
+sessions: the database does not need to distinguish shop staff from one another
+at the connection level, because the application already does so before any query
+is issued. The database still enforces its own layer of integrity, independently
+of these access checks, through primary and foreign keys, <code>UNIQUE</code> and
+<code>CHECK</code> constraints, and typed columns. Data correctness therefore does
+not depend solely on the application behaving correctly.</p>
+
+<h3>Data Privacy</h3>
+
+<p>Customer government identification is stored in masked form only: the ID type
+and the last four characters of the number. Alongside it the system keeps a keyed
+one-way hash of the full number, used solely to detect duplicate registrations.
+The full ID number itself is never written to the database and never appears in
+server logs. It is discarded in memory immediately after the masked value and the
+hash have been derived from it. This follows the data-minimization principle of
+the Data Privacy Act of 2012 (Republic Act 10173): only the minimum identifying
+information needed for day-to-day shop operations and duplicate-customer
+detection is retained, and the complete government-issued number is never
+persisted anywhere in the system.</p>
+
+<p>Password hashes are subject to the same discipline. They are written to and
+read from the database as needed for authentication, but are never included in
+log output. Server error responses are likewise scrubbed before they reach the
+client. A request that fails returns a generic JSON error message and an
+appropriate HTTP status code &mdash; never the underlying SQL statement, error
+code, or stack trace. Internal database structure therefore cannot be inferred
+from a failed request.</p>

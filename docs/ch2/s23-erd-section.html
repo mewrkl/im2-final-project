@@ -1,0 +1,209 @@
+<meta charset="utf-8">
+<title>Section 2.3 - ERD</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h1 { font-size: 16pt; margin-top: 0; }
+  p { text-align: justify; margin: 0.8em 0; }
+  .figcaption, .tblcaption { font-weight: bold; margin: 1.4em 0 0.6em 0; }
+  .placeholder {
+    border: 1px dashed #999;
+    background: #f4f4f4;
+    padding: 14px 12px;
+    text-align: center;
+    font-style: italic;
+    font-size: 11pt;
+    color: #444;
+    margin: 0.6em 0;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0.6em 0 1.2em 0;
+    font-size: 9.5pt;
+  }
+  th, td {
+    border: 1px solid #000;
+    padding: 4px 7px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background-color: #d9d9d9; font-weight: bold; }
+  td:nth-child(2), td:nth-child(3), td:nth-child(4) {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 8.5pt;
+  }
+  tr.group td { border-top: 2px solid #000; }
+</style>
+
+<h1>2.3 ERD</h1>
+
+<p>The system's database consists of eleven domain tables in Third Normal Form
+(3NF) plus a single-row configuration table. Every relationship between tables
+is enforced with an explicit foreign key constraint at the database level,
+including the delete behavior appropriate to that relationship (cascading,
+restricting, or nulling), so referential integrity does not depend on
+application code behaving correctly.</p>
+
+<div class="placeholder">[Insert erd.svg here &mdash; delete this box]</div>
+
+<p class="figcaption">Figure 3. Entity-Relationship Diagram</p>
+
+<p>At the center of the diagram, Rentals is a header table that owns one or more
+Rental_Items lines, one line per serialized unit checked out on that rental;
+deleting a rental cascades to its lines because a line has no meaning without
+its header. Each rental optionally carries exactly one Deposits row and, once
+returned late, exactly one Late_Penalties row &mdash; both are one-to-one
+relationships with Rentals, protected from deletion because they are financial
+records. A returned Rental_Items line can be attached to a Damage_Assessments
+row, and a damage assessment can in turn spawn a Maintenance_Logs row against
+the affected Inventory unit, forming a damage-to-maintenance chain that also
+tracks maintenance performed independently of any damage event. Each
+Maintenance_Logs row accumulates an append-only Maintenance_Events history &mdash;
+one row per stage change, recording who moved the job and when &mdash; deleted
+with its parent log (the one cascade outside the Rentals-to-lines composition).
+Inventory units
+are classified by Equipment_Categories, and every rental is tied to the
+Customers record that rented the equipment and the Staff_Users account that
+processed it.</p>
+
+<p class="tblcaption">Table 2. List of Tables and Fields (Basic Schema)</p>
+
+<table>
+<thead>
+<tr><th>Table</th><th>Field</th><th>Type</th><th>Constraints</th></tr>
+</thead>
+<tbody>
+<tr><td>Equipment_Categories</td><td>category_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Equipment_Categories</td><td>name</td><td>VARCHAR(100)</td><td>NOT NULL, UNIQUE</td></tr>
+<tr><td>Equipment_Categories</td><td>description</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Equipment_Categories</td><td>default_daily_rate</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (default_daily_rate &gt;= 0)</td></tr>
+<tr><td>Equipment_Categories</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Inventory</td><td>inventory_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Inventory</td><td>category_id</td><td>INT</td><td>NOT NULL, FK -&gt; Equipment_Categories(category_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Inventory</td><td>serial_number</td><td>VARCHAR(100)</td><td>NOT NULL, UNIQUE</td></tr>
+<tr><td>Inventory</td><td>model</td><td>VARCHAR(150)</td><td>NOT NULL</td></tr>
+<tr><td>Inventory</td><td>brand</td><td>VARCHAR(100)</td><td>NULL</td></tr>
+<tr><td>Inventory</td><td>daily_rate</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (daily_rate &gt;= 0)</td></tr>
+<tr><td>Inventory</td><td>deposit_amount</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (deposit_amount &gt;= 0)</td></tr>
+<tr><td>Inventory</td><td>replacement_cost</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (replacement_cost &gt;= 0)</td></tr>
+<tr><td>Inventory</td><td>availability</td><td>ENUM('Available','Rented Out','Under Maintenance','Retired')</td><td>NOT NULL, DEFAULT 'Available'</td></tr>
+<tr><td>Inventory</td><td>condition_notes</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Inventory</td><td>acquired_date</td><td>DATE</td><td>NULL, CHECK (acquired_date IS NULL OR acquired_date &gt;= '1900-01-01')</td></tr>
+<tr><td>Inventory</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr><td>Inventory</td><td>updated_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Customers</td><td>customer_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Customers</td><td>first_name</td><td>VARCHAR(100)</td><td>NOT NULL</td></tr>
+<tr><td>Customers</td><td>last_name</td><td>VARCHAR(100)</td><td>NOT NULL</td></tr>
+<tr><td>Customers</td><td>phone</td><td>VARCHAR(30)</td><td>NULL</td></tr>
+<tr><td>Customers</td><td>email</td><td>VARCHAR(150)</td><td>NULL</td></tr>
+<tr><td>Customers</td><td>address</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Customers</td><td>gov_id_type</td><td>VARCHAR(40)</td><td>NULL</td></tr>
+<tr><td>Customers</td><td>gov_id_last4</td><td>CHAR(4)</td><td>NULL</td></tr>
+<tr><td>Customers</td><td>gov_id_hash</td><td>CHAR(64)</td><td>NULL, UNIQUE</td></tr>
+<tr><td>Customers</td><td>is_active</td><td>TINYINT(1)</td><td>NOT NULL, DEFAULT 1</td></tr>
+<tr><td>Customers</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Staff_Users</td><td>staff_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Staff_Users</td><td>username</td><td>VARCHAR(50)</td><td>NOT NULL, UNIQUE</td></tr>
+<tr><td>Staff_Users</td><td>password_hash</td><td>VARCHAR(255)</td><td>NOT NULL</td></tr>
+<tr><td>Staff_Users</td><td>full_name</td><td>VARCHAR(150)</td><td>NOT NULL</td></tr>
+<tr><td>Staff_Users</td><td>role</td><td>ENUM('Staff','Administrator')</td><td>NOT NULL, DEFAULT 'Staff'</td></tr>
+<tr><td>Staff_Users</td><td>is_active</td><td>TINYINT(1)</td><td>NOT NULL, DEFAULT 1</td></tr>
+<tr><td>Staff_Users</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Rentals</td><td>rental_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Rentals</td><td>customer_id</td><td>INT</td><td>NOT NULL, FK -&gt; Customers(customer_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Rentals</td><td>staff_id</td><td>INT</td><td>NOT NULL, FK -&gt; Staff_Users(staff_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Rentals</td><td>rental_date</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr><td>Rentals</td><td>expected_return_date</td><td>DATE</td><td>NOT NULL, CHECK (expected_return_date &gt;= DATE(rental_date))</td></tr>
+<tr><td>Rentals</td><td>actual_return_date</td><td>DATETIME</td><td>NULL, CHECK (actual_return_date IS NULL OR actual_return_date &gt;= rental_date)</td></tr>
+<tr><td>Rentals</td><td>status</td><td>ENUM('Active','Returned','Overdue')</td><td>NOT NULL, DEFAULT 'Active'</td></tr>
+<tr><td>Rentals</td><td>total_amount</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (total_amount &gt;= 0)</td></tr>
+<tr><td>Rentals</td><td>notes</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Rentals</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Rental_Items</td><td>rental_item_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Rental_Items</td><td>rental_id</td><td>INT</td><td>NOT NULL, FK -&gt; Rentals(rental_id) ON DELETE CASCADE ON UPDATE CASCADE, UNIQUE (rental_id, inventory_id)</td></tr>
+<tr><td>Rental_Items</td><td>inventory_id</td><td>INT</td><td>NOT NULL, FK -&gt; Inventory(inventory_id) ON DELETE RESTRICT ON UPDATE CASCADE, UNIQUE (rental_id, inventory_id)</td></tr>
+<tr><td>Rental_Items</td><td>daily_rate</td><td>DECIMAL(10,2)</td><td>NOT NULL, CHECK (daily_rate &gt;= 0)</td></tr>
+<tr><td>Rental_Items</td><td>checkout_condition</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Rental_Items</td><td>returned_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr><td>Rental_Items</td><td>return_condition</td><td>ENUM('Good','Damaged','Lost')</td><td>NULL</td></tr>
+<tr><td>Rental_Items</td><td>line_subtotal</td><td>DECIMAL(10,2)</td><td>NOT NULL, CHECK (line_subtotal &gt;= 0)</td></tr>
+<tr class="group"><td>Deposits</td><td>deposit_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Deposits</td><td>rental_id</td><td>INT</td><td>NOT NULL, UNIQUE, FK -&gt; Rentals(rental_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Deposits</td><td>amount</td><td>DECIMAL(10,2)</td><td>NOT NULL, CHECK (amount &gt;= 0)</td></tr>
+<tr><td>Deposits</td><td>status</td><td>ENUM('Held','Full Refund','Partial Refund','Forfeited')</td><td>NOT NULL, DEFAULT 'Held'</td></tr>
+<tr><td>Deposits</td><td>refund_amount</td><td>DECIMAL(10,2)</td><td>NULL, CHECK (refund_amount IS NULL OR (refund_amount &gt;= 0 AND refund_amount &lt;= amount))</td></tr>
+<tr><td>Deposits</td><td>collection_method</td><td>ENUM('Cash','GCash')</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>reference_no</td><td>VARCHAR(50)</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>refund_method</td><td>ENUM('Cash','GCash')</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>refund_reference_no</td><td>VARCHAR(50)</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>resolved_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>uncovered_amount</td><td>DECIMAL(10,2)</td><td>NULL, CHECK (uncovered_amount IS NULL OR uncovered_amount &gt; 0), CHECK ((uncovered_amount IS NULL) = (uncovered_status IS NULL))</td></tr>
+<tr><td>Deposits</td><td>uncovered_status</td><td>ENUM('Outstanding','Paid','Written Off')</td><td>NULL, CHECK ((uncovered_amount IS NULL) = (uncovered_status IS NULL))</td></tr>
+<tr><td>Deposits</td><td>balance_method</td><td>ENUM('Cash','GCash')</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>balance_reference_no</td><td>VARCHAR(50)</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>notes</td><td>VARCHAR(255)</td><td>NULL</td></tr>
+<tr><td>Deposits</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Damage_Assessments</td><td>assessment_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Damage_Assessments</td><td>rental_item_id</td><td>INT</td><td>NOT NULL, FK -&gt; Rental_Items(rental_item_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Damage_Assessments</td><td>assessed_by</td><td>INT</td><td>NOT NULL, FK -&gt; Staff_Users(staff_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Damage_Assessments</td><td>severity</td><td>ENUM('Minor','Moderate','Severe','Total Loss')</td><td>NOT NULL</td></tr>
+<tr><td>Damage_Assessments</td><td>description</td><td>VARCHAR(500)</td><td>NOT NULL</td></tr>
+<tr><td>Damage_Assessments</td><td>repair_cost</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (repair_cost &gt;= 0)</td></tr>
+<tr><td>Damage_Assessments</td><td>charge_to_customer</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (charge_to_customer &gt;= 0)</td></tr>
+<tr><td>Damage_Assessments</td><td>assessed_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr><td>Damage_Assessments</td><td>status</td><td>ENUM('Active','Voided')</td><td>NOT NULL, DEFAULT 'Active'</td></tr>
+<tr><td>Damage_Assessments</td><td>void_reason</td><td>VARCHAR(500)</td><td>NULL, CHECK (void fields present iff status = 'Voided')</td></tr>
+<tr><td>Damage_Assessments</td><td>voided_by</td><td>INT</td><td>NULL, FK -&gt; Staff_Users(staff_id)</td></tr>
+<tr><td>Damage_Assessments</td><td>voided_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr class="group"><td>Maintenance_Logs</td><td>maintenance_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Maintenance_Logs</td><td>inventory_id</td><td>INT</td><td>NOT NULL, FK -&gt; Inventory(inventory_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Maintenance_Logs</td><td>assessment_id</td><td>INT</td><td>NULL, FK -&gt; Damage_Assessments(assessment_id) ON DELETE SET NULL ON UPDATE CASCADE</td></tr>
+<tr><td>Maintenance_Logs</td><td>maintenance_type</td><td>ENUM('Preventive','Corrective','Cleaning','Calibration')</td><td>NOT NULL</td></tr>
+<tr><td>Maintenance_Logs</td><td>status</td><td>ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled')</td><td>NOT NULL, DEFAULT 'Scheduled'</td></tr>
+<tr><td>Maintenance_Logs</td><td>description</td><td>VARCHAR(500)</td><td>NULL</td></tr>
+<tr><td>Maintenance_Logs</td><td>estimated_cost</td><td>DECIMAL(10,2)</td><td>NULL, CHECK (estimated_cost IS NULL OR estimated_cost &gt;= 0)</td></tr>
+<tr><td>Maintenance_Logs</td><td>actual_cost</td><td>DECIMAL(10,2)</td><td>NULL, CHECK (actual_cost IS NULL OR actual_cost &gt;= 0), CHECK (status &lt;&gt; 'Completed' OR actual_cost IS NOT NULL)</td></tr>
+<tr><td>Maintenance_Logs</td><td>performed_by</td><td>VARCHAR(150)</td><td>NULL</td></tr>
+<tr><td>Maintenance_Logs</td><td>started_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr><td>Maintenance_Logs</td><td>completed_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr><td>Maintenance_Logs</td><td>created_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Maintenance_Events</td><td>event_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Maintenance_Events</td><td>maintenance_id</td><td>INT</td><td>NOT NULL, FK -&gt; Maintenance_Logs(maintenance_id) ON DELETE CASCADE ON UPDATE CASCADE</td></tr>
+<tr><td>Maintenance_Events</td><td>from_stage</td><td>ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled')</td><td>NULL (only on the creation event)</td></tr>
+<tr><td>Maintenance_Events</td><td>to_stage</td><td>ENUM('Scheduled','Diagnosing','Awaiting Parts','In Progress','Testing','Completed','Cancelled')</td><td>NOT NULL, CHECK (from_stage IS NULL OR from_stage &lt;&gt; to_stage)</td></tr>
+<tr><td>Maintenance_Events</td><td>note</td><td>VARCHAR(500)</td><td>NULL</td></tr>
+<tr><td>Maintenance_Events</td><td>recorded_by</td><td>INT</td><td>NOT NULL, FK -&gt; Staff_Users(staff_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Maintenance_Events</td><td>recorded_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr class="group"><td>Late_Penalties</td><td>penalty_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Late_Penalties</td><td>rental_id</td><td>INT</td><td>NOT NULL, UNIQUE, FK -&gt; Rentals(rental_id) ON DELETE RESTRICT ON UPDATE CASCADE</td></tr>
+<tr><td>Late_Penalties</td><td>days_overdue</td><td>INT</td><td>NOT NULL, CHECK (days_overdue &gt;= 1)</td></tr>
+<tr><td>Late_Penalties</td><td>daily_penalty_rate</td><td>DECIMAL(10,2)</td><td>NOT NULL, CHECK (daily_penalty_rate &gt;= 0)</td></tr>
+<tr><td>Late_Penalties</td><td>penalty_amount</td><td>DECIMAL(10,2)</td><td>GENERATED ALWAYS AS (days_overdue * daily_penalty_rate) STORED</td></tr>
+<tr><td>Late_Penalties</td><td>status</td><td>ENUM('Pending','Resolved','Waived')</td><td>NOT NULL, DEFAULT 'Pending'</td></tr>
+<tr><td>Late_Penalties</td><td>resolution_method</td><td>ENUM('Deposit Deduction','Separate Payment')</td><td>NULL</td></tr>
+<tr><td>Late_Penalties</td><td>payment_method</td><td>ENUM('Cash','GCash')</td><td>NULL</td></tr>
+<tr><td>Late_Penalties</td><td>reference_no</td><td>VARCHAR(50)</td><td>NULL</td></tr>
+<tr><td>Late_Penalties</td><td>assessed_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP</td></tr>
+<tr><td>Late_Penalties</td><td>resolved_by</td><td>INT</td><td>NULL, FK -&gt; Staff_Users(staff_id)</td></tr>
+<tr><td>Late_Penalties</td><td>resolved_at</td><td>DATETIME</td><td>NULL</td></tr>
+<tr><td>Late_Penalties</td><td>waive_reason</td><td>VARCHAR(500)</td><td>NULL, CHECK (waive_reason present iff status = 'Waived')</td></tr>
+<tr class="group"><td>Settings (configuration table, not part of the 11-table domain set)</td><td>setting_id</td><td>INT</td><td>PK, AUTO_INCREMENT</td></tr>
+<tr><td>Settings</td><td>daily_penalty_rate</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (daily_penalty_rate &gt;= 0)</td></tr>
+<tr><td>Settings</td><td>shop_name</td><td>VARCHAR(150)</td><td>NOT NULL, DEFAULT 'GGF Rentals'</td></tr>
+<tr><td>Settings</td><td>shop_address</td><td>VARCHAR(255)</td><td>NOT NULL, DEFAULT ''</td></tr>
+<tr><td>Settings</td><td>shop_phone</td><td>VARCHAR(50)</td><td>NOT NULL, DEFAULT ''</td></tr>
+<tr><td>Settings</td><td>updated_at</td><td>DATETIME</td><td>NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</td></tr>
+</tbody>
+</table>
+
+<p>A framework-owned session-store table also exists to persist logged-in web
+sessions; it holds no business data and is not part of the domain schema.</p>

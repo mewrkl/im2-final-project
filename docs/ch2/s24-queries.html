@@ -1,0 +1,259 @@
+<meta charset="utf-8">
+<title>Section 2.4 - SQL Queries Used</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h1 { font-size: 16pt; margin-top: 0; }
+  h2 { font-size: 13pt; margin-top: 2em; border-bottom: 1px solid #000; padding-bottom: 4px; }
+  p { text-align: justify; margin: 0.8em 0; }
+  pre {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 10pt;
+    background: #f4f4f4;
+    border: 1px solid #999;
+    padding: 10px 12px;
+    overflow-x: auto;
+    white-space: pre;
+    margin: 0.6em 0;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0.6em 0 1.2em 0;
+    font-size: 10.5pt;
+  }
+  caption {
+    caption-side: top;
+    text-align: left;
+    font-weight: bold;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12pt;
+    margin-bottom: 6px;
+  }
+  th, td {
+    border: 1px solid #000;
+    padding: 5px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background-color: #d9d9d9;
+    font-weight: bold;
+  }
+  td.money, th.money { text-align: right; }
+  td.num, th.num { text-align: right; }
+  .note {
+    font-size: 11pt;
+    font-style: italic;
+  }
+</style>
+
+<h1>2.4 SQL Queries Used</h1>
+
+<p>This section presents five SQL queries drawn from the Photography Equipment
+Rental Management System, one from each of its main modules: Customers,
+Inventory, Rentals, Deposits, and Late Penalties. Each query is shown with its
+purpose, its SQL code, and the actual rows the database returned. The queries
+are presented in simplified form &mdash; the running application adds optional
+search filters and page limits to several of them, and those optional clauses
+are omitted here so that each statement shows one idea clearly. The tables,
+columns, joins, and conditions are otherwise exactly those the system uses.</p>
+
+<p>Every result below was captured on 16 July 2026 by running the query against
+a copy of the project database built from the project's own schema and seed
+scripts (20 customers, 40 inventory units, 30 rentals, 27 deposits, and 5 late
+penalties). All five queries are read-only; none of them changes any data.</p>
+
+<h2>Query 1: List All Active Customers</h2>
+
+<p><strong>Purpose:</strong> Show every customer who is still active, so that
+staff do not offer a rental to a deactivated account. A customer is never
+deleted from the database &mdash; the account is switched off by setting
+<code>is_active</code> to 0 &mdash; so this filter is what separates a current
+customer from a closed one.</p>
+
+<pre>SELECT customer_id, first_name, last_name, phone, email
+  FROM Customers
+ WHERE is_active = 1
+ ORDER BY last_name, first_name;</pre>
+
+<table>
+<caption>Table 3. All active customers</caption>
+<thead>
+<tr><th class="num">customer_id</th><th>first_name</th><th>last_name</th><th>phone</th><th>email</th></tr>
+</thead>
+<tbody>
+<tr><td class="num">20</td><td>Christian</td><td>Aguilar</td><td>09771234520</td><td>christian.aguilar@gmail.com</td></tr>
+<tr><td class="num">8</td><td>Joseph</td><td>Bautista</td><td>09182345608</td><td>joseph.bautista@yahoo.com</td></tr>
+<tr><td class="num">14</td><td>Gabriel</td><td>Castillo</td><td>09331234514</td><td>gabriel.castillo@gmail.com</td></tr>
+<tr><td class="num">18</td><td>Nathaniel</td><td>Cruz</td><td>09631234518</td><td>nathaniel.cruz@gmail.com</td></tr>
+<tr><td class="num">17</td><td>Jasmine</td><td>Del Rosario</td><td>09561234517</td><td>jasmine.delrosario@gmail.com</td></tr>
+<tr><td class="num">10</td><td>Rafael</td><td>Domingo</td><td>09204567810</td><td>rafael.domingo@outlook.com</td></tr>
+<tr><td class="num">3</td><td>Liza</td><td>Fernandez</td><td>09193456703</td><td>liza.fernandez@gmail.com</td></tr>
+<tr><td class="num">4</td><td>Paolo</td><td>Garcia</td><td>09204567804</td><td>paolo.garcia@outlook.com</td></tr>
+<tr><td class="num">7</td><td>Kristine</td><td>Manalo</td><td>09171234507</td><td>kristine.manalo@gmail.com</td></tr>
+<tr><td class="num">13</td><td>Bianca</td><td>Mercado</td><td>09271234513</td><td>bianca.mercado@yahoo.com</td></tr>
+<tr><td class="num">11</td><td>Michelle</td><td>Ocampo</td><td>09215678911</td><td>michelle.ocampo@gmail.com</td></tr>
+<tr><td class="num">12</td><td>Vincent</td><td>Ramos</td><td>09226789012</td><td>vincent.ramos@gmail.com</td></tr>
+<tr><td class="num">1</td><td>Ana</td><td>Reyes</td><td>09171234501</td><td>ana.reyes@gmail.com</td></tr>
+<tr><td class="num">19</td><td>Samantha</td><td>Reyes</td><td>09751234519</td><td>samantha.reyes@yahoo.com</td></tr>
+<tr><td class="num">16</td><td>Enrico</td><td>Salazar</td><td>09471234516</td><td>enrico.salazar@outlook.com</td></tr>
+<tr><td class="num">9</td><td>Angeline</td><td>Santos</td><td>09193456709</td><td>angeline.santos@gmail.com</td></tr>
+<tr><td class="num">5</td><td>Carmela</td><td>Torres</td><td>09215678905</td><td>carmela.torres@gmail.com</td></tr>
+<tr><td class="num">2</td><td>Mark</td><td>Villanueva</td><td>09182345602</td><td>mark.villanueva@yahoo.com</td></tr>
+</tbody>
+</table>
+
+<p class="note">The query returned 18 rows out of the 20 customers stored. The
+two missing customers are the deactivated accounts, which is exactly what the
+<code>WHERE</code> clause is there to do.</p>
+
+<h2>Query 2: List Available Equipment in a Category</h2>
+
+<p><strong>Purpose:</strong> Show which camera bodies are free to rent right
+now. This is the question staff ask most often at the counter. Because the
+equipment name lives in the <code>Equipment_Categories</code> table and the
+individual units live in <code>Inventory</code>, the two tables are joined so
+the result can show the category name beside each unit.</p>
+
+<pre>SELECT i.serial_number, i.brand, i.model, c.name AS category, i.daily_rate
+  FROM Inventory i
+  JOIN Equipment_Categories c ON c.category_id = i.category_id
+ WHERE c.name = 'Camera Bodies'
+   AND i.availability = 'Available'
+ ORDER BY i.brand, i.model;</pre>
+
+<table>
+<caption>Table 4. Camera bodies currently available for rent</caption>
+<thead>
+<tr><th>serial_number</th><th>brand</th><th>model</th><th>category</th><th class="money">daily_rate</th></tr>
+</thead>
+<tbody>
+<tr><td>NK-Z6M3-003</td><td>Nikon</td><td>Z6 III</td><td>Camera Bodies</td><td class="money">1000.00</td></tr>
+<tr><td>NK-ZF-033</td><td>Nikon</td><td>Zf</td><td>Camera Bodies</td><td class="money">1000.00</td></tr>
+<tr><td>PN-S5M2-023</td><td>Panasonic</td><td>Lumix S5 II</td><td>Camera Bodies</td><td class="money">1050.00</td></tr>
+<tr><td>SY-A6700-028</td><td>Sony</td><td>Alpha A6700</td><td>Camera Bodies</td><td class="money">850.00</td></tr>
+</tbody>
+</table>
+
+<p class="note">Four of the shop's nine camera bodies are available. Of the
+other five, four are rented out and one is under maintenance, so the query
+correctly leaves all five out. Changing <code>'Camera Bodies'</code> to another
+category name answers the same question for lenses, lighting, tripods, or
+accessories.</p>
+
+<h2>Query 3: List Overdue Rentals and How Late They Are</h2>
+
+<p><strong>Purpose:</strong> Show which rentals are past their due date and how
+many days late each one is, so staff know who to follow up with first. The
+number of days late is computed by the database itself using
+<code>DATEDIFF</code>, which subtracts the due date from today's date, rather
+than being calculated afterwards in the application.</p>
+
+<pre>SELECT r.rental_id,
+       CONCAT(c.first_name, ' ', c.last_name) AS customer,
+       r.expected_return_date,
+       DATEDIFF(CURDATE(), r.expected_return_date) AS days_overdue,
+       r.total_amount
+  FROM Rentals r
+  JOIN Customers c ON c.customer_id = r.customer_id
+ WHERE r.status = 'Overdue'
+ ORDER BY days_overdue DESC;</pre>
+
+<table>
+<caption>Table 5. Overdue rentals, most overdue first</caption>
+<thead>
+<tr><th class="num">rental_id</th><th>customer</th><th>expected_return_date</th><th class="num">days_overdue</th><th class="money">total_amount</th></tr>
+</thead>
+<tbody>
+<tr><td class="num">13</td><td>Michelle Ocampo</td><td>2026-05-22</td><td class="num">55</td><td class="money">7000.00</td></tr>
+<tr><td class="num">15</td><td>Bianca Mercado</td><td>2026-05-30</td><td class="num">47</td><td class="money">2500.00</td></tr>
+<tr><td class="num">14</td><td>Vincent Ramos</td><td>2026-06-08</td><td class="num">38</td><td class="money">4550.00</td></tr>
+<tr><td class="num">2</td><td>Mark Villanueva</td><td>2026-06-27</td><td class="num">19</td><td class="money">12950.00</td></tr>
+</tbody>
+</table>
+
+<p class="note">All four overdue rentals are shown. The
+<code>days_overdue</code> column is measured against the date the query was run
+(16 July 2026), so it grows by one each day the equipment stays out. The
+<code>JOIN</code> to <code>Customers</code> is what turns a
+<code>customer_id</code> into a name staff can actually call.</p>
+
+<h2>Query 4: Total Deposit Money by Status</h2>
+
+<p><strong>Purpose:</strong> Summarize how much deposit money the shop is
+holding and how much has already been returned or kept. Instead of listing all
+27 deposits one by one, <code>GROUP BY</code> collapses them into one row per
+status, and <code>COUNT</code> and <code>SUM</code> report how many deposits
+are in each group and what they are worth.</p>
+
+<pre>SELECT status,
+       COUNT(*)    AS deposits,
+       SUM(amount) AS total_amount
+  FROM Deposits
+ GROUP BY status
+ ORDER BY status;</pre>
+
+<table>
+<caption>Table 6. Deposit count and total amount, grouped by status</caption>
+<thead>
+<tr><th>status</th><th class="num">deposits</th><th class="money">total_amount</th></tr>
+</thead>
+<tbody>
+<tr><td>Held</td><td class="num">11</td><td class="money">110800.00</td></tr>
+<tr><td>Full Refund</td><td class="num">9</td><td class="money">60900.00</td></tr>
+<tr><td>Partial Refund</td><td class="num">5</td><td class="money">18700.00</td></tr>
+<tr><td>Forfeited</td><td class="num">2</td><td class="money">7500.00</td></tr>
+</tbody>
+</table>
+
+<p class="note">The four groups add up to 27 deposits, which is every deposit
+in the database &mdash; a useful check that no row was missed. The shop is
+currently holding &#8369;110,800.00 in deposits for equipment that is still
+out.</p>
+
+<h2>Query 5: List Late Penalties with the Customer Charged</h2>
+
+<p><strong>Purpose:</strong> Show every late penalty together with the customer
+who owes it and whether it has been settled. A penalty is recorded against a
+rental, and the rental belongs to a customer, so three tables must be joined to
+put a person's name next to a charge. The <code>penalty_amount</code> column is
+not typed in by staff: the database calculates and stores it automatically as
+<code>days_overdue</code> multiplied by <code>daily_penalty_rate</code>, so the
+arithmetic can never disagree with the two figures beside it.</p>
+
+<pre>SELECT p.penalty_id,
+       CONCAT(c.first_name, ' ', c.last_name) AS customer,
+       p.days_overdue, p.daily_penalty_rate, p.penalty_amount, p.status
+  FROM Late_Penalties p
+  JOIN Rentals r   ON r.rental_id   = p.rental_id
+  JOIN Customers c ON c.customer_id = r.customer_id
+ ORDER BY p.penalty_amount DESC;</pre>
+
+<table>
+<caption>Table 7. Late penalties and the customers charged</caption>
+<thead>
+<tr><th class="num">penalty_id</th><th>customer</th><th class="num">days_overdue</th><th class="money">daily_penalty_rate</th><th class="money">penalty_amount</th><th>status</th></tr>
+</thead>
+<tbody>
+<tr><td class="num">4</td><td>Nathaniel Cruz</td><td class="num">5</td><td class="money">150.00</td><td class="money">750.00</td><td>Resolved</td></tr>
+<tr><td class="num">2</td><td>Mark Villanueva</td><td class="num">4</td><td class="money">150.00</td><td class="money">600.00</td><td>Waived</td></tr>
+<tr><td class="num">5</td><td>Samantha Reyes</td><td class="num">4</td><td class="money">150.00</td><td class="money">600.00</td><td>Waived</td></tr>
+<tr><td class="num">1</td><td>Paolo Garcia</td><td class="num">3</td><td class="money">150.00</td><td class="money">450.00</td><td>Resolved</td></tr>
+<tr><td class="num">3</td><td>Jasmine Del Rosario</td><td class="num">3</td><td class="money">150.00</td><td class="money">450.00</td><td>Resolved</td></tr>
+</tbody>
+</table>
+
+<p class="note">All five penalties on record are shown. Every row satisfies
+<code>days_overdue &times; daily_penalty_rate = penalty_amount</code> (for
+example, 5 &times; &#8369;150.00 = &#8369;750.00), because the database
+computes the column rather than trusting a typed-in figure. Three penalties
+have been settled and two were waived by staff.</p>

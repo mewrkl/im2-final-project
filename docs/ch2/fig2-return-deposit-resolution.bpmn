@@ -1,0 +1,579 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  id="Definitions_Fig2"
+                  targetNamespace="http://cis1204/photorental"
+                  exporter="Camunda Modeler" exporterVersion="5.0.0">
+  <bpmn:collaboration id="Collaboration_Fig2">
+    <bpmn:participant id="Pool_Customer" name="Customer" />
+    <bpmn:participant id="Pool_Shop" name="Rental Shop" processRef="Process_ReturnResolution" />
+    <bpmn:messageFlow id="MG_01" name="Returns Equipment" sourceRef="Pool_Customer" targetRef="Start_Returned" />
+    <bpmn:messageFlow id="MG_02" name="Resolution Receipt" sourceRef="Task_IssueReceipt" targetRef="Pool_Customer" />
+    <bpmn:messageFlow id="MG_03" name="Pays Outstanding Balance" sourceRef="Pool_Customer" targetRef="Start_SettleBalance" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_ReturnResolution" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Staff" name="Rental Shop Staff">
+        <bpmn:flowNodeRef>Start_Returned</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RetrieveRental</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Inspect</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_AnyDamagedLost</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeAssess</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RecordAssessment</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_TotalLoss</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SendMaintenance</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeStaff</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_ReturnedLate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ResolvePenalty</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_JoinPenalty</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Preconditions</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_IssueReceipt</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_ReturnComplete</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Start_SettleBalance</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RecordPayment</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_BalanceSettled</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_System" name="System">
+        <bpmn:flowNodeRef>Task_FetchRecords</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_StampReturn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CreateMaintenance</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RetireUnit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeSystem</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CalcPenalty</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CalcDeductions</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_DepositCovers</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ProcessRefund</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ForfeitRecordBalance</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_MergeSettle</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UpdateStatus</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SettleUncovered</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Returned" name="Equipment Returned">
+      <bpmn:outgoing>G_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Start_Returned_def" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_RetrieveRental" name="Retrieve Rental Record">
+      <bpmn:incoming>G_01</bpmn:incoming>
+      <bpmn:outgoing>G_02</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_Inspect" name="Inspect Items; Record Condition (Good / Damaged / Lost)">
+      <bpmn:incoming>G_03</bpmn:incoming>
+      <bpmn:outgoing>G_04</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_AnyDamagedLost" name="Any Item Damaged or Lost?">
+      <bpmn:incoming>G_05</bpmn:incoming>
+      <bpmn:outgoing>G_06</bpmn:outgoing>
+      <bpmn:outgoing>G_07</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_MergeAssess">
+      <bpmn:incoming>G_06</bpmn:incoming>
+      <bpmn:incoming>G_19</bpmn:incoming>
+      <bpmn:outgoing>G_06b</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_RecordAssessment" name="Record Damage Assessment (severity, repair cost, charge)">
+      <bpmn:incoming>G_06b</bpmn:incoming>
+      <bpmn:outgoing>G_08</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_TotalLoss" name="Total Loss?">
+      <bpmn:incoming>G_08</bpmn:incoming>
+      <bpmn:outgoing>G_09</bpmn:outgoing>
+      <bpmn:outgoing>G_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_SendMaintenance" name="Send to Maintenance?">
+      <bpmn:incoming>G_10</bpmn:incoming>
+      <bpmn:outgoing>G_10b</bpmn:outgoing>
+      <bpmn:outgoing>G_10c</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_MergeStaff">
+      <bpmn:incoming>G_07</bpmn:incoming>
+      <bpmn:incoming>G_10c</bpmn:incoming>
+      <bpmn:incoming>G_13</bpmn:incoming>
+      <bpmn:outgoing>G_14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_ReturnedLate" name="Returned Late?">
+      <bpmn:incoming>G_14</bpmn:incoming>
+      <bpmn:outgoing>G_15</bpmn:outgoing>
+      <bpmn:outgoing>G_16</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_ResolvePenalty" name="Resolve Penalty (deduct / separate payment / waive)">
+      <bpmn:incoming>G_17</bpmn:incoming>
+      <bpmn:outgoing>G_18</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_JoinPenalty">
+      <bpmn:incoming>G_16</bpmn:incoming>
+      <bpmn:incoming>G_18</bpmn:incoming>
+      <bpmn:outgoing>G_18b</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_Preconditions" name="Settlement Preconditions Met?">
+      <bpmn:incoming>G_18b</bpmn:incoming>
+      <bpmn:outgoing>G_19</bpmn:outgoing>
+      <bpmn:outgoing>G_20</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_IssueReceipt" name="Issue Resolution Receipt">
+      <bpmn:incoming>G_26</bpmn:incoming>
+      <bpmn:outgoing>G_27</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_ReturnComplete" name="Return Complete">
+      <bpmn:incoming>G_27</bpmn:incoming>
+      <bpmn:messageEventDefinition id="End_ReturnComplete_def" />
+    </bpmn:endEvent>
+    <bpmn:startEvent id="Start_SettleBalance" name="Customer Settles Balance">
+      <bpmn:outgoing>G_28</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Start_SettleBalance_def" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_RecordPayment" name="Record Payment or Write-Off">
+      <bpmn:incoming>G_28</bpmn:incoming>
+      <bpmn:outgoing>G_29</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_BalanceSettled" name="Balance Settled">
+      <bpmn:incoming>G_30</bpmn:incoming>
+      <bpmn:messageEventDefinition id="End_BalanceSettled_def" />
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_FetchRecords" name="Fetch Associated Records">
+      <bpmn:incoming>G_02</bpmn:incoming>
+      <bpmn:outgoing>G_03</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_StampReturn" name="Stamp Return Date; Rental -&gt; Returned; Good/Damaged -&gt; Available; Lost -&gt; Retired">
+      <bpmn:incoming>G_04</bpmn:incoming>
+      <bpmn:outgoing>G_05</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_CreateMaintenance" name="Create Maintenance Log; Unit -&gt; Under Maintenance">
+      <bpmn:incoming>G_10b</bpmn:incoming>
+      <bpmn:outgoing>G_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_RetireUnit" name="Retire Unit (written off - never repaired)">
+      <bpmn:incoming>G_09</bpmn:incoming>
+      <bpmn:outgoing>G_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_MergeSystem">
+      <bpmn:incoming>G_11</bpmn:incoming>
+      <bpmn:incoming>G_12</bpmn:incoming>
+      <bpmn:outgoing>G_13</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_CalcPenalty" name="Calculate Late Penalty; Create Penalty Record (Pending)">
+      <bpmn:incoming>G_15</bpmn:incoming>
+      <bpmn:outgoing>G_17</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_CalcDeductions" name="Calculate Total Deductions">
+      <bpmn:incoming>G_20</bpmn:incoming>
+      <bpmn:outgoing>G_21</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_DepositCovers" name="Deposit Covers Deductions?">
+      <bpmn:incoming>G_21</bpmn:incoming>
+      <bpmn:outgoing>G_22</bpmn:outgoing>
+      <bpmn:outgoing>G_23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_ProcessRefund" name="Process Full / Partial Refund">
+      <bpmn:incoming>G_22</bpmn:incoming>
+      <bpmn:outgoing>G_24</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_ForfeitRecordBalance" name="Forfeit Deposit; Record Uncovered Balance (Outstanding)">
+      <bpmn:incoming>G_23</bpmn:incoming>
+      <bpmn:outgoing>G_25</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_MergeSettle">
+      <bpmn:incoming>G_24</bpmn:incoming>
+      <bpmn:incoming>G_25</bpmn:incoming>
+      <bpmn:outgoing>G_25b</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_UpdateStatus" name="Update Rental &amp; Inventory Status">
+      <bpmn:incoming>G_25b</bpmn:incoming>
+      <bpmn:outgoing>G_26</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_SettleUncovered" name="Uncovered Balance -&gt; Paid / Written Off">
+      <bpmn:incoming>G_29</bpmn:incoming>
+      <bpmn:outgoing>G_30</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="G_01" sourceRef="Start_Returned" targetRef="Task_RetrieveRental" />
+    <bpmn:sequenceFlow id="G_02" sourceRef="Task_RetrieveRental" targetRef="Task_FetchRecords" />
+    <bpmn:sequenceFlow id="G_03" sourceRef="Task_FetchRecords" targetRef="Task_Inspect" />
+    <bpmn:sequenceFlow id="G_04" sourceRef="Task_Inspect" targetRef="Task_StampReturn" />
+    <bpmn:sequenceFlow id="G_05" sourceRef="Task_StampReturn" targetRef="Gw_AnyDamagedLost" />
+    <bpmn:sequenceFlow id="G_06" name="Yes" sourceRef="Gw_AnyDamagedLost" targetRef="Gw_MergeAssess" />
+    <bpmn:sequenceFlow id="G_06b" sourceRef="Gw_MergeAssess" targetRef="Task_RecordAssessment" />
+    <bpmn:sequenceFlow id="G_07" name="No" sourceRef="Gw_AnyDamagedLost" targetRef="Gw_MergeStaff" />
+    <bpmn:sequenceFlow id="G_08" sourceRef="Task_RecordAssessment" targetRef="Gw_TotalLoss" />
+    <bpmn:sequenceFlow id="G_09" name="Yes" sourceRef="Gw_TotalLoss" targetRef="Task_RetireUnit" />
+    <bpmn:sequenceFlow id="G_10" name="No" sourceRef="Gw_TotalLoss" targetRef="Gw_SendMaintenance" />
+    <bpmn:sequenceFlow id="G_10b" name="Yes" sourceRef="Gw_SendMaintenance" targetRef="Task_CreateMaintenance" />
+    <bpmn:sequenceFlow id="G_10c" name="No" sourceRef="Gw_SendMaintenance" targetRef="Gw_MergeStaff" />
+    <bpmn:sequenceFlow id="G_11" sourceRef="Task_CreateMaintenance" targetRef="Gw_MergeSystem" />
+    <bpmn:sequenceFlow id="G_12" sourceRef="Task_RetireUnit" targetRef="Gw_MergeSystem" />
+    <bpmn:sequenceFlow id="G_13" sourceRef="Gw_MergeSystem" targetRef="Gw_MergeStaff" />
+    <bpmn:sequenceFlow id="G_14" sourceRef="Gw_MergeStaff" targetRef="Gw_ReturnedLate" />
+    <bpmn:sequenceFlow id="G_15" name="Yes" sourceRef="Gw_ReturnedLate" targetRef="Task_CalcPenalty" />
+    <bpmn:sequenceFlow id="G_16" name="No" sourceRef="Gw_ReturnedLate" targetRef="Gw_JoinPenalty" />
+    <bpmn:sequenceFlow id="G_17" sourceRef="Task_CalcPenalty" targetRef="Task_ResolvePenalty" />
+    <bpmn:sequenceFlow id="G_18" sourceRef="Task_ResolvePenalty" targetRef="Gw_JoinPenalty" />
+    <bpmn:sequenceFlow id="G_18b" sourceRef="Gw_JoinPenalty" targetRef="Gw_Preconditions" />
+    <bpmn:sequenceFlow id="G_19" name="No" sourceRef="Gw_Preconditions" targetRef="Gw_MergeAssess" />
+    <bpmn:sequenceFlow id="G_20" name="Yes" sourceRef="Gw_Preconditions" targetRef="Task_CalcDeductions" />
+    <bpmn:sequenceFlow id="G_21" sourceRef="Task_CalcDeductions" targetRef="Gw_DepositCovers" />
+    <bpmn:sequenceFlow id="G_22" name="Yes" sourceRef="Gw_DepositCovers" targetRef="Task_ProcessRefund" />
+    <bpmn:sequenceFlow id="G_23" name="No" sourceRef="Gw_DepositCovers" targetRef="Task_ForfeitRecordBalance" />
+    <bpmn:sequenceFlow id="G_24" sourceRef="Task_ProcessRefund" targetRef="Gw_MergeSettle" />
+    <bpmn:sequenceFlow id="G_25" sourceRef="Task_ForfeitRecordBalance" targetRef="Gw_MergeSettle" />
+    <bpmn:sequenceFlow id="G_25b" sourceRef="Gw_MergeSettle" targetRef="Task_UpdateStatus" />
+    <bpmn:sequenceFlow id="G_26" sourceRef="Task_UpdateStatus" targetRef="Task_IssueReceipt" />
+    <bpmn:sequenceFlow id="G_27" sourceRef="Task_IssueReceipt" targetRef="End_ReturnComplete" />
+    <bpmn:sequenceFlow id="G_28" sourceRef="Start_SettleBalance" targetRef="Task_RecordPayment" />
+    <bpmn:sequenceFlow id="G_29" sourceRef="Task_RecordPayment" targetRef="Task_SettleUncovered" />
+    <bpmn:sequenceFlow id="G_30" sourceRef="Task_SettleUncovered" targetRef="End_BalanceSettled" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_Fig2">
+      <bpmndi:BPMNShape id="Pool_Customer_di" bpmnElement="Pool_Customer" isHorizontal="true">
+        <dc:Bounds x="100" y="80" width="3000" height="60" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Pool_Shop_di" bpmnElement="Pool_Shop" isHorizontal="true">
+        <dc:Bounds x="100" y="180" width="3000" height="540" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Staff_di" bpmnElement="Lane_Staff" isHorizontal="true">
+        <dc:Bounds x="130" y="180" width="2970" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_System_di" bpmnElement="Lane_System" isHorizontal="true">
+        <dc:Bounds x="130" y="400" width="2970" height="320" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_Returned_di" bpmnElement="Start_Returned">
+        <dc:Bounds x="212" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="192" y="305" width="78" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RetrieveRental_di" bpmnElement="Task_RetrieveRental">
+        <dc:Bounds x="280" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Inspect_di" bpmnElement="Task_Inspect">
+        <dc:Bounds x="430" y="240" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_AnyDamagedLost_di" bpmnElement="Gw_AnyDamagedLost">
+        <dc:Bounds x="620" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="598" y="312" width="96" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeAssess_di" bpmnElement="Gw_MergeAssess">
+        <dc:Bounds x="720" y="255" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RecordAssessment_di" bpmnElement="Task_RecordAssessment">
+        <dc:Bounds x="810" y="240" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_TotalLoss_di" bpmnElement="Gw_TotalLoss">
+        <dc:Bounds x="1000" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="992" y="312" width="66" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_SendMaintenance_di" bpmnElement="Gw_SendMaintenance">
+        <dc:Bounds x="1120" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1097" y="312" width="96" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeStaff_di" bpmnElement="Gw_MergeStaff">
+        <dc:Bounds x="1240" y="255" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_ReturnedLate_di" bpmnElement="Gw_ReturnedLate">
+        <dc:Bounds x="1340" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1330" y="312" width="70" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ResolvePenalty_di" bpmnElement="Task_ResolvePenalty">
+        <dc:Bounds x="1520" y="240" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_JoinPenalty_di" bpmnElement="Gw_JoinPenalty">
+        <dc:Bounds x="1710" y="255" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Preconditions_di" bpmnElement="Gw_Preconditions">
+        <dc:Bounds x="1810" y="255" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1782" y="314" width="106" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_IssueReceipt_di" bpmnElement="Task_IssueReceipt">
+        <dc:Bounds x="2460" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_ReturnComplete_di" bpmnElement="End_ReturnComplete">
+        <dc:Bounds x="2610" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2592" y="305" width="72" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_SettleBalance_di" bpmnElement="Start_SettleBalance">
+        <dc:Bounds x="2730" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2708" y="305" width="80" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RecordPayment_di" bpmnElement="Task_RecordPayment">
+        <dc:Bounds x="2800" y="240" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_BalanceSettled_di" bpmnElement="End_BalanceSettled">
+        <dc:Bounds x="2990" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2972" y="305" width="72" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_FetchRecords_di" bpmnElement="Task_FetchRecords">
+        <dc:Bounds x="280" y="430" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_StampReturn_di" bpmnElement="Task_StampReturn">
+        <dc:Bounds x="430" y="430" width="170" height="110" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CreateMaintenance_di" bpmnElement="Task_CreateMaintenance">
+        <dc:Bounds x="1075" y="430" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_RetireUnit_di" bpmnElement="Task_RetireUnit">
+        <dc:Bounds x="955" y="580" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeSystem_di" bpmnElement="Gw_MergeSystem">
+        <dc:Bounds x="1240" y="445" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CalcPenalty_di" bpmnElement="Task_CalcPenalty">
+        <dc:Bounds x="1420" y="430" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CalcDeductions_di" bpmnElement="Task_CalcDeductions">
+        <dc:Bounds x="1775" y="430" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_DepositCovers_di" bpmnElement="Gw_DepositCovers">
+        <dc:Bounds x="1920" y="445" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1894" y="502" width="102" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ProcessRefund_di" bpmnElement="Task_ProcessRefund">
+        <dc:Bounds x="2020" y="430" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ForfeitRecordBalance_di" bpmnElement="Task_ForfeitRecordBalance">
+        <dc:Bounds x="2020" y="580" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_MergeSettle_di" bpmnElement="Gw_MergeSettle">
+        <dc:Bounds x="2210" y="445" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_UpdateStatus_di" bpmnElement="Task_UpdateStatus">
+        <dc:Bounds x="2300" y="430" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_SettleUncovered_di" bpmnElement="Task_SettleUncovered">
+        <dc:Bounds x="2800" y="430" width="140" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="G_01_di" bpmnElement="G_01">
+        <di:waypoint x="248" y="280" />
+        <di:waypoint x="280" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_02_di" bpmnElement="G_02">
+        <di:waypoint x="330" y="320" />
+        <di:waypoint x="330" y="430" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_03_di" bpmnElement="G_03">
+        <di:waypoint x="380" y="470" />
+        <di:waypoint x="405" y="470" />
+        <di:waypoint x="405" y="280" />
+        <di:waypoint x="430" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_04_di" bpmnElement="G_04">
+        <di:waypoint x="500" y="320" />
+        <di:waypoint x="500" y="430" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_05_di" bpmnElement="G_05">
+        <di:waypoint x="600" y="485" />
+        <di:waypoint x="645" y="485" />
+        <di:waypoint x="645" y="305" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_06_di" bpmnElement="G_06">
+        <di:waypoint x="670" y="280" />
+        <di:waypoint x="720" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="678" y="258" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_06b_di" bpmnElement="G_06b">
+        <di:waypoint x="770" y="280" />
+        <di:waypoint x="810" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_07_di" bpmnElement="G_07">
+        <di:waypoint x="645" y="255" />
+        <di:waypoint x="645" y="225" />
+        <di:waypoint x="1265" y="225" />
+        <di:waypoint x="1265" y="255" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="950" y="207" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_08_di" bpmnElement="G_08">
+        <di:waypoint x="950" y="280" />
+        <di:waypoint x="1000" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_09_di" bpmnElement="G_09">
+        <di:waypoint x="1025" y="305" />
+        <di:waypoint x="1025" y="580" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1032" y="400" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_10_di" bpmnElement="G_10">
+        <di:waypoint x="1050" y="280" />
+        <di:waypoint x="1120" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1072" y="258" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_10b_di" bpmnElement="G_10b">
+        <di:waypoint x="1145" y="305" />
+        <di:waypoint x="1145" y="430" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1152" y="350" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_10c_di" bpmnElement="G_10c">
+        <di:waypoint x="1170" y="280" />
+        <di:waypoint x="1240" y="280" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1192" y="258" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_11_di" bpmnElement="G_11">
+        <di:waypoint x="1215" y="470" />
+        <di:waypoint x="1240" y="470" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_12_di" bpmnElement="G_12">
+        <di:waypoint x="1095" y="620" />
+        <di:waypoint x="1265" y="620" />
+        <di:waypoint x="1265" y="495" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_13_di" bpmnElement="G_13">
+        <di:waypoint x="1265" y="445" />
+        <di:waypoint x="1265" y="305" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_14_di" bpmnElement="G_14">
+        <di:waypoint x="1290" y="280" />
+        <di:waypoint x="1340" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_15_di" bpmnElement="G_15">
+        <di:waypoint x="1365" y="305" />
+        <di:waypoint x="1365" y="470" />
+        <di:waypoint x="1420" y="470" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1372" y="360" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_16_di" bpmnElement="G_16">
+        <di:waypoint x="1365" y="255" />
+        <di:waypoint x="1365" y="225" />
+        <di:waypoint x="1735" y="225" />
+        <di:waypoint x="1735" y="255" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1540" y="207" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_17_di" bpmnElement="G_17">
+        <di:waypoint x="1560" y="470" />
+        <di:waypoint x="1590" y="470" />
+        <di:waypoint x="1590" y="320" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_18_di" bpmnElement="G_18">
+        <di:waypoint x="1660" y="280" />
+        <di:waypoint x="1710" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_18b_di" bpmnElement="G_18b">
+        <di:waypoint x="1760" y="280" />
+        <di:waypoint x="1810" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_19_di" bpmnElement="G_19">
+        <di:waypoint x="1860" y="280" />
+        <di:waypoint x="1930" y="280" />
+        <di:waypoint x="1930" y="210" />
+        <di:waypoint x="745" y="210" />
+        <di:waypoint x="745" y="255" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1330" y="190" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_20_di" bpmnElement="G_20">
+        <di:waypoint x="1835" y="305" />
+        <di:waypoint x="1835" y="430" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1842" y="382" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_21_di" bpmnElement="G_21">
+        <di:waypoint x="1895" y="470" />
+        <di:waypoint x="1920" y="470" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_22_di" bpmnElement="G_22">
+        <di:waypoint x="1970" y="470" />
+        <di:waypoint x="2020" y="470" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1978" y="448" width="24" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_23_di" bpmnElement="G_23">
+        <di:waypoint x="1945" y="495" />
+        <di:waypoint x="1945" y="620" />
+        <di:waypoint x="2020" y="620" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1952" y="545" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_24_di" bpmnElement="G_24">
+        <di:waypoint x="2140" y="470" />
+        <di:waypoint x="2210" y="470" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_25_di" bpmnElement="G_25">
+        <di:waypoint x="2160" y="620" />
+        <di:waypoint x="2235" y="620" />
+        <di:waypoint x="2235" y="495" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_25b_di" bpmnElement="G_25b">
+        <di:waypoint x="2260" y="470" />
+        <di:waypoint x="2300" y="470" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_26_di" bpmnElement="G_26">
+        <di:waypoint x="2420" y="470" />
+        <di:waypoint x="2510" y="470" />
+        <di:waypoint x="2510" y="320" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_27_di" bpmnElement="G_27">
+        <di:waypoint x="2560" y="280" />
+        <di:waypoint x="2610" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_28_di" bpmnElement="G_28">
+        <di:waypoint x="2766" y="280" />
+        <di:waypoint x="2800" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_29_di" bpmnElement="G_29">
+        <di:waypoint x="2870" y="320" />
+        <di:waypoint x="2870" y="430" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="G_30_di" bpmnElement="G_30">
+        <di:waypoint x="2940" y="470" />
+        <di:waypoint x="3008" y="470" />
+        <di:waypoint x="3008" y="298" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MG_01_di" bpmnElement="MG_01">
+        <di:waypoint x="230" y="140" />
+        <di:waypoint x="230" y="262" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="238" y="175" width="92" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MG_02_di" bpmnElement="MG_02">
+        <di:waypoint x="2510" y="240" />
+        <di:waypoint x="2510" y="140" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2520" y="168" width="92" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MG_03_di" bpmnElement="MG_03">
+        <di:waypoint x="2748" y="140" />
+        <di:waypoint x="2748" y="262" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2756" y="175" width="130" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

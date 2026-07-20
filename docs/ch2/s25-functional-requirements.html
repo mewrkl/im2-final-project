@@ -1,0 +1,233 @@
+<meta charset="utf-8">
+<title>Section 2.5 - Functional Requirements</title>
+<style>
+  body {
+    background: #ffffff;
+    color: #000000;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12pt;
+    margin: 0;
+    padding: 24px;
+  }
+  p.lead {
+    margin: 0 0 6px 0;
+  }
+  p.caption {
+    margin: 0 0 12px 0;
+    font-weight: bold;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  th, td {
+    border: 1px solid #000000;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+    font-size: 11pt;
+    line-height: 1.35;
+  }
+  th {
+    background-color: #d9d9d9;
+    font-weight: bold;
+  }
+  td.module {
+    font-weight: bold;
+    white-space: nowrap;
+  }
+  td.requirement {
+    white-space: nowrap;
+  }
+</style>
+
+<h2>2.5 Functional Requirements</h2>
+<p class="lead">The table below documents the capabilities delivered in the implemented Photography Equipment Rental Management System, grouped by module.</p>
+<p class="caption">Table 8. Functional Requirements of the Photography Equipment Rental Management System</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Module</th>
+      <th>Requirement</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+
+    <tr>
+      <td class="module">Customer Management</td>
+      <td class="requirement">Customer Registration</td>
+      <td>The system allows staff to register a new customer with full name, contact details, and a government-issued ID, storing only the ID type and its last four digits so the full number is never persisted.</td>
+    </tr>
+    <tr>
+      <td class="module">Customer Management</td>
+      <td class="requirement">Customer Search, Filtering, and Retrieval</td>
+      <td>The system allows staff to search customers by name or ID reference, filter the customer list by active or inactive status, and open a customer's detail page showing their full rental history. Search and filter selections are reflected in the page address so a filtered view can be revisited or shared.</td>
+    </tr>
+    <tr>
+      <td class="module">Customer Management</td>
+      <td class="requirement">Customer Profile Updates</td>
+      <td>The system allows authorized users to update a customer's contact and identification details as changes are reported.</td>
+    </tr>
+    <tr>
+      <td class="module">Customer Management</td>
+      <td class="requirement">Customer Activation Status</td>
+      <td>The system allows staff to activate or deactivate a customer account; a deactivated customer cannot be checked out on a new rental.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Inventory and Equipment Management</td>
+      <td class="requirement">Equipment Category Management</td>
+      <td>The system allows administrators to create, edit, and remove equipment categories, each carrying a default daily rental rate used to prefill new units.</td>
+    </tr>
+    <tr>
+      <td class="module">Inventory and Equipment Management</td>
+      <td class="requirement">Serialized Inventory Tracking</td>
+      <td>The system assigns every equipment unit a unique serial number and records its brand, model, category, daily rate, replacement cost, condition notes, and availability status. Replacement cost is required; the unit's security deposit is derived from it and the category deposit rate rather than stored as a separate figure.</td>
+    </tr>
+    <tr>
+      <td class="module">Inventory and Equipment Management</td>
+      <td class="requirement">Availability Status Lifecycle</td>
+      <td>The system moves a unit through Available, Rented Out, Under Maintenance, and Retired automatically as checkouts, returns, and maintenance events occur, and allows staff to place a unit under maintenance or retire it manually. A unit returned Lost, or assessed as a Total Loss, is automatically moved to Retired and is permanently removed from the rentable pool rather than sent for repair.</td>
+    </tr>
+    <tr>
+      <td class="module">Inventory and Equipment Management</td>
+      <td class="requirement">Equipment Condition Logging</td>
+      <td>The system records condition notes at checkout and return and keeps each unit's rental and maintenance history queryable from its inventory record.</td>
+    </tr>
+    <tr>
+      <td class="module">Inventory and Equipment Management</td>
+      <td class="requirement">QR Labels and Scan Lookup</td>
+      <td>The system generates printable QR labels for equipment units and allows staff to resolve a unit instantly by camera scan or manual serial entry, both during checkout and from a global inventory search.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Multi-Item Rental Checkout</td>
+      <td>The system allows staff to check out multiple equipment units under a single rental transaction, creating the rental header and its line items together in one database transaction.</td>
+    </tr>
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Double-Booking Prevention</td>
+      <td>The system locks each selected unit during checkout and rejects any unit that is not Available, preventing two customers from being assigned the same physical item.</td>
+    </tr>
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Rental Billing</td>
+      <td>The system computes each line item's charge as the expected rental duration, with a one-day minimum, multiplied by the unit's daily rate captured at the moment of checkout.</td>
+    </tr>
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Rental Search, Filtering, and Pagination</td>
+      <td>The system allows staff to search the rental list by customer name or rental number and to filter it by status, with results split into pages of a selectable size. Search and filter selections are reflected in the page address so a filtered view can be revisited or shared.</td>
+    </tr>
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Return Processing</td>
+      <td>The system allows staff to record each returned item's condition and close out the rental, automatically flagging the rental as Overdue when it remains outstanding past its expected return date.</td>
+    </tr>
+    <tr>
+      <td class="module">Rental Transaction Management</td>
+      <td class="requirement">Printable Receipt</td>
+      <td>The system generates a printable receipt for a rental that shows checkout charges at any stage and adds the deposit settlement once the rental is returned.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Deposit Management</td>
+      <td class="requirement">Deposit Recording</td>
+      <td>The system automatically creates a deposit for each rental at checkout, summing the deposit amounts of the units included, and holds it in Held status until the rental is resolved.</td>
+    </tr>
+    <tr>
+      <td class="module">Deposit Management</td>
+      <td class="requirement">Deposit Resolution</td>
+      <td>The system allows staff to resolve a Held deposit to Full Refund, Partial Refund, or Forfeited, computing a suggested refund from the deposit, any penalty, and any damage charge, and recording the final refund amount and notes. A deposit cannot be resolved until its rental has been returned, and not while any Damaged or Lost line on that rental still lacks a damage assessment.</td>
+    </tr>
+    <tr>
+      <td class="module">Deposit Management</td>
+      <td class="requirement">Outstanding Balance Settlement</td>
+      <td>When a resolved deposit is not enough to cover the penalty and damage charges recorded against a rental, the system records the uncovered amount and allows staff to later mark it Paid or Written Off.</td>
+    </tr>
+    <tr>
+      <td class="module">Deposit Management</td>
+      <td class="requirement">Unresolved Deposit Visibility</td>
+      <td>The system surfaces deposits still in Held status so outstanding financial liability is visible to staff and administrators at a glance.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Damage Assessment</td>
+      <td class="requirement">Damage Documentation</td>
+      <td>The system allows staff to record a damage assessment against a returned line item, capturing severity, description, and estimated repair cost. The amount charged to the customer is computed by the system, not entered by staff: for a unit with a replacement cost on file it is a fixed percentage of that cost set by the severity tier (Minor 10%, Moderate 30%, Severe 60%, Total Loss 100%), so the charge matches the shop's posted damage policy. An administrator may override the computed figure; a unit with no replacement cost on file takes a manual charge instead.</td>
+    </tr>
+    <tr>
+      <td class="module">Damage Assessment</td>
+      <td class="requirement">Damage-to-Maintenance Linkage</td>
+      <td>The system allows a damage assessment to spawn a corresponding maintenance log so the affected unit is routed for repair.</td>
+    </tr>
+    <tr>
+      <td class="module">Damage Assessment</td>
+      <td class="requirement">Total-Loss Write-Off</td>
+      <td>The system rejects any attempt to open a maintenance log for a unit assessed as a Total Loss, since a written-off unit is retired rather than repaired.</td>
+    </tr>
+    <tr>
+      <td class="module">Damage Assessment</td>
+      <td class="requirement">Assessment Void</td>
+      <td>The system allows an administrator to void a damage assessment while the deposit is still held, recording a required reason and marking the assessment Voided rather than deleting it. Voiding is refused for a Total Loss and for an assessment that has already spawned an open maintenance log.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Late Penalty Management</td>
+      <td class="requirement">Late Fee Calculation</td>
+      <td>The system computes the total penalty on an overdue return as the number of days overdue multiplied by the configurable daily penalty rate, stored as a generated value tied to the rental record.</td>
+    </tr>
+    <tr>
+      <td class="module">Late Penalty Management</td>
+      <td class="requirement">Penalty Resolution</td>
+      <td>The system allows staff to resolve a penalty by deducting it from the deposit or recording it as paid separately; waiving a penalty is reserved to an administrator and requires a recorded reason.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Maintenance Tracking</td>
+      <td class="requirement">Maintenance Log Creation</td>
+      <td>The system allows staff to open a maintenance log against any unit, specifying its type &mdash; Preventive, Corrective, Cleaning, or Calibration &mdash; a description, dates, and an estimated cost. The actual cost is recorded separately when the work is completed, so the quote and the final bill are kept as two distinct facts.</td>
+    </tr>
+    <tr>
+      <td class="module">Maintenance Tracking</td>
+      <td class="requirement">Maintenance Status Tracking</td>
+      <td>The system tracks a maintenance log through a six-stage pipeline &mdash; Scheduled, Diagnosing, Awaiting Parts, In Progress, Testing, Completed &mdash; with an off-pipeline Cancelled state (which requires a reason), placing the unit Under Maintenance while the log is open and returning it to Available on completion. Every stage change is recorded in an append-only history that captures who moved the job and when.</td>
+    </tr>
+
+    <tr>
+      <td class="module">Reporting and Administration</td>
+      <td class="requirement">Operational Reports</td>
+      <td>The system generates four date-ranged reports &mdash; rental history, equipment performance (per-unit rentals, revenue, and repair upkeep netted into a keep-or-sell figure), recovery (deposit and penalty settlement in one view), and revenue by period (day, week, month, or year) &mdash; each with on-screen charts, CSV export, and a print-ready layout that presents the same figures as a table, restricted to administrator accounts.</td>
+    </tr>
+    <tr>
+      <td class="module">Reporting and Administration</td>
+      <td class="requirement">Operational Dashboard</td>
+      <td>The system presents a dashboard of live operational counts, due-today rentals, and overdue rentals to any signed-in user.</td>
+    </tr>
+
+    <tr>
+      <td class="module">User Account Management</td>
+      <td class="requirement">Staff Account Administration</td>
+      <td>The system allows administrators to create, update, search, and deactivate staff accounts and assign each a Staff or Administrator role.</td>
+    </tr>
+    <tr>
+      <td class="module">User Account Management</td>
+      <td class="requirement">Last-Administrator Safeguard</td>
+      <td>The system prevents any change &mdash; role reassignment or deactivation &mdash; that would leave the system with zero active Administrator accounts.</td>
+    </tr>
+    <tr>
+      <td class="module">User Account Management</td>
+      <td class="requirement">Self-Service Password Change</td>
+      <td>The system allows a signed-in user to change their own password after verifying their current one.</td>
+    </tr>
+    <tr>
+      <td class="module">User Account Management</td>
+      <td class="requirement">Role-Based Access Control</td>
+      <td>The system restricts reports, staff account management, category deletion, and shop configuration changes to administrator accounts, while all other operational functions remain available to any signed-in staff account.</td>
+    </tr>
+
+  </tbody>
+</table>

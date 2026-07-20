@@ -1,0 +1,121 @@
+<meta charset="utf-8">
+<title>Section 2.1 - Business Process</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h1 { font-size: 16pt; margin-top: 0; }
+  p { text-align: justify; margin: 0.8em 0; }
+  .figcaption {
+    font-weight: bold;
+    margin: 1.4em 0 0.6em 0;
+  }
+  .placeholder {
+    border: 1px dashed #999;
+    background: #f4f4f4;
+    padding: 14px 12px;
+    text-align: center;
+    font-style: italic;
+    font-size: 11pt;
+    color: #444;
+    margin: 0.6em 0;
+  }
+</style>
+
+<h1>2.1 Business Process</h1>
+
+<p>The system supports two core business processes that govern how serialized
+photography equipment moves between the shop and its customers. Both processes
+are modeled in BPMN 2.0 below. Each diagram is drawn with two pools. The
+Customer pool is deliberately a black box: customers never log into the system,
+so what happens on their side is not modeled, and only the messages that cross
+the shop's boundary are shown &mdash; the rental request, the handover of the
+equipment and its receipt, the return of the equipment, the resolution receipt,
+and the payment of any balance still owed afterwards. The Rental
+Shop pool contains the process itself and is divided into two lanes: the Rental
+Shop Staff, who operate the point-of-sale workflow and make the judgments the
+system cannot make for them, and the System, which enforces the business rules
+and performs the database work. Reading a diagram from top to bottom shows who
+is responsible for each step; reading it from left to right shows the order in
+which the steps happen.</p>
+
+<div class="placeholder">[Insert fig1-rental-transaction.svg here]</div>
+
+<p class="figcaption">Figure 1. Rental Transaction Process (BPMN 2.0)</p>
+
+<p>Checkout begins when a customer's rental request reaches the counter. Staff
+verify the customer's identity; if the customer is not yet registered, staff
+take their details and the system creates the customer record inline, so a
+first-time walk-in does not have to be turned away and booked again from
+scratch. Both paths rejoin, and the customer's account is checked to confirm it
+is still active. If it has been deactivated, staff reactivate it before the
+rental can go any further, because a checkout will not go through for an
+inactive customer.</p>
+
+<p>Staff then search for the requested units, either by searching the catalog or
+by scanning a unit's serial number, and the system queries the inventory for
+their availability. If nothing suitable is free, the customer is told and
+offered alternatives, and the rental ends cancelled. When the units are
+available, staff record each unit's condition at checkout &mdash; the snapshot
+that later settles any dispute over who caused which mark &mdash; collect the
+security deposit, and issue the rental agreement. The customer leaves with the
+equipment and a receipt, and the handover is complete.</p>
+
+<div class="placeholder">[Insert fig2-return-deposit-resolution.svg here]</div>
+
+<p class="figcaption">Figure 2. Return and Deposit Resolution Process (BPMN 2.0)</p>
+
+<p>Return processing starts when the customer brings the equipment back. Staff
+retrieve the rental record, the system fetches the associated line items,
+deposit, and penalty records, and staff inspect each unit, recording a per-item
+condition of Good, Damaged, or Lost. The system then stamps the actual return
+date, marks the rental Returned, and settles each unit's availability: a unit
+recorded Lost is retired, because a unit that did not come back cannot re-enter
+the rentable pool, while every other unit &mdash; including one recorded Damaged
+&mdash; returns to Available.</p>
+
+<p>If any item came back Damaged or Lost, staff record a damage assessment
+covering severity and repair cost. The amount charged to the customer is not
+typed in: for a unit that has a replacement cost on file, the system computes
+it from that cost at a fixed percentage set by the severity tier, so the bill
+matches the shop's posted damage policy rather than a staffer's keystroke (an
+administrator may override the computed figure; an unpriced unit still takes a
+manual charge). What follows depends first on whether that assessment is a
+total loss. A total loss
+is written off and retired: it is never sent to the repair bench, and the system
+refuses the attempt outright. Anything less is a judgment call, and the process
+leaves it to staff rather than making it for them: they decide whether the unit
+needs to go for repair. If they send it, the system opens a maintenance log and
+moves the unit to Under Maintenance until the repair is completed. If they do
+not &mdash; a minor blemish worth charging for but not worth pulling the unit
+off the shelf &mdash; the damage and the charge stay on record and the unit
+simply remains available to rent. Separately, if the equipment came back late,
+the system creates a pending late penalty priced at the configured daily penalty
+rate multiplied by the number of overdue days, and staff resolve it by deducting
+it from the deposit, taking separate payment, or waiving it.</p>
+
+<p>The deposit can then be settled, but only once its preconditions are met: the
+rental must be closed out, and every Damaged or Lost line must carry an
+assessment. If either is still outstanding, the process loops back to the
+assessment step rather than allowing staff to settle a deposit against a loss or
+a damage charge that nobody has priced &mdash; which is precisely the dispute
+this system exists to prevent. The system then totals the deductions and
+compares them against the deposit. If the deposit covers them, it processes a
+full or partial refund; if the charges outrun the deposit, the deposit is
+forfeited and the shortfall is recorded as an uncovered balance in Outstanding
+status. Either way, the rental and inventory statuses are updated and staff
+issue a resolution receipt, closing the deposit as Full Refund, Partial Refund,
+or Forfeited.</p>
+
+<p>An uncovered balance is a debt the customer settles on a later visit, so the
+diagram models it as a separate strand rather than implying it is resolved
+during the return itself. When the customer returns to pay, staff record the
+payment or write the balance off, and it moves from Outstanding to Paid or
+Written Off.</p>

@@ -1,0 +1,170 @@
+erDiagram
+    Rentals              ||--|{ Rental_Items : "has line"
+    Customers            ||--o{ Rentals : "places"
+    Staff_Users          ||--o{ Rentals : "processes"
+    Rentals              ||--o| Deposits : "secured by"
+    Rentals              ||--o| Late_Penalties : "incurs"
+    Equipment_Categories ||--o{ Inventory : "classifies"
+    Inventory            ||--o{ Rental_Items : "rented on"
+    Rental_Items         ||--o{ Damage_Assessments : "assessed in"
+    Staff_Users          ||--o{ Damage_Assessments : "records"
+    Damage_Assessments   ||--o{ Maintenance_Logs : "spawns"
+    Inventory            ||--o{ Maintenance_Logs : "undergoes"
+    Maintenance_Logs     ||--o{ Maintenance_Events : "tracked by"
+    Staff_Users          ||--o{ Maintenance_Events : "records"
+
+    Equipment_Categories {
+        INT category_id PK "AUTO_INCREMENT"
+        VARCHAR(100) name UK "NOT NULL"
+        VARCHAR(255) description "NULL"
+        DECIMAL(10,2) default_daily_rate "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Inventory {
+        INT inventory_id PK "AUTO_INCREMENT"
+        INT category_id FK "NOT NULL, ON DELETE RESTRICT ON UPDATE CASCADE"
+        VARCHAR(100) serial_number UK "NOT NULL"
+        VARCHAR(150) model "NOT NULL"
+        VARCHAR(100) brand "NULL"
+        DECIMAL(10,2) daily_rate "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        DECIMAL(10,2) deposit_amount "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        DECIMAL(10,2) replacement_cost "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        ENUM availability "Available | Rented Out | Under Maintenance | Retired"
+        VARCHAR(255) condition_notes "NULL"
+        DATE acquired_date "NULL, CHECK >= 1900-01-01"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        DATETIME updated_at "NOT NULL, ON UPDATE CURRENT_TIMESTAMP"
+    }
+
+    Customers {
+        INT customer_id PK "AUTO_INCREMENT"
+        VARCHAR(100) first_name "NOT NULL"
+        VARCHAR(100) last_name "NOT NULL"
+        VARCHAR(30) phone "NULL"
+        VARCHAR(150) email "NULL"
+        VARCHAR(255) address "NULL"
+        VARCHAR(40) gov_id_type "NULL"
+        CHAR(4) gov_id_last4 "NULL - masked: last 4 digits only"
+        CHAR(64) gov_id_hash UK "NULL - HMAC-SHA256; raw ID never stored"
+        TINYINT(1) is_active "NOT NULL DEFAULT 1"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Staff_Users {
+        INT staff_id PK "AUTO_INCREMENT"
+        VARCHAR(50) username UK "NOT NULL"
+        VARCHAR(255) password_hash "NOT NULL - bcrypt"
+        VARCHAR(150) full_name "NOT NULL"
+        ENUM role "Staff | Administrator - NOT NULL DEFAULT Staff"
+        TINYINT(1) is_active "NOT NULL DEFAULT 1"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Rentals {
+        INT rental_id PK "AUTO_INCREMENT"
+        INT customer_id FK "NOT NULL, ON DELETE RESTRICT ON UPDATE CASCADE"
+        INT staff_id FK "NOT NULL, ON DELETE RESTRICT ON UPDATE CASCADE"
+        DATETIME rental_date "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        DATE expected_return_date "NOT NULL, CHECK >= DATE(rental_date)"
+        DATETIME actual_return_date "NULL, CHECK >= rental_date"
+        ENUM status "Active | Returned | Overdue"
+        DECIMAL(10,2) total_amount "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        VARCHAR(255) notes "NULL"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Rental_Items {
+        INT rental_item_id PK "AUTO_INCREMENT"
+        INT rental_id FK "NOT NULL, ON DELETE CASCADE - UNIQUE(rental_id, inventory_id)"
+        INT inventory_id FK "NOT NULL, ON DELETE RESTRICT - UNIQUE(rental_id, inventory_id)"
+        DECIMAL(10,2) daily_rate "NOT NULL, CHECK >= 0 - rate snapshot at checkout"
+        VARCHAR(255) checkout_condition "NULL - condition snapshot at checkout"
+        DATETIME returned_at "NULL"
+        ENUM return_condition "Good | Damaged | Lost - NULL until returned"
+        DECIMAL(10,2) line_subtotal "NOT NULL, CHECK >= 0"
+    }
+
+    Deposits {
+        INT deposit_id PK "AUTO_INCREMENT"
+        INT rental_id FK,UK "NOT NULL - UNIQUE enforces 1:1, ON DELETE RESTRICT"
+        DECIMAL(10,2) amount "NOT NULL, CHECK >= 0"
+        ENUM status "Held | Full Refund | Partial Refund | Forfeited"
+        DECIMAL(10,2) refund_amount "NULL, CHECK 0 <= refund_amount <= amount"
+        ENUM collection_method "Cash | GCash - NULL; money IN at checkout"
+        VARCHAR(50) reference_no "NULL - ref for the collection; req. server-side when GCash"
+        ENUM refund_method "Cash | GCash - NULL; money OUT at resolution"
+        VARCHAR(50) refund_reference_no "NULL - ref for the refund; req. server-side when GCash"
+        DATETIME resolved_at "NULL"
+        DECIMAL(10,2) uncovered_amount "NULL, CHECK > 0 - balance owed beyond deposit"
+        ENUM uncovered_status "Outstanding | Paid | Written Off - NULL"
+        ENUM balance_method "Cash | GCash - NULL; set when balance Paid"
+        VARCHAR(50) balance_reference_no "NULL - ref for the balance; req. server-side when GCash"
+        VARCHAR(255) notes "NULL"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Damage_Assessments {
+        INT assessment_id PK "AUTO_INCREMENT"
+        INT rental_item_id FK "NOT NULL, ON DELETE RESTRICT ON UPDATE CASCADE"
+        INT assessed_by FK "NOT NULL - Staff_Users.staff_id, ON DELETE RESTRICT"
+        ENUM severity "Minor | Moderate | Severe | Total Loss"
+        VARCHAR(500) description "NOT NULL"
+        DECIMAL(10,2) repair_cost "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        DECIMAL(10,2) charge_to_customer "NOT NULL DEFAULT 0.00, CHECK >= 0 - computed by tier"
+        DATETIME assessed_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        ENUM status "Active | Voided - NOT NULL DEFAULT Active"
+        VARCHAR(500) void_reason "NULL - required when Voided"
+        INT voided_by FK "NULL - Staff_Users.staff_id, who withdrew it"
+        DATETIME voided_at "NULL"
+    }
+
+    Maintenance_Logs {
+        INT maintenance_id PK "AUTO_INCREMENT"
+        INT inventory_id FK "NOT NULL, ON DELETE RESTRICT ON UPDATE CASCADE"
+        INT assessment_id FK "NULL - ON DELETE SET NULL; not all maintenance is damage-driven"
+        ENUM maintenance_type "Preventive | Corrective | Cleaning | Calibration"
+        ENUM status "Scheduled | Diagnosing | Awaiting Parts | In Progress | Testing | Completed | Cancelled"
+        VARCHAR(500) description "NULL"
+        DECIMAL(10,2) estimated_cost "NULL, CHECK >= 0 - quote; NULL = not yet quoted"
+        DECIMAL(10,2) actual_cost "NULL, CHECK >= 0 - bill; required NOT NULL when Completed"
+        VARCHAR(150) performed_by "NULL"
+        DATETIME started_at "NULL"
+        DATETIME completed_at "NULL"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Maintenance_Events {
+        INT event_id PK "AUTO_INCREMENT - append-only stage history"
+        INT maintenance_id FK "NOT NULL, ON DELETE CASCADE"
+        ENUM from_stage "same 7 stages - NULL only on creation event"
+        ENUM to_stage "same 7 stages - NOT NULL"
+        VARCHAR(500) note "NULL - required by service when to_stage = Cancelled"
+        INT recorded_by FK "NOT NULL - Staff_Users.staff_id, ON DELETE RESTRICT"
+        DATETIME recorded_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    Late_Penalties {
+        INT penalty_id PK "AUTO_INCREMENT"
+        INT rental_id FK,UK "NOT NULL - UNIQUE enforces 1:1, ON DELETE RESTRICT"
+        INT days_overdue "NOT NULL, CHECK >= 1"
+        DECIMAL(10,2) daily_penalty_rate "NOT NULL, CHECK >= 0"
+        DECIMAL(10,2) penalty_amount "GENERATED ALWAYS AS (days_overdue * daily_penalty_rate) STORED"
+        ENUM status "Pending | Resolved | Waived"
+        ENUM resolution_method "Deposit Deduction | Separate Payment - NULL"
+        ENUM payment_method "Cash | GCash - NULL; set when Separate Payment"
+        VARCHAR(50) reference_no "NULL - ref for that payment; req. server-side when GCash"
+        DATETIME assessed_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        INT resolved_by FK "NULL - Staff_Users.staff_id, who decided the penalty"
+        DATETIME resolved_at "NULL"
+        VARCHAR(500) waive_reason "NULL - required when Waived"
+    }
+
+    Settings {
+        INT setting_id PK "AUTO_INCREMENT - supplemental single-row config"
+        DECIMAL(10,2) daily_penalty_rate "NOT NULL DEFAULT 0.00, CHECK >= 0"
+        VARCHAR(150) shop_name "NOT NULL"
+        VARCHAR(255) shop_address "NOT NULL"
+        VARCHAR(50) shop_phone "NOT NULL"
+        DATETIME updated_at "NOT NULL, ON UPDATE CURRENT_TIMESTAMP"
+    }

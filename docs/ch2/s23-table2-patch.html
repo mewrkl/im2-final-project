@@ -1,0 +1,116 @@
+<meta charset="utf-8">
+<title>Section 2.3 - Table 2 patch (three new columns)</title>
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 12pt;
+  }
+  h1 { font-size: 16pt; margin-top: 0; }
+  h2 { font-size: 13pt; margin-top: 2em; border-bottom: 1px solid #000; padding-bottom: 4px; }
+  p { text-align: justify; margin: 0.8em 0; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0.6em 0 1.2em 0;
+    font-size: 10.5pt;
+  }
+  th, td {
+    border: 1px solid #000;
+    padding: 5px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background-color: #d9d9d9;
+    font-weight: bold;
+  }
+  code {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 10pt;
+  }
+  .where {
+    background: #f4f4f4;
+    border-left: 3px solid #666;
+    padding: 8px 12px;
+    margin: 1em 0 0.4em 0;
+    font-size: 11pt;
+  }
+</style>
+
+<h1>Table 2 patch &mdash; three columns to add, one to correct</h1>
+
+<p>This is <strong>not</strong> a replacement for Table 2. Table 2 is otherwise
+still accurate: the schema gained three columns and one constraint since the
+document was last saved, and nothing else about it changed &mdash; no new
+tables, no new relationships. Paste the rows below into the existing table at
+the points described, and correct the one row that changed. Row order matches
+the real schema, so a reader comparing Table 2 against the database sees the
+columns in the same order.</p>
+
+<h2>1. Inventory &mdash; add one row</h2>
+
+<div class="where">Insert <strong>immediately after</strong> the existing
+<code>deposit_amount</code> row and <strong>before</strong> the
+<code>availability</code> row.</div>
+
+<table>
+<thead>
+<tr><th>Table</th><th>Field</th><th>Type</th><th>Constraints</th></tr>
+</thead>
+<tbody>
+<tr><td>Inventory</td><td>replacement_cost</td><td>DECIMAL(10,2)</td><td>NOT NULL, DEFAULT 0.00, CHECK (replacement_cost &gt;= 0)</td></tr>
+</tbody>
+</table>
+
+<h2>2. Deposits &mdash; add two rows</h2>
+
+<div class="where">Insert <strong>immediately after</strong> the existing
+<code>resolved_at</code> row and <strong>before</strong> the <code>notes</code>
+row, in this order.</div>
+
+<table>
+<thead>
+<tr><th>Table</th><th>Field</th><th>Type</th><th>Constraints</th></tr>
+</thead>
+<tbody>
+<tr><td>Deposits</td><td>uncovered_amount</td><td>DECIMAL(10,2)</td><td>NULL, CHECK (uncovered_amount IS NULL OR uncovered_amount &gt; 0), CHECK ((uncovered_amount IS NULL) = (uncovered_status IS NULL))</td></tr>
+<tr><td>Deposits</td><td>uncovered_status</td><td>ENUM('Outstanding','Paid','Written Off')</td><td>NULL, CHECK ((uncovered_amount IS NULL) = (uncovered_status IS NULL))</td></tr>
+</tbody>
+</table>
+
+<p>The paired <code>CHECK</code> is written on both rows on purpose: it is one
+constraint governing two columns, and Table 2 lists constraints per field, so a
+reader looking up either column needs to see it. It enforces that the two are
+either both empty or both filled &mdash; an uncovered amount nobody is tracking,
+or a status attached to no amount, is meaningless, so the database refuses it.</p>
+
+<h2>3. Inventory &mdash; correct one existing row</h2>
+
+<div class="where">Replace the <strong>Constraints</strong> cell of the existing
+<code>acquired_date</code> row. Everything else in that row stays.</div>
+
+<table>
+<thead>
+<tr><th>Row</th><th>Constraints cell</th></tr>
+</thead>
+<tbody>
+<tr><td>Currently reads</td><td>NULL</td></tr>
+<tr><td>Should read</td><td>NULL, CHECK (acquired_date IS NULL OR acquired_date &gt;= '1900-01-01')</td></tr>
+</tbody>
+</table>
+
+<p>Worth knowing if this is questioned, because the obvious rule is not the one
+that is there: the constraint does <em>not</em> say
+<code>acquired_date &lt;= CURDATE()</code>. MySQL 8 rejects any
+non-deterministic function inside a <code>CHECK</code> expression, so a
+"not in the future" rule cannot live in the schema at all; it is enforced in the
+service layer instead, where today's date can be read at write time. What the
+database check catches is a mistyped year &mdash; <code>1025-01-01</code> for
+<code>2025-01-01</code> &mdash; which is a deterministic sanity floor rather
+than the real rule.</p>
