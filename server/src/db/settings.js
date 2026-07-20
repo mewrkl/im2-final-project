@@ -10,7 +10,7 @@
  */
 export async function get(executor) {
   const [rows] = await executor.query(
-    'SELECT setting_id, daily_penalty_rate, shop_name, shop_address, shop_phone, updated_at FROM Settings ORDER BY setting_id LIMIT 1'
+    'SELECT setting_id, daily_penalty_rate, deposit_percentage, shop_name, shop_address, shop_phone, updated_at FROM Settings ORDER BY setting_id LIMIT 1'
   );
   return rows[0];
 }
@@ -21,8 +21,8 @@ export async function get(executor) {
  */
 export async function update(executor, settingId, data) {
   const [result] = await executor.query(
-    'UPDATE Settings SET daily_penalty_rate = ?, shop_name = ?, shop_address = ?, shop_phone = ? WHERE setting_id = ?',
-    [data.daily_penalty_rate, data.shop_name, data.shop_address, data.shop_phone, settingId]
+    'UPDATE Settings SET daily_penalty_rate = ?, deposit_percentage = ?, shop_name = ?, shop_address = ?, shop_phone = ? WHERE setting_id = ?',
+    [data.daily_penalty_rate, data.deposit_percentage, data.shop_name, data.shop_address, data.shop_phone, settingId]
   );
   return result.affectedRows;
 }

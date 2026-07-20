@@ -5,6 +5,7 @@ import { formatDate } from '../lib/format.js';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import MoneyInput from '../components/form/MoneyInput.jsx';
+import PercentInput from '../components/form/PercentInput.jsx';
 import TextInput from '../components/form/TextInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -26,6 +27,8 @@ export default function Settings() {
 
   const [rateInput, setRateInput] = useState('');
   const [fieldError, setFieldError] = useState('');
+  const [depositRateInput, setDepositRateInput] = useState('');
+  const [depositRateError, setDepositRateError] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -41,6 +44,7 @@ export default function Settings() {
       const row = await getSettings();
       setSettings(row);
       setRateInput(String(row.daily_penalty_rate));
+      setDepositRateInput(String(row.deposit_percentage));
       setShopNameInput(row.shop_name ?? '');
       setShopAddressInput(row.shop_address ?? '');
       setShopPhoneInput(row.shop_phone ?? '');
@@ -58,12 +62,19 @@ export default function Settings() {
   async function handleSubmit(event) {
     event.preventDefault();
     setFieldError('');
+    setDepositRateError('');
     setShopNameError('');
     setFormError('');
 
     const rate = Number(rateInput);
     if (rateInput.trim() === '' || Number.isNaN(rate) || rate < 0) {
       setFieldError('Enter a non-negative amount.');
+      return;
+    }
+
+    const depositRate = Number(depositRateInput);
+    if (depositRateInput.trim() === '' || Number.isNaN(depositRate) || depositRate < 0 || depositRate > 100) {
+      setDepositRateError('Enter a percentage between 0 and 100.');
       return;
     }
 
@@ -77,12 +88,14 @@ export default function Settings() {
     try {
       const row = await updateSettings({
         daily_penalty_rate: rate,
+        deposit_percentage: depositRate,
         shop_name: shopName,
         shop_address: shopAddressInput.trim(),
         shop_phone: shopPhoneInput.trim(),
       });
       setSettings(row);
       setRateInput(String(row.daily_penalty_rate));
+      setDepositRateInput(String(row.deposit_percentage));
       setShopNameInput(row.shop_name ?? '');
       setShopAddressInput(row.shop_address ?? '');
       setShopPhoneInput(row.shop_phone ?? '');
@@ -144,6 +157,30 @@ export default function Settings() {
                 Applies to returns processed after saving — penalties already on record keep the rate they were
                 charged at.
               </p>
+
+              <div className="mt-2 border-t border-gray-100 pt-4">
+                <h2 className="text-sm font-semibold text-gray-900">Deposit rate</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  House default deposit, as a percentage of each unit's replacement cost. A category can override
+                  it; units in categories that don't fall back to this rate.
+                </p>
+
+                <div className="mt-4">
+                  <Field label="House deposit rate" required error={depositRateError}>
+                    <PercentInput
+                      value={depositRateInput}
+                      onChange={(e) => {
+                        setDepositRateInput(e.target.value);
+                        setDepositRateError('');
+                      }}
+                      disabled={submitting}
+                    />
+                  </Field>
+                  <p className="mt-2 text-xs text-gray-500">
+                    Applies to rentals checked out after saving — deposits already taken keep their amount.
+                  </p>
+                </div>
+              </div>
 
               <div className="mt-2 border-t border-gray-100 pt-4">
                 <h2 className="text-sm font-semibold text-gray-900">Shop identity</h2>

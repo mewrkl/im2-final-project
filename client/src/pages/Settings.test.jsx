@@ -13,6 +13,7 @@ vi.mock('../api/settings.js', () => ({
 const SETTINGS_ROW = {
   setting_id: 1,
   daily_penalty_rate: '150.00',
+  deposit_percentage: '10.00',
   shop_name: 'GGF Rentals',
   shop_address: '210 Aguirre Ave, BF Homes, Parañaque City',
   shop_phone: '(02) 8234-5678',
@@ -37,6 +38,7 @@ describe('Settings page', () => {
     renderPage();
 
     expect(await screen.findByDisplayValue('150.00')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('10.00')).toBeInTheDocument();
     expect(screen.getByDisplayValue('GGF Rentals')).toBeInTheDocument();
     expect(screen.getByDisplayValue('210 Aguirre Ave, BF Homes, Parañaque City')).toBeInTheDocument();
     expect(screen.getByDisplayValue('(02) 8234-5678')).toBeInTheDocument();
@@ -63,6 +65,7 @@ describe('Settings page', () => {
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({
       daily_penalty_rate: 200,
+      deposit_percentage: 10,
       shop_name: 'New Shop Name',
       shop_address: '210 Aguirre Ave, BF Homes, Parañaque City',
       shop_phone: '(02) 8234-5678',

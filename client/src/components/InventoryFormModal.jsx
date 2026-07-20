@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createUnit, updateUnit } from '../api/inventory.js';
 import { listCategories } from '../api/categories.js';
+import { getSettings } from '../api/settings.js';
 import { ApiError } from '../api/client.js';
 import { todayIso } from '../lib/format.js';
 import Modal from './Modal.jsx';
@@ -17,7 +18,6 @@ const EMPTY_FORM = {
   model: '',
   brand: '',
   daily_rate: '',
-  deposit_amount: '',
   replacement_cost: '',
   condition_notes: '',
   acquired_date: '',
@@ -30,6 +30,7 @@ const EMPTY_FORM = {
 export default function InventoryFormModal({ open, onClose, mode, initialValues = null, onSaved }) {
   const { showToast } = useToast();
   const [categories, setCategories] = useState([]);
+  const [houseRate, setHouseRate] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [rateTouched, setRateTouched] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -40,6 +41,12 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
     listCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
+    // House deposit rate, for the derived-deposit preview when a unit's
+    // category inherits it (ADR-0013). Best-effort: if it fails the preview
+    // just hides for inheriting categories.
+    getSettings()
+      .then((s) => setHouseRate(Number(s.deposit_percentage)))
+      .catch(() => setHouseRate(null));
   }, []);
 
   // Reset form state whenever the modal is (re)opened for a given mode/target.
@@ -52,7 +59,6 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
         model: initialValues.model,
         brand: initialValues.brand ?? '',
         daily_rate: String(initialValues.daily_rate),
-        deposit_amount: String(initialValues.deposit_amount),
         replacement_cost: String(initialValues.replacement_cost ?? '0.00'),
         condition_notes: initialValues.condition_notes ?? '',
         acquired_date: initialValues.acquired_date ?? '',
@@ -103,10 +109,6 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
     if (form.daily_rate.trim() === '' || Number.isNaN(rate) || rate < 0) {
       errors.daily_rate = 'Enter a non-negative amount.';
     }
-    const deposit = Number(form.deposit_amount);
-    if (form.deposit_amount.trim() === '' || Number.isNaN(deposit) || deposit < 0) {
-      errors.deposit_amount = 'Enter a non-negative amount.';
-    }
 
     // Optional — an unset replacement cost defaults to 0.00 server-side
     // (not yet priced), but a value staff DID type must still be sane.
@@ -138,7 +140,6 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       model: form.model.trim(),
       brand: form.brand.trim(),
       daily_rate: Number(form.daily_rate),
-      deposit_amount: Number(form.deposit_amount),
       replacement_cost: form.replacement_cost.trim() === '' ? 0 : Number(form.replacement_cost),
       condition_notes: form.condition_notes.trim(),
       acquired_date: form.acquired_date || '',
@@ -167,6 +168,18 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
       setSubmitting(false);
     }
   }
+
+  // Live derived-deposit preview (ADR-0013): replacement_cost × the resolved
+  // rate (the selected category's own rate, else the house rate), ROUNDed the
+  // same way the server does — Math.round(cost × pct)/100 == ROUND(cost × pct/100, 2).
+  const selectedCategory = categories.find((c) => String(c.category_id) === form.category_id);
+  const pctInherited = !(selectedCategory && selectedCategory.deposit_percentage != null);
+  const resolvedPct = pctInherited ? houseRate : Number(selectedCategory.deposit_percentage);
+  const replacementNum = Number(form.replacement_cost);
+  const derivedDeposit =
+    form.replacement_cost.trim() !== '' && !Number.isNaN(replacementNum) && replacementNum >= 0 && resolvedPct != null
+      ? Math.round(replacementNum * resolvedPct) / 100
+      : null;
 
   return (
     <Modal open={open} onClose={closeModal} title={mode === 'create' ? 'New Unit' : 'Edit Unit'}>
@@ -223,19 +236,6 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
               disabled={submitting}
             />
           </Field>
-          <Field label="Deposit" required error={fieldErrors.deposit_amount}>
-            <TextInput
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.deposit_amount}
-              onChange={(e) => updateField('deposit_amount', e.target.value)}
-              disabled={submitting}
-            />
-          </Field>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
           <Field label="Replacement cost" error={fieldErrors.replacement_cost}>
             <TextInput
               type="number"
@@ -247,10 +247,22 @@ export default function InventoryFormModal({ open, onClose, mode, initialValues 
               disabled={submitting}
             />
           </Field>
-          <p className="text-xs text-gray-500">
-            What replacing this unit costs if it's lost — separate from the customer's refundable Deposit above.
-          </p>
         </div>
+
+        <p className="-mt-2 text-xs text-gray-500">
+          What replacing this unit costs if it's lost. The customer's refundable deposit is derived from it —{' '}
+          {derivedDeposit != null ? (
+            <>
+              this unit's deposit ≈{' '}
+              <span className="font-medium text-gray-700">
+                ₱{derivedDeposit.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>{' '}
+              ({resolvedPct}%{pctInherited ? ' house rate' : ''}).
+            </>
+          ) : (
+            <>set the replacement cost and pick a category to see the derived deposit.</>
+          )}
+        </p>
 
         <Field label="Condition notes" error={fieldErrors.condition_notes}>
           <TextArea

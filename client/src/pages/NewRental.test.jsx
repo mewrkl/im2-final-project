@@ -368,7 +368,7 @@ describe('NewRental wizard', () => {
     await user.type(screen.getByLabelText(/Serial number/), 'NEW-UNIT-055');
     await user.type(screen.getByLabelText(/Model/), 'Test Model');
     await user.type(screen.getByLabelText(/Daily rate/), '500');
-    await user.type(screen.getByLabelText(/Deposit/), '5000');
+    await user.type(screen.getByLabelText(/Replacement cost/), '150000');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(inventoryApi.createUnit).toHaveBeenCalled();

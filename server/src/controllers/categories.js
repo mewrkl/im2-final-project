@@ -1,5 +1,5 @@
 import * as categoriesService from '../services/categories.service.js';
-import { string, positiveInt, decimal } from '../shared/validate.js';
+import { string, positiveInt, decimal, percent } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 
 /** Trims a string; '' -> null. Non-string non-empty values are rejected by the length check below. */
@@ -40,7 +40,15 @@ function validateFields(body) {
     }
   }
 
-  return { name, description, default_daily_rate };
+  // ADR-0013: optional per-category deposit rate. Blank/absent = NULL = inherit
+  // the house rate in Settings — distinct from 0, which is a real "no deposit"
+  // rate. Only validated (0–100) when a value is actually supplied.
+  let deposit_percentage = null;
+  if (body.deposit_percentage !== undefined && body.deposit_percentage !== null && body.deposit_percentage !== '') {
+    deposit_percentage = percent(body.deposit_percentage, 'deposit_percentage');
+  }
+
+  return { name, description, default_daily_rate, deposit_percentage };
 }
 
 export async function list(req, res) {

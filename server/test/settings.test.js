@@ -22,6 +22,7 @@ beforeAll(async () => {
 // since Settings is a singleton shared by the whole parallel test suite.
 const SEED_SETTINGS = {
   daily_penalty_rate: 150.0,
+  deposit_percentage: 10.0,
   shop_name: 'GGF Rentals',
   shop_address: '210 Aguirre Ave, BF Homes, Parañaque City',
   shop_phone: '(02) 8234-5678',
@@ -53,7 +54,7 @@ describe('GET /api/settings', () => {
   it('200 as admin -> seed value 150.00', async () => {
     const res = await admin.get('/api/settings');
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ daily_penalty_rate: '150.00' });
+    expect(res.body).toMatchObject({ daily_penalty_rate: '150.00', deposit_percentage: '10.00' });
     expect(res.body.setting_id).toBeDefined();
     expect(res.body.updated_at).toBeDefined();
   });
@@ -92,6 +93,23 @@ describe('PUT /api/settings', () => {
   it('non-numeric -> 400', async () => {
     const res = await admin.put('/api/settings').send({ ...SEED_SETTINGS, daily_penalty_rate: 'abc' });
     expect(res.status).toBe(400);
+  });
+
+  it('deposit_percentage above 100 -> 400 (percent bound, not the money bound)', async () => {
+    const res = await admin.put('/api/settings').send({ ...SEED_SETTINGS, deposit_percentage: 150 });
+    expect(res.status).toBe(400);
+  });
+
+  it('200 with a new deposit_percentage; GET reads it back', async () => {
+    const putRes = await admin.put('/api/settings').send({ ...SEED_SETTINGS, deposit_percentage: 12.5 });
+    expect(putRes.status).toBe(200);
+    expect(putRes.body).toMatchObject({ deposit_percentage: '12.50' });
+
+    const getRes = await admin.get('/api/settings');
+    expect(getRes.body).toMatchObject({ deposit_percentage: '12.50' });
+
+    // Restore immediately so other tests in this file see the seed rate.
+    await admin.put('/api/settings').send(SEED_SETTINGS);
   });
 
   it('200 as Admin with valid shop fields -> persisted on re-GET', async () => {

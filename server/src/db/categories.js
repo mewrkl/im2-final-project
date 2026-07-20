@@ -3,7 +3,7 @@
 // pass `pool` directly — no transaction needed here.
 
 const EXPOSED_COLUMNS = `
-  c.category_id, c.name, c.description, c.default_daily_rate, c.created_at
+  c.category_id, c.name, c.description, c.default_daily_rate, c.deposit_percentage, c.created_at
 `;
 
 /**
@@ -44,9 +44,9 @@ export async function findByName(executor, name) {
 /** Inserts a new category. Returns insertId. */
 export async function create(executor, data) {
   const [result] = await executor.query(
-    `INSERT INTO Equipment_Categories (name, description, default_daily_rate)
-     VALUES (?, ?, ?)`,
-    [data.name, data.description, data.default_daily_rate]
+    `INSERT INTO Equipment_Categories (name, description, default_daily_rate, deposit_percentage)
+     VALUES (?, ?, ?, ?)`,
+    [data.name, data.description, data.default_daily_rate, data.deposit_percentage]
   );
   return result.insertId;
 }
@@ -55,9 +55,9 @@ export async function create(executor, data) {
 export async function update(executor, id, data) {
   const [result] = await executor.query(
     `UPDATE Equipment_Categories
-        SET name = ?, description = ?, default_daily_rate = ?
+        SET name = ?, description = ?, default_daily_rate = ?, deposit_percentage = ?
       WHERE category_id = ?`,
-    [data.name, data.description, data.default_daily_rate, id]
+    [data.name, data.description, data.default_daily_rate, data.deposit_percentage, id]
   );
   return result.affectedRows;
 }

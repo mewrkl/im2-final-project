@@ -10,12 +10,13 @@ import { PlusIcon } from '../components/icons.jsx';
 import Spinner from '../components/Spinner.jsx';
 import Field from '../components/form/Field.jsx';
 import TextInput from '../components/form/TextInput.jsx';
+import PercentInput from '../components/form/PercentInput.jsx';
 import FormActions from '../components/form/FormActions.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import MoneyCell from '../components/MoneyCell.jsx';
 import { COL } from '../lib/tableWidths.js';
 
-const EMPTY_FORM = { name: '', description: '', default_daily_rate: '' };
+const EMPTY_FORM = { name: '', description: '', default_daily_rate: '', deposit_percentage: '' };
 
 // No pagination here (deliberate): categories are a small, bounded
 // lookup table an admin curates by hand (5 seeded, a shop realistically
@@ -73,6 +74,8 @@ export default function Categories() {
       name: row.name,
       description: row.description ?? '',
       default_daily_rate: String(row.default_daily_rate ?? ''),
+      // null (inherit) shows as blank, distinct from a real 0% rate.
+      deposit_percentage: row.deposit_percentage == null ? '' : String(row.deposit_percentage),
     });
     setFieldErrors({});
     setFormError('');
@@ -98,6 +101,12 @@ export default function Categories() {
         errors.default_daily_rate = 'Enter a non-negative amount.';
       }
     }
+    if (form.deposit_percentage.trim() !== '') {
+      const n = Number(form.deposit_percentage);
+      if (Number.isNaN(n) || n < 0 || n > 100) {
+        errors.deposit_percentage = 'Enter a percentage between 0 and 100.';
+      }
+    }
     return errors;
   }
 
@@ -112,6 +121,8 @@ export default function Categories() {
       name: form.name.trim(),
       description: form.description.trim(),
       default_daily_rate: form.default_daily_rate.trim() === '' ? 0 : Number(form.default_daily_rate),
+      // Blank sends null → the category inherits the house rate.
+      deposit_percentage: form.deposit_percentage.trim() === '' ? null : Number(form.deposit_percentage),
     };
 
     setSubmitting(true);
@@ -176,6 +187,18 @@ export default function Categories() {
       align: 'right',
       width: COL.money,
       render: (row) => <MoneyCell value={row.default_daily_rate} />,
+    },
+    {
+      key: 'deposit_percentage',
+      header: 'Deposit',
+      align: 'right',
+      width: COL.count,
+      render: (row) =>
+        row.deposit_percentage == null ? (
+          <span className="text-gray-400">Inherit</span>
+        ) : (
+          <span className="tabular-nums">{Number(row.deposit_percentage)}%</span>
+        ),
     },
     {
       key: 'unit_count',
@@ -286,6 +309,18 @@ export default function Categories() {
           </Field>
           <p className="-mt-2 text-xs text-gray-500">
             Prefills new units in this category — existing units keep their own rate.
+          </p>
+
+          <Field label="Deposit rate" error={fieldErrors.deposit_percentage}>
+            <PercentInput
+              value={form.deposit_percentage}
+              onChange={(e) => updateField('deposit_percentage', e.target.value)}
+              disabled={submitting}
+              placeholder="Inherit house rate"
+            />
+          </Field>
+          <p className="-mt-2 text-xs text-gray-500">
+            Deposit as a percentage of a unit's replacement cost. Leave blank to inherit the shop's house rate.
           </p>
 
           <FormActions onCancel={closeModal} pending={submitting} submitLabel="Save" />

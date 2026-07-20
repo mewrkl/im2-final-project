@@ -1,5 +1,5 @@
 import * as settingsService from '../services/settings.service.js';
-import { money, string } from '../shared/validate.js';
+import { money, percent, string } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 
 /** Trims a string; missing/empty is allowed and becomes ''. */
@@ -32,12 +32,14 @@ export async function get(req, res) {
 
 export async function update(req, res) {
   const daily_penalty_rate = money(req.body.daily_penalty_rate, 'daily_penalty_rate');
+  const deposit_percentage = percent(req.body.deposit_percentage, 'deposit_percentage');
   const shop_name = requiredString(req.body.shop_name, 'shop_name', 150);
   const shop_address = trimmedOrEmpty(req.body.shop_address, 'shop_address', 255);
   const shop_phone = trimmedOrEmpty(req.body.shop_phone, 'shop_phone', 50);
 
   const row = await settingsService.update({
     daily_penalty_rate,
+    deposit_percentage,
     shop_name,
     shop_address,
     shop_phone,
