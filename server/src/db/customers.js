@@ -182,7 +182,7 @@ export async function countNewThisMonth(executor) {
 /**
  * New-customer counts per calendar month, for the last 6 months including
  * the current one. Only months with at least one row come back — the CLIENT
- * zero-fills the gaps for display (mirrors Dashboard's fillLast30Days
+ * zero-fills the gaps for display (mirrors Dashboard's fillLast3Months
  * rationale: the server reports what happened, the client fills the axis).
  */
 export async function newPerMonth(executor) {

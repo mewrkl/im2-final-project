@@ -5,29 +5,19 @@ export async function rentalHistory(req, res) {
   res.status(200).json(rows);
 }
 
-export async function equipmentUtilization(req, res) {
-  const result = await reportsService.equipmentUtilization(req.query);
+export async function equipmentPerformance(req, res) {
+  const result = await reportsService.equipmentPerformance(req.query);
   res.status(200).json(result);
 }
 
-export async function depositSummary(req, res) {
-  const rows = await reportsService.depositSummary(req.query);
+export async function recovery(req, res) {
+  const result = await reportsService.recovery(req.query);
+  res.status(200).json(result);
+}
+
+export async function revenueByPeriod(req, res) {
+  const rows = await reportsService.revenueByPeriod(req.query);
   res.status(200).json(rows);
 }
 
-export async function maintenanceCost(req, res) {
-  const result = await reportsService.maintenanceCost(req.query);
-  res.status(200).json(result);
-}
-
-export async function penaltyCollection(req, res) {
-  const result = await reportsService.penaltyCollection(req.query);
-  res.status(200).json(result);
-}
-
-export async function revenueByDay(req, res) {
-  const rows = await reportsService.revenueByDay(req.query);
-  res.status(200).json(rows);
-}
-
-export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection, revenueByDay };
+export default { rentalHistory, equipmentPerformance, recovery, revenueByPeriod };

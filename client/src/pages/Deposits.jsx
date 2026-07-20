@@ -4,6 +4,7 @@ import { listDeposits } from '../api/deposits.js';
 import { usePaginatedList } from '../hooks/usePaginatedList.js';
 import { useSectionList } from '../hooks/useSectionList.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { settlementStatusLabel } from '../lib/settlement.js';
 import { toneOf } from '../lib/statusTones.js';
 import Table from '../components/Table.jsx';
 import TableSection from '../components/TableSection.jsx';
@@ -82,7 +83,15 @@ function buildColumns(navigate) {
       ),
     },
     { key: 'customer_name', header: 'Customer' },
-    { key: 'rental_status', header: 'Rental status', width: COL.status, render: (row) => <StatusBadge value={row.rental_status} /> },
+    // A closed rental wears its derived settlement word (Unsettled / Balance
+    // owed / Completed) rather than the bare 'Returned' — one vocabulary with
+    // the Rentals page (lib/settlement.js). Active/Overdue keep their status.
+    {
+      key: 'rental_status',
+      header: 'Rental status',
+      width: COL.status,
+      render: (row) => <StatusBadge value={settlementStatusLabel(row.rental_status, row.settlement_state)} />,
+    },
     { key: 'amount', header: 'Amount', align: 'right', width: COL.money, render: (row) => <MoneyCell value={row.amount} /> },
     { key: 'status', header: 'Deposit status', width: COL.status, render: (row) => <StatusBadge value={row.status} /> },
     {
@@ -213,7 +222,7 @@ export default function Deposits() {
   } = usePaginatedList(
     fetchDeposits,
     { status: filter, uncovered: uncoveredFilter },
-    { pageSize: 20, persist: true, enabled: !showAll }
+    { pageSize: 10, persist: true, enabled: !showAll }
   );
 
   function closeModal(resolved) {
@@ -255,6 +264,8 @@ export default function Deposits() {
           <TableSection
             collapsible
             title="Held"
+            titleWidthClass="w-32"
+            labelWidthClass="w-48"
             tone={toneOf('Held')}
             summary={SECTION_SUMMARY.Held}
             count={heldSection.loading ? undefined : heldSection.total}
@@ -273,6 +284,8 @@ export default function Deposits() {
               key={status}
               collapsible
               title={status}
+              titleWidthClass="w-32"
+              labelWidthClass="w-48"
               tone={toneOf(status)}
               summary={SECTION_SUMMARY[status]}
               count={section.loading ? undefined : section.total}

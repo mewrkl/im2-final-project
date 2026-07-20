@@ -164,16 +164,16 @@ describe('Rentals page', () => {
     expect(await within(sectionToggle('Active')).findByText('1')).toBeInTheDocument();
     expect(within(sectionToggle('Overdue')).getByText('1')).toBeInTheDocument();
     expect(within(sectionToggle('Unsettled')).getByText('2')).toBeInTheDocument();
-    // 1, not 0: Balance owed is a SUBSET of Unsettled (ADR-0029), so this
-    // rental is counted in both bars. The sections deliberately do not
-    // partition — nothing may sum them.
+    // Balance owed is a SIBLING of Unsettled, not a subset (ADR-0033
+    // reversed ADR-0029): a rental sits in exactly one of these bars, so the
+    // five sections now partition the page and their counts may be summed.
     expect(within(sectionToggle('Balance owed')).getByText('1')).toBeInTheDocument();
     expect(within(sectionToggle('Completed')).getByText('1')).toBeInTheDocument();
 
     expect(screen.getByText('Out with customers right now')).toBeInTheDocument();
     expect(screen.getByText('Past the date they were due back')).toBeInTheDocument();
-    expect(screen.getByText('Returned — deposit still held or a balance still owed')).toBeInTheDocument();
-    expect(screen.getByText('Deposit resolved but money still owed — a subset of the bar above')).toBeInTheDocument();
+    expect(screen.getByText('Returned — deposit still held, awaiting settlement')).toBeInTheDocument();
+    expect(screen.getByText('Deposit resolved but money still owed')).toBeInTheDocument();
     expect(screen.getByText('Settled and closed, nothing outstanding')).toBeInTheDocument();
 
     for (const title of ['Active', 'Overdue', 'Unsettled', 'Balance owed', 'Completed']) {

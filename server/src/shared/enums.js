@@ -61,13 +61,23 @@ raw.maintenanceStage = raw.maintenanceStatus.filter((value) => value !== 'Cancel
 // in the same breath as opening it.
 raw.maintenanceCreateStatuses = ['Scheduled', 'In Progress'];
 
-// rentalSettlement is likewise derived, not a DB ENUM: the three-way
-// partition of CLOSED rentals (Returned/Cancelled) by what their deposit
-// still owes — deposit Held (unsettled), resolved with an Outstanding
-// shortfall (balance_owed), or fully done (completed). Lowercase keys, not
-// display labels, because these are query-param values (?settlement=), and
-// the predicates live in db/rentals.js's SETTLEMENT_CONDITIONS.
-raw.rentalSettlement = ['unsettled', 'balance_owed', 'completed'];
+// rentalSettlement is likewise derived, not a DB ENUM: how a CLOSED rental
+// (status 'Returned' — NOT Returned/Cancelled, as this comment claimed
+// before; db/rentalPredicates.js explains why widening it would misfile
+// Cancelled rentals as 'completed') stands on money. Deposit still Held
+// (unsettled), resolved with an Outstanding shortfall (balance_owed), or
+// fully done (completed) — three disjoint slices that partition closed
+// rentals, per ADR-0033.
+//
+// penalty_pending is the odd one out: a SUBSET of unsettled (Held deposit
+// behind an undecided penalty), offered so the dashboard's "Needs
+// attention" breakdown has somewhere to link. It is deliberately absent
+// from the Rentals pill row (client FILTERS) — a pill for a subset would
+// re-create the double-counting ADR-0033 removed — so never sum it with
+// its siblings. Lowercase keys, not display labels, because these are
+// query-param values (?settlement=); predicates live in
+// db/rentals.js's SETTLEMENT_CONDITIONS.
+raw.rentalSettlement = ['unsettled', 'balance_owed', 'penalty_pending', 'completed'];
 
 // Deep-freeze: the top-level object AND every array value.
 for (const key of Object.keys(raw)) {

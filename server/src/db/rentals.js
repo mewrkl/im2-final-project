@@ -3,6 +3,14 @@
 // every current call site passes `pool` (ADR-0009: markOverdue never runs
 // inside a transaction). Explicit column lists throughout, no `SELECT *`.
 
+import {
+  CLOSED_RENTAL_CONDITION,
+  HELD_DEPOSIT_EXISTS,
+  OUTSTANDING_DEPOSIT_EXISTS,
+  PENALTY_PENDING_CONDITION,
+  BALANCE_OWED_CONDITION,
+  SETTLEMENT_STATE_COLUMN,
+} from './rentalPredicates.js';
 
 const LIST_COLUMNS = `
   r.rental_id, r.customer_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
@@ -72,61 +80,49 @@ function escapeLikePrefix(term) {
 
 // ---- Settlement partition (?settlement= filter + rentals summary) ---------
 //
-// A Returned rental (the only closed state — ADR-0023 removed
-// Reserved/Cancelled, and deposits.service.js's RESOLVABLE_RENTAL_STATUSES
-// matches) is `unsettled` until its money story fully closes: either the
-// deposit is still Held (never resolved) or it was resolved with an
-// Outstanding shortfall. That second subset is `balance_owed` — an
-// ESCALATION of unsettled, not a sibling — so unsettled ⊇ balance_owed,
-// and `completed` is everything else. Active + Overdue + unsettled +
-// completed therefore partitions ALL rentals.
+// A Returned rental is `unsettled` while its deposit is still Held, and
+// `balance_owed` once that deposit resolved with an Outstanding shortfall.
+// These are SIBLINGS, not nested: unsettled ∩ balance_owed = ∅, and
+// Active + Overdue + unsettled + balance_owed + completed partitions ALL
+// rentals with every slice safe to sum.
 //
-// That partition is a property of THESE PREDICATES, not of any screen: the
-// Rentals page now also lists `balance_owed` as its own bar, so its
-// sections deliberately double-count and must never be summed. Read the
-// partition claim as "these four slices cover every rental exactly once",
-// nothing more.
+// ADR-0033 reverses ADR-0029, which had made `unsettled` the superset
+// (Held OR Outstanding). 0029's reason was that Balance owed had been
+// demoted to a secondary line on a summary card, so under disjoint
+// semantics those rentals appeared in no headline count. That summary
+// layer no longer exists — Balance owed is its own section with its own
+// count — so the superset bought nothing and cost a visible double-count:
+// one screen showed the same rental under two bars.
+//
+// `penalty_pending` is a subset of `unsettled` (Held AND an undecided
+// penalty), so it is a deep-link target only and deliberately absent from
+// the page's pill row — a pill would re-create exactly the nesting above.
 //
 // The Held/Outstanding branches can't both be true for one row: a Held
 // deposit's uncovered_status is NULL. That invariant is APP-enforced
 // (deposits.service.resolve writes uncovered_* only in the same UPDATE
 // that moves status off 'Held'), NOT schema-enforced —
 // `chk_deposit_uncovered_pair` only pairs the two uncovered columns'
-// NULLness and would not reject a Held+Outstanding row.
+// NULLness and would not reject a Held+Outstanding row. Disjointness here
+// therefore rests on that invariant; SETTLEMENT_STATE_COLUMN below still
+// tests Outstanding first so an escalated row would badge correctly even
+// if it were ever violated.
 //
-// Defined once here and consumed by BOTH buildConditions (so list() and
-// count() filter identically) and the summary queries — the card counts on
-// the Rentals page and the filtered tables they open share this single
-// source. EXISTS subqueries (own alias d2, never LIST_JOIN's `d`) so the
-// ungrouped count() stays cardinality-safe with no extra join.
-const CLOSED_RENTAL_CONDITION = `r.status = 'Returned'`;
-const HELD_DEPOSIT_EXISTS = `EXISTS (
-  SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.status = 'Held')`;
-const OUTSTANDING_DEPOSIT_EXISTS = `EXISTS (
-  SELECT 1 FROM Deposits d2 WHERE d2.rental_id = r.rental_id AND d2.uncovered_status = 'Outstanding')`;
-
+// The fragments come from db/rentalPredicates.js because db/dashboard.js
+// builds its "Needs attention" counts from the same strings and links
+// straight into these filters — see that file's header.
 export const SETTLEMENT_CONDITIONS = Object.freeze({
-  unsettled: `(${CLOSED_RENTAL_CONDITION} AND (${HELD_DEPOSIT_EXISTS} OR ${OUTSTANDING_DEPOSIT_EXISTS}))`,
-  balance_owed: `(${CLOSED_RENTAL_CONDITION} AND ${OUTSTANDING_DEPOSIT_EXISTS})`,
+  unsettled: `(${CLOSED_RENTAL_CONDITION} AND ${HELD_DEPOSIT_EXISTS})`,
+  balance_owed: BALANCE_OWED_CONDITION,
+  penalty_pending: PENALTY_PENDING_CONDITION,
   completed: `(${CLOSED_RENTAL_CONDITION} AND NOT ${HELD_DEPOSIT_EXISTS} AND NOT ${OUTSTANDING_DEPOSIT_EXISTS})`,
 });
 
-// Per-row twin of SETTLEMENT_CONDITIONS for list rows: the most specific
-// state a Returned rental is in (NULL for Active/Overdue). Display-only —
-// the stored status stays the physical fact (gear came back); this is money
-// state derived from the Deposit at read time, the same
-// derive-don't-denormalize call as the filter itself (ADR-0022). Built
-// from the same fragments, so a row's badge can never disagree with the
-// ?settlement= slice that lists it. Outstanding is tested BEFORE Held so a
-// balance-owed row keeps its escalated badge inside the (superset)
-// unsettled slice — and so escalation would still win if the app-enforced
-// Held⇒no-uncovered invariant were ever violated.
-const SETTLEMENT_STATE_COLUMN = `CASE
-    WHEN NOT (${CLOSED_RENTAL_CONDITION}) THEN NULL
-    WHEN ${OUTSTANDING_DEPOSIT_EXISTS} THEN 'balance_owed'
-    WHEN ${HELD_DEPOSIT_EXISTS} THEN 'unsettled'
-    ELSE 'completed'
-  END AS settlement_state`;
+// SETTLEMENT_STATE_COLUMN (the per-row twin of SETTLEMENT_CONDITIONS above)
+// now lives in db/rentalPredicates.js beside the fragments it is built from —
+// the deposits ledger, the rental-history report, and getById() below all
+// select the same column, so a rental wears one derived settlement word on
+// every surface, not just the rentals list.
 
 // Shared condition builder — list(), count(), and listOverdue() must never
 // drift on what `search` means. Only references r./c. columns (settlement
@@ -356,7 +352,8 @@ export async function getById(executor, id) {
             c.first_name AS customer_first_name, c.last_name AS customer_last_name,
             c.phone AS customer_phone, c.gov_id_type AS customer_gov_id_type,
             c.gov_id_last4 AS customer_gov_id_last4, c.is_active AS customer_is_active,
-            s.full_name AS staff_name
+            s.full_name AS staff_name,
+            ${SETTLEMENT_STATE_COLUMN}
        FROM Rentals r
        JOIN Customers c ON c.customer_id = r.customer_id
        JOIN Staff_Users s ON s.staff_id = r.staff_id

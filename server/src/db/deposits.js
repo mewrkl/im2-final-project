@@ -1,3 +1,5 @@
+import { SETTLEMENT_STATE_COLUMN } from './rentalPredicates.js';
+
 // Executor-first (ADR-0005): pool for reads, connection for anything inside a
 // transaction. `create` writes inside the checkout transaction; list/getById/
 // count run on the pool.
@@ -48,7 +50,7 @@ export async function list(executor, { status, uncovered } = {}, { limit, offset
   const orderBy = status === 'Held' ? 'd.created_at ASC' : 'd.resolved_at DESC';
 
   let sql = `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount,
+            r.status AS rental_status, ${SETTLEMENT_STATE_COLUMN}, d.amount, d.status, d.refund_amount,
             d.collection_method, d.reference_no, d.refund_method, d.refund_reference_no,
             d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no, d.created_at
        FROM Deposits d
@@ -86,7 +88,7 @@ export async function count(executor, { status, uncovered } = {}) {
 export async function getById(executor, id) {
   const [rows] = await executor.query(
     `SELECT d.deposit_id, d.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.status AS rental_status, d.amount, d.status, d.refund_amount,
+            r.status AS rental_status, ${SETTLEMENT_STATE_COLUMN}, d.amount, d.status, d.refund_amount,
             d.collection_method, d.reference_no, d.refund_method, d.refund_reference_no,
             d.resolved_at, d.uncovered_amount, d.uncovered_status, d.balance_method, d.balance_reference_no,
             d.created_at, d.notes,

@@ -1,7 +1,10 @@
 // RFC 4180 CSV encoding. Columns match the shape report tables already use
 // ({ key, header, ... }) so a table's own column list can be passed straight
-// through — only `key` and `header` are read here, extra fields (render,
-// align, nowrap) are ignored.
+// through — `header` and the cell value are read here, extra fields (render,
+// align, nowrap) are ignored. A column may carry an optional `csv(row)`
+// returning the plain value to export (mirroring the PDF spec's `pdf(row)`),
+// for a cell whose on-screen `render` derives something the raw `row[key]`
+// doesn't hold — e.g. a rental's settlement word vs. its stored status.
 
 function escapeField(value) {
   if (value === null || value === undefined) return '';
@@ -14,7 +17,9 @@ function escapeField(value) {
 
 export function toCsv(columns, rows) {
   const header = columns.map((c) => escapeField(c.header)).join(',');
-  const lines = rows.map((row) => columns.map((c) => escapeField(row[c.key])).join(','));
+  const lines = rows.map((row) =>
+    columns.map((c) => escapeField(c.csv ? c.csv(row) : row[c.key])).join(','),
+  );
   return [header, ...lines].join('\r\n');
 }
 

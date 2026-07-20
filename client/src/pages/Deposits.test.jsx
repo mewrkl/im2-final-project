@@ -25,6 +25,8 @@ const HELD_ROW = {
   rental_id: 1,
   customer_name: 'Ana Reyes',
   rental_status: 'Active',
+  // An open rental has no settlement state — the badge shows the raw status.
+  settlement_state: null,
   amount: '15000.00',
   status: 'Held',
   refund_amount: null,
@@ -38,6 +40,7 @@ const FORFEITED_ROW = {
   rental_id: 2,
   customer_name: 'Mark Villanueva',
   rental_status: 'Overdue',
+  settlement_state: null,
   amount: '23000.00',
   status: 'Forfeited',
   refund_amount: '0.00',
@@ -53,7 +56,9 @@ const DEPOSIT_2_DETAIL = {
   customer_name: 'Mark Villanueva',
   // Returned, not Overdue — a Held deposit can only be resolved once its
   // rental is closed out (deposits.service.js's RESOLVABLE_RENTAL_STATUSES).
+  // A Held deposit on a closed rental is the 'unsettled' slice.
   rental_status: 'Returned',
+  settlement_state: 'unsettled',
   amount: '23000.00',
   status: 'Held',
   refund_amount: null,
@@ -85,6 +90,8 @@ const OUTSTANDING_BALANCE_ROW = {
   rental_id: 3,
   customer_name: 'Rico Alonzo',
   rental_status: 'Returned',
+  // Resolved deposit with an Outstanding shortfall — the 'balance_owed' slice.
+  settlement_state: 'balance_owed',
   amount: '5000.00',
   status: 'Forfeited',
   refund_amount: '0.00',
@@ -300,7 +307,9 @@ describe('Deposits page — single filtered table view', () => {
     const row = (await screen.findByText('Rico Alonzo')).closest('tr');
     expect(within(row).getByText('₱3,200.00')).toBeInTheDocument();
     expect(within(row).getByText('Outstanding')).toBeInTheDocument();
-    expect(within(row).getByText('Returned')).toBeInTheDocument();
+    // The rental-status column shows the derived settlement word, not the
+    // stored 'Returned' — this row's rental owes beyond its deposit.
+    expect(within(row).getByText('Balance owed')).toBeInTheDocument();
     // MoneyCell splits the peso sign and amount into separate spans.
     expect(within(row).getByText('0.00')).toBeInTheDocument(); // refund_amount
   });

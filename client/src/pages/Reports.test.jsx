@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Reports, { defaultDateRange } from './Reports.jsx';
+import { ToastProvider } from '../context/ToastContext.jsx';
 import { todayIso } from '../lib/format.js';
+import * as pdfLib from '../lib/pdf.js';
 import * as reportsApi from '../api/reports.js';
 import * as customersApi from '../api/customers.js';
 import * as categoriesApi from '../api/categories.js';
@@ -24,12 +26,15 @@ vi.mock('recharts', async () => {
 
 vi.mock('../api/reports.js', () => ({
   rentalHistory: vi.fn(),
-  equipmentUtilization: vi.fn(),
-  depositSummary: vi.fn(),
-  maintenanceCost: vi.fn(),
-  penaltyCollection: vi.fn(),
-  revenueByDay: vi.fn(),
+  equipmentPerformance: vi.fn(),
+  recovery: vi.fn(),
+  revenueByPeriod: vi.fn(),
 }));
+
+// jsPDF is lazy-imported inside the click handler and does nothing useful in
+// jsdom (no real file write), so the module boundary is the seam: these tests
+// assert what the page ASKS for, and lib/pdf.test.js covers the building.
+vi.mock('../lib/pdf.js', () => ({ downloadReportPdf: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock('../api/customers.js', () => ({ listCustomers: vi.fn() }));
 vi.mock('../api/categories.js', () => ({ listCategories: vi.fn() }));
@@ -53,11 +58,14 @@ const RENTAL_ROWS = [
   },
 ];
 
-const UTILIZATION_DATA = {
-  perCategory: [{ category: 'Cameras', revenue: '1200.00' }],
+// Shaped as the server now merges it: one row carrying both measures plus net.
+const EQUIPMENT_DATA = {
+  perCategory: [{ category_id: 1, category: 'Cameras', times_rented: 3, revenue: '1200.00', log_count: 1, total_cost: '800.00', net: 400 }],
   perUnit: [
-    { serial_number: 'NK-Z6M3-003', model: 'Z6 III', category: 'Cameras', times_rented: 3, revenue: '1200.00' },
-    { serial_number: 'ZERO-001', model: 'Idle Lens', category: 'Lenses', times_rented: 0, revenue: '0.00' },
+    { inventory_id: 1, serial_number: 'NK-Z6M3-003', model: 'Z6 III', category: 'Cameras', times_rented: 3, revenue: '1200.00', log_count: 1, total_cost: '800.00', net: 400 },
+    // Earns nothing and costs nothing — must still render, with zeros rather
+    // than blanks, on both halves of the merge.
+    { inventory_id: 2, serial_number: 'ZERO-001', model: 'Idle Lens', category: 'Lenses', times_rented: 0, revenue: '0.00', log_count: 0, total_cost: '0.00', net: 0 },
   ],
 };
 
@@ -69,30 +77,46 @@ const DEPOSIT_ROWS = [
   { status: 'Forfeited', deposit_count: 1, total_held_amount: '5000.00', total_refunded_amount: '0.00', total_retained_amount: '5000.00', total_uncovered_amount: '1500.00', still_outstanding_amount: '1500.00' },
 ];
 
-const MAINTENANCE_DATA = {
-  perCategory: [{ category: 'Cameras', total_cost: '800.00' }],
-  perUnit: [{ serial_number: 'NK-Z6M3-003', model: 'Z6 III', category: 'Cameras', log_count: 1, total_cost: '800.00' }],
-};
+// Three penalties across two status/method groups — the rollup the page now
+// derives from these rows must come back as two rows, one of them the
+// NULL-resolution_method group.
+const PENALTY_DETAIL = [
+  {
+    penalty_id: 1,
+    rental_id: 10,
+    customer_name: 'Doe, Jane',
+    days_overdue: 2,
+    daily_penalty_rate: '100.00',
+    penalty_amount: '200.00',
+    status: 'Pending',
+    resolution_method: null,
+    assessed_at: '2026-06-10 10:00:00',
+  },
+  {
+    penalty_id: 2,
+    rental_id: 11,
+    customer_name: 'Roe, Ray',
+    days_overdue: 2,
+    daily_penalty_rate: '100.00',
+    penalty_amount: '200.00',
+    status: 'Pending',
+    resolution_method: null,
+    assessed_at: '2026-06-11 10:00:00',
+  },
+  {
+    penalty_id: 3,
+    rental_id: 12,
+    customer_name: 'Poe, Pat',
+    days_overdue: 1,
+    daily_penalty_rate: '100.00',
+    penalty_amount: '100.00',
+    status: 'Resolved',
+    resolution_method: 'Deposit Deduction',
+    assessed_at: '2026-06-12 10:00:00',
+  },
+];
 
-const PENALTY_DATA = {
-  rollup: [
-    { status: 'Pending', resolution_method: null, penalty_count: 2, total_penalty_amount: '400.00' },
-    { status: 'Resolved', resolution_method: 'Charged to deposit', penalty_count: 1, total_penalty_amount: '100.00' },
-  ],
-  detail: [
-    {
-      penalty_id: 1,
-      rental_id: 10,
-      customer_name: 'Doe, Jane',
-      days_overdue: 2,
-      daily_penalty_rate: '100.00',
-      penalty_amount: '200.00',
-      status: 'Pending',
-      resolution_method: null,
-      assessed_at: '2026-06-10 10:00:00',
-    },
-  ],
-};
+const RECOVERY_DATA = { deposits: DEPOSIT_ROWS, penalties: PENALTY_DETAIL };
 
 // 25 rows — enough to spill past the 10/page default onto a third page.
 const MANY_RENTAL_ROWS = Array.from({ length: 25 }, (_, i) => ({
@@ -101,50 +125,57 @@ const MANY_RENTAL_ROWS = Array.from({ length: 25 }, (_, i) => ({
   customer_name: `Customer ${i + 1}`,
 }));
 
-const MANY_UTILIZATION_DATA = {
-  perCategory: UTILIZATION_DATA.perCategory,
+const MANY_EQUIPMENT_DATA = {
+  perCategory: EQUIPMENT_DATA.perCategory,
   perUnit: Array.from({ length: 25 }, (_, i) => ({
+    inventory_id: i + 1,
     serial_number: `UNIT-${String(i + 1).padStart(3, '0')}`,
     model: 'Z6 III',
     category: 'Cameras',
     times_rented: i,
     revenue: '100.00',
-  })),
-};
-
-const MANY_MAINTENANCE_DATA = {
-  perCategory: MAINTENANCE_DATA.perCategory,
-  perUnit: Array.from({ length: 25 }, (_, i) => ({
-    serial_number: `UNIT-${String(i + 1).padStart(3, '0')}`,
-    model: 'Z6 III',
-    category: 'Cameras',
     log_count: 1,
-    total_cost: '100.00',
+    total_cost: '40.00',
+    net: 60,
   })),
 };
 
-const MANY_PENALTY_DATA = {
-  rollup: PENALTY_DATA.rollup,
-  detail: Array.from({ length: 25 }, (_, i) => ({
-    ...PENALTY_DATA.detail[0],
+const MANY_RECOVERY_DATA = {
+  deposits: DEPOSIT_ROWS,
+  penalties: Array.from({ length: 25 }, (_, i) => ({
+    ...PENALTY_DETAIL[0],
     penalty_id: i + 1,
     rental_id: 500 + i,
   })),
 };
 
-// Two days-with-data out of a wider applied range — the chart zero-fills the
-// rest of the range, the table lists only these two.
+// Two periods-with-data out of a wider applied range — the chart zero-fills
+// the rest of the range, the table lists only these two.
 const REVENUE_ROWS = [
-  { day: '2026-06-01', revenue: '1400.00' },
-  { day: '2026-06-03', revenue: '2600.00' },
+  { period: '2026-06-01', revenue: '1400.00' },
+  { period: '2026-06-03', revenue: '2600.00' },
 ];
 
+// ToastProvider is required, not decorative: the page calls useToast to report
+// whether the PDF was written, and that hook throws outside a provider.
 function renderPage(initialEntries = ['/reports']) {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <Reports />
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter initialEntries={initialEntries}>
+        <Reports />
+      </MemoryRouter>
+    </ToastProvider>,
   );
+}
+
+// The chart is print:hidden and stands in on paper as a plain table — that
+// fallback is the only place the zero-FILLED series is rendered, so it is the
+// only place the zero-fill can be asserted. It formats money with
+// formatMoney ("₱5,000.00", one text node), whereas the data table below uses
+// MoneyCell, which splits the symbol and digits into separate spans. Matching
+// "5,000.00" therefore finds the data table only; the fallback needs the ₱.
+function chartFallbackTable() {
+  return [...document.querySelectorAll('table')].find((t) => t.className.includes('print:table'));
 }
 
 describe('defaultDateRange', () => {
@@ -169,11 +200,9 @@ describe('Reports page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
-    reportsApi.equipmentUtilization.mockResolvedValue(UTILIZATION_DATA);
-    reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
-    reportsApi.maintenanceCost.mockResolvedValue(MAINTENANCE_DATA);
-    reportsApi.penaltyCollection.mockResolvedValue(PENALTY_DATA);
-    reportsApi.revenueByDay.mockResolvedValue(REVENUE_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
     customersApi.listCustomers.mockResolvedValue({
       rows: [{ customer_id: 5, first_name: 'Jane', last_name: 'Doe' }],
       total: 1,
@@ -194,10 +223,10 @@ describe('Reports page', () => {
     });
   });
 
-  it('renders all 5 tabs and defaults to Rental History', async () => {
+  it('renders all 4 tabs and defaults to Rental History', async () => {
     renderPage();
     await screen.findAllByText('Doe, Jane');
-    ['Rental History', 'Equipment Utilization', 'Deposit Summary', 'Maintenance Cost', 'Penalty Collection'].forEach((label) => {
+    ['Rental History', 'Equipment Performance', 'Recovery', 'Revenue'].forEach((label) => {
       expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     });
     expect(reportsApi.rentalHistory).toHaveBeenCalled();
@@ -209,7 +238,7 @@ describe('Reports page', () => {
 
     expect(screen.getByRole('tablist')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Rental History' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Equipment Utilization' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Equipment Performance' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('switching tabs calls the matching api function and hides the extra filters', async () => {
@@ -218,18 +247,15 @@ describe('Reports page', () => {
     await screen.findAllByText('Doe, Jane');
     expect(screen.getByLabelText('Customer')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
-    await waitFor(() => expect(reportsApi.equipmentUtilization).toHaveBeenCalled());
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
+    await waitFor(() => expect(reportsApi.equipmentPerformance).toHaveBeenCalled());
     expect(screen.queryByLabelText('Customer')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
-    await waitFor(() => expect(reportsApi.depositSummary).toHaveBeenCalled());
+    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
+    await waitFor(() => expect(reportsApi.recovery).toHaveBeenCalled());
 
-    await user.click(screen.getByRole('tab', { name: 'Maintenance Cost' }));
-    await waitFor(() => expect(reportsApi.maintenanceCost).toHaveBeenCalled());
-
-    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
-    await waitFor(() => expect(reportsApi.penaltyCollection).toHaveBeenCalled());
+    await user.click(screen.getByRole('tab', { name: 'Revenue' }));
+    await waitFor(() => expect(reportsApi.revenueByPeriod).toHaveBeenCalled());
   });
 
   it('rental-history extra filters reach the api call only after Apply', async () => {
@@ -268,49 +294,6 @@ describe('Reports page', () => {
     void startInput;
   });
 
-  it('renders a zero-activity utilization row and the deposit-summary rows (per-shape smoke test)', async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findAllByText('Doe, Jane');
-
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
-    expect(await screen.findByText('ZERO-001')).toBeInTheDocument();
-    expect(screen.getAllByText('Cameras').length).toBeGreaterThan(0);
-
-    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
-    expect((await screen.findAllByText('Held')).length).toBeGreaterThan(0);
-    expect(screen.getByText('Full Refund')).toBeInTheDocument();
-  });
-
-  it('renders the penalty rollup/detail shape with a NULL resolution_method as an em dash', async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findAllByText('Doe, Jane');
-
-    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
-    await screen.findByText('#1');
-    const dashes = screen.getAllByText('—');
-    expect(dashes.length).toBeGreaterThan(0);
-    expect(screen.getByText('Charged to deposit')).toBeInTheDocument();
-  });
-
-  it('renders the Revenue tab: chart zero-fills the applied range and the table lists only days with data', async () => {
-    const user = userEvent.setup();
-    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-03']);
-
-    await waitFor(() =>
-      expect(reportsApi.revenueByDay).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-03' }),
-    );
-    void user;
-
-    // Table lists only the two days-with-data rows the fetcher returned —
-    // 2026-06-02 (zero revenue) never appears as a table row. MoneyCell
-    // renders the ₱ and the digits as separate spans, so match the digits.
-    expect(await screen.findByText('1,400.00')).toBeInTheDocument();
-    expect(screen.getByText('2,600.00')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Revenue' })).toHaveAttribute('aria-selected', 'true');
-  });
-
   it('a rejected fetch shows the error banner while the filter bar stays present', async () => {
     reportsApi.rentalHistory.mockRejectedValue(new Error('boom'));
     renderPage();
@@ -321,9 +304,9 @@ describe('Reports page', () => {
   });
 
   it('restores tab and filters from the URL search params on mount', async () => {
-    renderPage(['/reports?tab=utilization&start=2026-01-01&end=2026-02-01']);
+    renderPage(['/reports?tab=equipment&start=2026-01-01&end=2026-02-01']);
     await waitFor(() =>
-      expect(reportsApi.equipmentUtilization).toHaveBeenCalledWith({ start: '2026-01-01', end: '2026-02-01' }),
+      expect(reportsApi.equipmentPerformance).toHaveBeenCalledWith({ start: '2026-01-01', end: '2026-02-01' }),
     );
     expect(reportsApi.rentalHistory).not.toHaveBeenCalled();
   });
@@ -336,7 +319,6 @@ describe('Reports page', () => {
           resolveRentalHistory = resolve;
         }),
     );
-    reportsApi.equipmentUtilization.mockResolvedValue(UTILIZATION_DATA);
 
     const user = userEvent.setup();
     renderPage();
@@ -346,19 +328,19 @@ describe('Reports page', () => {
     await waitFor(() => expect(reportsApi.rentalHistory).toHaveBeenCalled());
 
     // The user switches to a fast tab before the slow one lands.
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
     expect(await screen.findByText('ZERO-001')).toBeInTheDocument();
 
     // Now the stale rental-history request finally resolves. Without a
     // staleness guard this overwrites `data` with an array, and
-    // UtilizationView crashes destructuring `.perUnit` off it.
+    // EquipmentPerformanceView crashes destructuring `.perUnit` off it.
     await act(async () => {
       resolveRentalHistory(RENTAL_ROWS);
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Still showing the utilization view, untouched by the late payload.
+    // Still showing the equipment view, untouched by the late payload.
     expect(screen.getByText('ZERO-001')).toBeInTheDocument();
     expect(screen.queryByText('Doe, Jane')).not.toBeInTheDocument();
   });
@@ -385,28 +367,101 @@ describe('Reports page', () => {
     vi.unstubAllGlobals();
   });
 
-  it('Print · Save as PDF is disabled until data loads, then calls window.print()', async () => {
+  it('Print opens the browser dialog and builds no file', async () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
 
     const user = userEvent.setup();
     renderPage();
 
-    expect(screen.getByRole('button', { name: 'Print · Save as PDF' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Print' })).toBeDisabled();
 
     await screen.findAllByText('Doe, Jane');
-    expect(screen.getByRole('button', { name: 'Print · Save as PDF' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Print' })).toBeEnabled();
 
-    await user.click(screen.getByRole('button', { name: 'Print · Save as PDF' }));
+    await user.click(screen.getByRole('button', { name: 'Print' }));
     expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(pdfLib.downloadReportPdf).not.toHaveBeenCalled();
 
     printSpy.mockRestore();
   });
 
-  it('shows a hint to choose Save as PDF as the print destination', async () => {
+  it('Save as PDF writes a file and never touches the print dialog', async () => {
+    // The two buttons are separate paths, not two routes to one outcome:
+    // Print renders the page, this builds a document from the rows. No
+    // browser can save a PDF silently via window.print(), so reaching for it
+    // here would put the dialog back in the user's way.
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(screen.getByRole('button', { name: 'Save as PDF' })).toBeDisabled();
+
+    await screen.findAllByText('Doe, Jane');
+    expect(screen.getByRole('button', { name: 'Save as PDF' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
+
+    await waitFor(() => expect(pdfLib.downloadReportPdf).toHaveBeenCalledTimes(1));
+    expect(printSpy).not.toHaveBeenCalled();
+
+    const arg = pdfLib.downloadReportPdf.mock.calls[0][0];
+    // SHOP_REPORT_DATE — the shop name (GGF Rentals) leads as an upper-cased
+    // identifying prefix so every export sorts under the shop.
+    expect(arg.filename).toBe(`GGF_RENTALS_Rental_History_${todayIso()}.pdf`);
+    expect(arg.masthead.shopName).toBe('GGF Rentals');
+    expect(arg.masthead.reportLabel).toBe('Rental History');
+    expect(arg.sections[0].rows).toEqual(RENTAL_ROWS);
+
+    printSpy.mockRestore();
+  });
+
+  it('confirms the save, and says so plainly when it fails', async () => {
+    const user = userEvent.setup();
     renderPage();
     await screen.findAllByText('Doe, Jane');
 
-    expect(screen.getByText(/choose "Save as PDF" as the destination/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
+    expect(await screen.findByText('Report saved as PDF.')).toBeInTheDocument();
+
+    // A lazy chunk that fails to load, or a document too big to allocate,
+    // must not look identical to a browser that silently blocked the file.
+    pdfLib.downloadReportPdf.mockRejectedValueOnce(new Error('chunk load failed'));
+    await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
+    expect(await screen.findByText(/Could not generate the PDF/i)).toBeInTheDocument();
+  });
+
+  it('the PDF carries every row, not the page currently on screen', async () => {
+    const manyRows = Array.from({ length: 25 }, (_, i) => ({ ...RENTAL_ROWS[0], rental_id: i + 1 }));
+    reportsApi.rentalHistory.mockResolvedValue(manyRows);
+
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findAllByText('Doe, Jane');
+
+    await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
+    await waitFor(() => expect(pdfLib.downloadReportPdf).toHaveBeenCalled());
+
+    // Pagination is a reading aid; a report complete only when you happen to
+    // be on the last page is silently short every other time.
+    expect(pdfLib.downloadReportPdf.mock.calls[0][0].sections[0].rows).toHaveLength(25);
+  });
+
+  it('a merged tab contributes every table it shows, chart rollup included', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Full Refund');
+
+    await user.click(screen.getByRole('button', { name: 'Save as PDF' }));
+    await waitFor(() => expect(pdfLib.downloadReportPdf).toHaveBeenCalled());
+
+    const { sections, masthead } = pdfLib.downloadReportPdf.mock.calls[0][0];
+    expect(sections.map((s) => s.title)).toEqual(['Deposits', 'Penalties by status & resolution', 'Penalty detail']);
+    // The rollup section is the derived one — three detail rows in two groups.
+    expect(sections[1].rows).toHaveLength(2);
+    expect(sections[2].rows).toHaveLength(3);
+    // One date range over two date columns has to be stated on paper too.
+    expect(masthead.scopeSummary).toMatch(/Deposits by rental date/);
   });
 
   it('start and end date inputs carry a max of today, so a future range cannot be picked', async () => {
@@ -415,6 +470,303 @@ describe('Reports page', () => {
 
     expect(screen.getByLabelText(/^Start date/)).toHaveAttribute('max', todayIso());
     expect(screen.getByLabelText(/^End date/)).toHaveAttribute('max', todayIso());
+  });
+});
+
+describe('legacy tab keys from the six-tab layout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
+    customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    categoriesApi.listCategories.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
+  });
+
+  // A bookmark to a retired tab must land on the tab that absorbed it. The
+  // failure mode this guards is silent: an unmapped key falls through to the
+  // first tab, which renders perfectly well while answering a different
+  // question than the one the link was saved for.
+  it.each([
+    ['utilization', 'Equipment Performance'],
+    ['maintenance', 'Equipment Performance'],
+    ['deposits', 'Recovery'],
+    ['penalties', 'Recovery'],
+  ])('?tab=%s opens %s, not the default tab', async (legacyKey, expectedTab) => {
+    renderPage([`/reports?tab=${legacyKey}&start=2026-01-01&end=2026-02-01`]);
+    await waitFor(() => expect(screen.getByRole('tab', { name: expectedTab })).toHaveAttribute('aria-selected', 'true'));
+    expect(reportsApi.rentalHistory).not.toHaveBeenCalled();
+  });
+
+  it('an unrecognised tab key still falls back to the first tab', async () => {
+    renderPage(['/reports?tab=nonsense&start=2026-01-01&end=2026-02-01']);
+    await waitFor(() => expect(reportsApi.rentalHistory).toHaveBeenCalled());
+    expect(screen.getByRole('tab', { name: 'Rental History' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('Equipment Performance (merged utilization + maintenance)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
+    customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    categoriesApi.listCategories.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
+  });
+
+  it('shows revenue, upkeep and net on one row, and a zero-activity unit as zeros', async () => {
+    renderPage(['/reports?tab=equipment&start=2026-01-01&end=2026-02-01']);
+
+    expect(await screen.findByText('NK-Z6M3-003')).toBeInTheDocument();
+    expect(screen.getByText('ZERO-001')).toBeInTheDocument();
+    // 1,200 revenue - 800 upkeep = 400 net, all three on the same row.
+    expect(screen.getAllByText('1,200.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('800.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('400.00').length).toBeGreaterThan(0);
+  });
+
+  it('names the date basis of each measure rather than leaving one range to imply a shared one', async () => {
+    renderPage(['/reports?tab=equipment&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('NK-Z6M3-003');
+
+    // The two measures are windowed on different columns; a reader comparing
+    // them is entitled to know that without reading the SQL.
+    expect(screen.getByText(/Revenue \(rented in range\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Upkeep \(completed in range\)/)).toBeInTheDocument();
+    expect(screen.getByText(/repairs completed in it/i)).toBeInTheDocument();
+  });
+
+  it('the print-only chart fallback carries a column per series, not just the first', async () => {
+    renderPage(['/reports?tab=equipment&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('NK-Z6M3-003');
+
+    // Ctrl+P never runs the page's own print handler and the chart itself is
+    // print:hidden, so this table IS the printed record of the chart. A
+    // one-column fallback behind a two-series chart prints a report that
+    // silently omits every upkeep figure.
+    const fallbackHeader = screen.getByRole('columnheader', { name: 'Upkeep' });
+    const table = fallbackHeader.closest('table');
+    expect(table.className).toContain('print:table');
+    expect(within(table).getByRole('columnheader', { name: 'Revenue' })).toBeInTheDocument();
+  });
+});
+
+describe('Recovery (deposits + penalties, rollup derived client-side)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
+    customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    categoriesApi.listCategories.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
+  });
+
+  it('shows both sections with their own date basis stated', async () => {
+    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Full Refund');
+
+    // One date picker, two different date columns underneath.
+    expect(screen.getByText(/Deposits on rentals that started in this range/i)).toBeInTheDocument();
+    expect(screen.getByText(/Late penalties assessed in this range/i)).toBeInTheDocument();
+  });
+
+  it('derives the by-status-and-method rollup from the detail rows', async () => {
+    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Full Refund');
+
+    // Two Pending/NULL penalties of 200 each collapse into one rollup row of
+    // count 2 / 400.00; the single Resolved one stays at 1 / 100.00. The
+    // rollup used to be a second SQL query — these numbers are the proof the
+    // client reproduces it rather than approximating it.
+    const rollupHeader = screen.getByText('By status & resolution');
+    const rollupTable = rollupHeader.parentElement.querySelector('table');
+    expect(within(rollupTable).getByText('400.00')).toBeInTheDocument();
+    expect(within(rollupTable).getByText('100.00')).toBeInTheDocument();
+    // A NULL resolution_method is a real group (assessed, unresolved), not a
+    // row to drop — it renders as an em dash rather than disappearing.
+    expect(within(rollupTable).getAllByText('—').length).toBe(1);
+    expect(within(rollupTable).getByText('Deposit Deduction')).toBeInTheDocument();
+  });
+
+  it('totals the penalty tiles off the detail rows', async () => {
+    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Full Refund');
+
+    expect(screen.getByText('Total penalties')).toBeInTheDocument();
+    // 200 + 200 + 100 across the three detail rows.
+    expect(screen.getByText('₱500.00')).toBeInTheDocument();
+  });
+
+  it('keeps the per-penalty detail table — the list page has no date filter or export', async () => {
+    renderPage(['/reports?tab=recovery&start=2026-01-01&end=2026-02-01']);
+    await screen.findByText('Full Refund');
+
+    expect(screen.getByText('Detail')).toBeInTheDocument();
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    expect(screen.getByText('Poe, Pat')).toBeInTheDocument();
+  });
+});
+
+describe('Revenue granularity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reportsApi.rentalHistory.mockResolvedValue(RENTAL_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
+    customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    categoriesApi.listCategories.mockResolvedValue([]);
+    inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
+    settingsApi.getSettings.mockResolvedValue({ shop_name: 'GGF Rentals' });
+  });
+
+  it('defaults to day and zero-fills the applied range while the table lists only periods with data', async () => {
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-03']);
+
+    await waitFor(() =>
+      expect(reportsApi.revenueByPeriod).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-03', granularity: 'day' }),
+    );
+
+    // MoneyCell renders the ₱ and the digits as separate spans, so match digits.
+    expect(await screen.findByText('1,400.00')).toBeInTheDocument();
+    expect(screen.getByText('2,600.00')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Revenue' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the granularity select is applied behind Apply, like every other filter', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30']);
+    await screen.findByText('1,400.00');
+    reportsApi.revenueByPeriod.mockClear();
+
+    await user.selectOptions(screen.getByLabelText('Group by'), 'month');
+    expect(reportsApi.revenueByPeriod).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() =>
+      expect(reportsApi.revenueByPeriod).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-30', granularity: 'month' }),
+    );
+  });
+
+  it('restores a granularity from the URL and rejects an unknown one', async () => {
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30&granularity=week']);
+    await waitFor(() =>
+      expect(reportsApi.revenueByPeriod).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-30', granularity: 'week' }),
+    );
+
+    vi.clearAllMocks();
+    reportsApi.revenueByPeriod.mockResolvedValue(REVENUE_ROWS);
+    // A hand-edited URL must not send a value the server will 400 on.
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30&granularity=fortnight']);
+    await waitFor(() =>
+      expect(reportsApi.revenueByPeriod).toHaveBeenCalledWith({ start: '2026-06-01', end: '2026-06-30', granularity: 'day' }),
+    );
+  });
+
+  it('the granularity select appears only on the Revenue tab', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30']);
+    await screen.findByText('1,400.00');
+    expect(screen.getByLabelText('Group by')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
+    await screen.findByText('ZERO-001');
+    expect(screen.queryByLabelText('Group by')).not.toBeInTheDocument();
+  });
+
+  it('a bucket stamped BEFORE the range start still reaches the chart', async () => {
+    // THE SNAP TEST. At month granularity a range starting Jun 15 gets back a
+    // bucket stamped Jun 1 — correctly bounded by the query's WHERE, but
+    // outside the requested range. A zero-fill cursor that starts at Jun 15
+    // generates no Jun 1 slot, so this bucket finds no home and its revenue
+    // vanishes from the chart: no gap, no error, just money missing from the
+    // picture. The value must appear TWICE — once in the chart's print
+    // fallback (zero-filled series) and once in the data table below it.
+    reportsApi.revenueByPeriod.mockResolvedValue([
+      { period: '2026-06-01', revenue: '5000.00' },
+      { period: '2026-07-01', revenue: '7000.00' },
+    ]);
+    renderPage(['/reports?tab=revenue&start=2026-06-15&end=2026-07-31&granularity=month']);
+
+    // Present in the data table (raw server rows) whether or not snapping works.
+    await screen.findByText('5,000.00');
+
+    // Present in the chart only if the cursor snapped back to Jun 1. Without
+    // the snap the filled series runs Jun 15 / Jul 15, neither of which
+    // matches a returned bucket, and both bars render ₱0.00.
+    const chart = chartFallbackTable();
+    expect(within(chart).getByText('₱5,000.00')).toBeInTheDocument();
+    expect(within(chart).getByText('₱7,000.00')).toBeInTheDocument();
+    expect(within(chart).queryByText('₱0.00')).not.toBeInTheDocument();
+    expect(within(chart).getByText('Jun 2026')).toBeInTheDocument();
+  });
+
+  it('labels each granularity in its own terms, in the table header and the chart title', async () => {
+    reportsApi.revenueByPeriod.mockResolvedValue([{ period: '2026-01-01', revenue: '9000.00' }]);
+    renderPage(['/reports?tab=revenue&start=2026-01-01&end=2026-12-31&granularity=year']);
+
+    await screen.findByText('9,000.00');
+    expect(screen.getByText('Yearly revenue')).toBeInTheDocument();
+    // Both the data table and the chart's print fallback head this column, so
+    // both must agree — a stale header on either one mislabels the report.
+    expect(screen.getAllByRole('columnheader', { name: 'Year' })).toHaveLength(2);
+    expect(screen.getAllByText('2026').length).toBeGreaterThan(0);
+  });
+
+  it('warns that the edge buckets are partial, but only when they can be', async () => {
+    const user = userEvent.setup();
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-06-30&granularity=month']);
+    await screen.findByText('1,400.00');
+    expect(screen.getByText(/first and last bars cover only the part/i)).toBeInTheDocument();
+
+    // A day bucket is never partial, so the caveat would be noise.
+    await user.selectOptions(screen.getByLabelText('Group by'), 'day');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(screen.queryByText(/first and last bars cover only the part/i)).not.toBeInTheDocument());
+  });
+
+  it('the CSV header follows the granularity on screen', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:mock-url');
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    let blobText = '';
+    createObjectURL.mockImplementation((blob) => {
+      blobText = blob.__text ?? '';
+      return 'blob:mock-url';
+    });
+    const OriginalBlob = global.Blob;
+    vi.stubGlobal(
+      'Blob',
+      class extends OriginalBlob {
+        constructor(parts, options) {
+          super(parts, options);
+          this.__text = parts.join('');
+        }
+      },
+    );
+
+    const user = userEvent.setup();
+    // The export columns share one array with the rendered table, so a header
+    // left as a module constant would ship a file labelled "Day" full of months.
+    reportsApi.revenueByPeriod.mockResolvedValue([{ period: '2026-06-01', revenue: '5000.00' }]);
+    renderPage(['/reports?tab=revenue&start=2026-06-01&end=2026-07-31&granularity=month']);
+    await screen.findByText('5,000.00');
+
+    await user.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(blobText.split('\n')[0]).toContain('Month');
+    expect(blobText.split('\n')[0]).not.toContain('Day');
+
+    vi.unstubAllGlobals();
   });
 });
 
@@ -433,9 +785,9 @@ function isOffPage(text) {
   return rowOf(text).className.split(/\s+/).includes('hidden');
 }
 
-// 25 days-with-data — enough to spill past the 10/page default.
+// 25 periods-with-data — enough to spill past the 10/page default.
 const MANY_REVENUE_ROWS = Array.from({ length: 25 }, (_, i) => ({
-  day: `2026-06-${String(i + 1).padStart(2, '0')}`,
+  period: `2026-06-${String(i + 1).padStart(2, '0')}`,
   revenue: '100.00',
 }));
 
@@ -444,11 +796,9 @@ describe('Reports pagination', () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     reportsApi.rentalHistory.mockResolvedValue(MANY_RENTAL_ROWS);
-    reportsApi.equipmentUtilization.mockResolvedValue(MANY_UTILIZATION_DATA);
-    reportsApi.depositSummary.mockResolvedValue(DEPOSIT_ROWS);
-    reportsApi.maintenanceCost.mockResolvedValue(MANY_MAINTENANCE_DATA);
-    reportsApi.penaltyCollection.mockResolvedValue(MANY_PENALTY_DATA);
-    reportsApi.revenueByDay.mockResolvedValue(MANY_REVENUE_ROWS);
+    reportsApi.equipmentPerformance.mockResolvedValue(MANY_EQUIPMENT_DATA);
+    reportsApi.recovery.mockResolvedValue(MANY_RECOVERY_DATA);
+    reportsApi.revenueByPeriod.mockResolvedValue(MANY_REVENUE_ROWS);
     customersApi.listCustomers.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
     categoriesApi.listCategories.mockResolvedValue([]);
     inventoryApi.listInventory.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 100 });
@@ -527,28 +877,24 @@ describe('Reports pagination', () => {
     vi.unstubAllGlobals();
   });
 
-  it('paginates the other three unbounded tables', async () => {
+  it('paginates the other unbounded tables', async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText('#1');
 
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
     expect(await screen.findByText('UNIT-001')).toBeInTheDocument();
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
     expect(isOffPage('UNIT-011')).toBe(true);
 
-    await user.click(screen.getByRole('tab', { name: 'Maintenance Cost' }));
-    expect(await screen.findByText('UNIT-001')).toBeInTheDocument();
-    expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
+    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
     await screen.findByText('#1');
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Revenue' }));
     // "Jun 1, 2026" etc. appear twice — once in the chart's print-fallback
     // table (CategoryBarChart, zero-filled full range, plain <td> text) and
-    // once in the real days-with-data PaginatedTable below it, whose cells
+    // once in the real periods-with-data PaginatedTable below it, whose cells
     // are wrapped in Table's truncating <div title="…">. Scope to that one.
     await waitFor(() => expect(screen.getAllByText('Jun 1, 2026').length).toBeGreaterThan(0));
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
@@ -561,16 +907,12 @@ describe('Reports pagination', () => {
     renderPage();
     await screen.findByText('#1');
 
-    // Deposit Summary is one row per status — bounded by the enum, never long.
-    await user.click(screen.getByRole('tab', { name: 'Deposit Summary' }));
+    // Recovery shows two bounded rollups (deposits by status, penalties by
+    // status+method) above the unbounded penalty detail. Only the detail
+    // pages — several controls on one screen could not all persist, since the
+    // remembered size is a single app-wide key.
+    await user.click(screen.getByRole('tab', { name: 'Recovery' }));
     await screen.findByText('Full Refund');
-    expect(screen.queryByLabelText('Rows per page')).not.toBeInTheDocument();
-
-    // Penalties shows a bounded rollup above the unbounded detail. Only the
-    // detail pages — two controls on one screen could not both persist, since
-    // the remembered size is a single app-wide key.
-    await user.click(screen.getByRole('tab', { name: 'Penalty Collection' }));
-    await screen.findByText('#1');
     expect(screen.getAllByLabelText('Rows per page')).toHaveLength(1);
   });
 
@@ -582,7 +924,7 @@ describe('Reports pagination', () => {
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     expect(screen.getByText('11–20 of 25')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
     await screen.findByText('UNIT-001');
     expect(screen.getByText('1–10 of 25')).toBeInTheDocument();
   });
@@ -595,7 +937,7 @@ describe('Reports pagination', () => {
     await user.selectOptions(screen.getByLabelText('Rows per page'), '20');
     expect(screen.getByText('1–20 of 25')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Equipment Utilization' }));
+    await user.click(screen.getByRole('tab', { name: 'Equipment Performance' }));
     await screen.findByText('UNIT-001');
     expect(screen.getByText('1–20 of 25')).toBeInTheDocument();
   });

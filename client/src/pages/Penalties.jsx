@@ -136,7 +136,7 @@ export default function Penalties() {
     setPage,
     setPageSize,
     reload,
-  } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 20, persist: true, enabled: !showAll });
+  } = usePaginatedList(fetchPenalties, { status: filter }, { pageSize: 10, persist: true, enabled: !showAll });
 
   function closeModal(resolved) {
     setSelectedId(null);
@@ -163,6 +163,8 @@ export default function Penalties() {
           <TableSection
             collapsible
             title="Pending"
+            titleWidthClass="w-20"
+            labelWidthClass="w-36"
             tone={toneOf('Pending')}
             summary={SECTION_SUMMARY.Pending}
             count={pendingSection.loading ? undefined : pendingSection.total}
@@ -181,6 +183,8 @@ export default function Penalties() {
               key={status}
               collapsible
               title={status}
+              titleWidthClass="w-20"
+              labelWidthClass="w-36"
               tone={toneOf(status)}
               summary={SECTION_SUMMARY[status]}
               count={section.loading ? undefined : section.total}

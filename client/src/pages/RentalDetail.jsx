@@ -4,6 +4,7 @@ import { getRental, returnRental } from '../api/rentals.js';
 import { listDamage } from '../api/damage.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { rentalDisplayStatus } from '../lib/settlement.js';
 import Table from '../components/Table.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Spinner from '../components/Spinner.jsx';
@@ -300,7 +301,10 @@ export default function RentalDetail() {
                 <div>
                   <div className="flex items-center gap-3">
                     <h1 className="text-lg font-semibold text-gray-900">Rental #{rental.rental_id}</h1>
-                    <StatusBadge value={rental.status} />
+                    {/* Closed rentals show their derived settlement word
+                        (Unsettled / Balance owed / Completed), not 'Returned' —
+                        one vocabulary with the list pages (lib/settlement.js). */}
+                    <StatusBadge value={rentalDisplayStatus(rental)} />
                   </div>
                   <p className="mt-1 text-sm text-gray-500">Handled by {rental.staff_name}</p>
                 </div>

@@ -366,6 +366,12 @@ export default function Inventory() {
               key={value}
               collapsible
               title={value}
+              // Widest title on this page is "Under Maintenance"; the title
+              // slot is sized to hold it so the counts line up in one column,
+              // and the label group is sized to hold title + count so the
+              // captions line up in the next.
+              titleWidthClass="w-40"
+              labelWidthClass="w-56"
               tone={toneOf(value)}
               summary={SECTION_SUMMARY[value]}
               // Suppressed while loading — a collapsed bar must not assert

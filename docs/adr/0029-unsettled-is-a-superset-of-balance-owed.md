@@ -1,9 +1,15 @@
 # 0029: Unsettled is the superset; Balance owed is its escalation
 
-- Status: Accepted
+- Status: **Superseded by [0033](0033-settlement-slices-are-disjoint-siblings.md)**
 - Date: 2026-07-19
 - Amends: 0022 (the settlement filter promotion stands; the three-way
   disjoint partition becomes a nested one)
+
+> **Superseded 2026-07-20.** The Context below turns on Balance owed having
+> been demoted to a secondary line on the Unsettled card. That card — and the
+> whole summary layer — was deleted, and Balance owed became a section with
+> its own count, so the superset no longer bought a headline for anything and
+> only double-counted on screen. ADR-0033 restores the disjoint partition.
 
 ## Context
 

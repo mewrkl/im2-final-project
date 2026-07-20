@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getDeposit, getDepositSuggestion, resolveDeposit, settleBalance } from '../api/deposits.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { settlementStatusLabel } from '../lib/settlement.js';
 import Button from './Button.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import Spinner from './Spinner.jsx';
@@ -271,7 +272,9 @@ export default function DepositResolveBody({ depositId, open, onCancel, onResolv
           <Link to={`/rentals/${deposit.rental_id}`} className="font-medium text-accent-600 hover:text-accent-700">
             #{deposit.rental_id}
           </Link>{' '}
-          <StatusBadge value={deposit.rental_status} />
+          {/* Derived settlement word (Unsettled while resolving a Held
+              deposit), not the bare 'Returned' — one vocabulary everywhere. */}
+          <StatusBadge value={settlementStatusLabel(deposit.rental_status, deposit.settlement_state)} />
         </Detail>
         <Detail label="Customer">{deposit.customer_name}</Detail>
         <Detail label="Amount held">{formatMoney(deposit.amount)}</Detail>

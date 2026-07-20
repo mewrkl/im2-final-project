@@ -276,6 +276,8 @@ export default function Customers() {
           <TableSection
             collapsible
             title="Active"
+            titleWidthClass="w-20"
+            labelWidthClass="w-36"
             tone={toneOf('Active')}
             summary={SECTION_SUMMARY.Active}
             count={activeSection.loading ? undefined : activeSection.total}
@@ -291,6 +293,8 @@ export default function Customers() {
           <TableSection
             collapsible
             title="Inactive"
+            titleWidthClass="w-20"
+            labelWidthClass="w-36"
             tone={toneOf('Inactive')}
             summary={SECTION_SUMMARY.Inactive}
             count={inactiveSection.loading ? undefined : inactiveSection.total}

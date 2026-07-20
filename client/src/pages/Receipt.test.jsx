@@ -63,6 +63,8 @@ const SETTLED_RENTAL = {
   expected_return_date: '2026-05-15',
   actual_return_date: '2026-05-18 14:00:00',
   status: 'Returned',
+  // Resolved deposit, no shortfall — the receipt Status shows 'Completed'.
+  settlement_state: 'completed',
   total_amount: '2250.00',
   notes: null,
   customer_first_name: 'Paolo',
@@ -169,6 +171,8 @@ describe('Receipt page — settled stage', () => {
     renderReceipt('4');
 
     expect(await screen.findByText('Settlement')).toBeInTheDocument();
+    // The Status field shows the derived settlement word, not 'Returned'.
+    expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(damageApi.listDamage).toHaveBeenCalledWith({ rentalItem: 5 });
     expect(screen.getByText(/3 day\(s\) overdue/)).toBeInTheDocument();
     expect(screen.getByText('Scratched barrel')).toBeInTheDocument();

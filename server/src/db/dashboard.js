@@ -36,44 +36,186 @@ export async function countOutstandingUncovered(executor) {
   return rows[0].count;
 }
 
-// Shared by listOverdueReturns/countOverdueReturns. Overdue is its own table
-// now (not merged with Due-today) — a rental due back today but still
-// on-time belongs in the Open-rentals table's 'Due today' row instead.
-const OVERDUE_CONDITION = "r.status = 'Overdue'";
+// The three "Needs attention" membership predicates come from
+// db/rentalPredicates.js, NOT from local copies. The dashboard now publishes
+// a per-class breakdown whose counts link straight into the matching
+// ?settlement= / ?status= filter on the Rentals page, so a locally-spelled
+// predicate here would let "2 balance owed" open a list of 1. Membership is
+// shared; only the per-arm projections below (which need `d.amount` from the
+// enclosing join) stay local.
+//
+// This narrowed the penalty-pending and balance-owed arms from "any rental
+// with such a deposit" to "a Returned rental with such a deposit". No
+// Cancelled rental has a deposit row, and `uncovered_status` is only written
+// by a resolve that is blocked while a rental is Active — so the rows
+// selected are identical, and the definitions can no longer drift.
+import {
+  OVERDUE_CONDITION,
+  PENALTY_PENDING_CONDITION,
+  BALANCE_OWED_CONDITION,
+} from './rentalPredicates.js';
+
+// 'Returned, Cancelled' is not an arbitrary pair — it is deposits.service's
+// RESOLVABLE_RENTAL_STATUSES, i.e. exactly the rentals whose deposit the
+// server would allow to resolve right now. Now used ONLY by the
+// Recent-rentals status CASE, which paints a display label rather than
+// deciding membership in a queue — membership comes from the shared
+// predicates above.
+const RESOLVABLE_RENTAL_STATUSES = "('Returned', 'Cancelled')";
+
+const DUE_TODAY_CONDITION = "r.status = 'Active' AND r.expected_return_date = CURDATE()";
 
 /**
- * Top-N Overdue rentals, worst first, one row per rental with
- * `days_overdue` (always populated here — every row in this table is
- * Overdue by construction, unlike the old merged action-returns query).
- * Same join shape as rentals.js's `list`/`listOverdue` (customer_name
- * concat, item_count, deposit join) the dashboard has always used.
+ * "Recent rentals": the most recently rented-out rentals, newest first,
+ * EXCLUDING every rental that belongs in `listAttention` instead (Overdue,
+ * Penalty pending, Balance owed) — a rental never appears in both tables.
+ * One row per rental with a derived `status`:
+ *
+ *   'Due today'          — Active, expected_return_date = CURDATE()
+ *   'Active'             — Active, expected_return_date in the future
+ *   'Unsettled'          — Returned/Cancelled, deposit still Held (and, by
+ *                          the exclusion above, no pending penalty) — the same
+ *                          word the Rentals/Deposits pages badge for a closed
+ *                          rental whose deposit is still Held (ADR-0033).
+ *   'Completed'          — Returned, deposit resolved (not Held) and not
+ *                          Outstanding (excluded above) — the same settled
+ *                          state the Rentals/Deposits pages badge 'Completed'.
+ *                          The stored status stays 'Returned' (physical fact);
+ *                          this is the derived display word (ADR-0033).
+ *   'Cancelled'          — Cancelled, deposit resolved
+ *
+ * Deposits is UNIQUE(rental_id) (`uq_deposit_rental`), so the plain LEFT
+ * JOIN here can never fan a rental's row out — no GROUP BY/MAX needed, unlike
+ * the aggregated arms below.
  */
-export async function listOverdueReturns(executor, { limit } = {}) {
+export async function listRecentRentals(executor, { limit } = {}) {
   const [rows] = await executor.query(
     `SELECT r.rental_id, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-            r.expected_return_date,
-            'Overdue' AS attention_status,
-            DATEDIFF(CURDATE(), r.expected_return_date) AS days_overdue,
-            COUNT(ri.rental_item_id) AS item_count,
-            r.total_amount,
-            MAX(d.amount) AS deposit_amount
+            DATE(r.rental_date) AS rental_date,
+            DATE(r.expected_return_date) AS expected_return_date,
+            CASE
+              WHEN ${DUE_TODAY_CONDITION} THEN 'Due today'
+              WHEN r.status = 'Active' THEN 'Active'
+              WHEN r.status IN ${RESOLVABLE_RENTAL_STATUSES} AND d.status = 'Held' THEN 'Unsettled'
+              WHEN r.status = 'Returned' THEN 'Completed'
+              WHEN r.status = 'Cancelled' THEN 'Cancelled'
+            END AS status,
+            r.total_amount
        FROM Rentals r
        JOIN Customers c ON c.customer_id = r.customer_id
-       LEFT JOIN Rental_Items ri ON ri.rental_id = r.rental_id
        LEFT JOIN Deposits d ON d.rental_id = r.rental_id
-      WHERE ${OVERDUE_CONDITION}
-      GROUP BY r.rental_id, c.customer_id
-      ORDER BY DATEDIFF(CURDATE(), r.expected_return_date) DESC, r.rental_id ASC
+      WHERE r.status IN ('Active', 'Returned', 'Cancelled')
+        AND NOT ${BALANCE_OWED_CONDITION}
+        AND NOT ${PENALTY_PENDING_CONDITION}
+      ORDER BY r.rental_date DESC, r.rental_id DESC
       LIMIT ?`,
     [limit]
   );
   return rows;
 }
 
-/** True count of every Overdue rental — not just the bounded preview `listOverdueReturns` returns. */
-export async function countOverdueReturns(executor) {
-  const [rows] = await executor.query(`SELECT COUNT(*) AS count FROM Rentals r WHERE ${OVERDUE_CONDITION}`);
-  return rows[0].count;
+/**
+ * "Needs attention": the three alarm classes merged into one urgency-ordered
+ * list — a single UNION ALL keyed by a synthetic `sort_class` so the whole
+ * table reads worst-first without the client sorting anything:
+ *
+ *   0 — Overdue: worst (most days overdue) first. amount = the held deposit
+ *       (MAX(d.amount) under a defensive LEFT JOIN + GROUP BY, so a rental
+ *       can never fan out even if `uq_deposit_rental` ever changed).
+ *   1 — Penalty pending: a Held deposit on a Returned rental with an
+ *       undecided Late_Penalties row (PENALTY_PENDING_CONDITION).
+ *       amount = the held deposit; sorts by the rental's actual return date,
+ *       soonest first (the longer a decision has waited, the more urgent).
+ *   2 — Balance owed: a resolved deposit with a shortfall still Outstanding
+ *       (BALANCE_OWED_CONDITION). amount = the uncovered balance, biggest
+ *       first.
+ *
+ * Each arm's WHERE is the shared predicate its Rentals-page filter uses, so
+ * the breakdown counts on the card open lists of exactly that size. The
+ * per-arm SELECTs still read `d.amount`/`d.uncovered_amount` off the local
+ * join — projection stays local, membership is shared.
+ *
+ * `rental_id ASC` is the final tiebreak in every class. A rental can only
+ * ever land in one arm (Overdue is its own status; the penalty-pending and
+ * balance-owed arms are mutually exclusive resolution outcomes of a closed
+ * rental's single Deposits row), so no row is ever double-counted.
+ */
+export async function listAttention(executor, { limit } = {}) {
+  const [rows] = await executor.query(
+    `SELECT rental_id, customer_name, status, amount, days_overdue
+       FROM (
+         SELECT 0 AS sort_class, r.rental_id,
+                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+                'Overdue' AS status,
+                MAX(d.amount) AS amount,
+                DATEDIFF(CURDATE(), r.expected_return_date) AS days_overdue,
+                NULL AS sort_return_date
+           FROM Rentals r
+           JOIN Customers c ON c.customer_id = r.customer_id
+           LEFT JOIN Deposits d ON d.rental_id = r.rental_id
+          WHERE ${OVERDUE_CONDITION}
+          GROUP BY r.rental_id, c.customer_id
+         UNION ALL
+         SELECT 1 AS sort_class, r.rental_id,
+                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+                'Penalty pending' AS status,
+                d.amount AS amount,
+                NULL AS days_overdue,
+                DATE(r.actual_return_date) AS sort_return_date
+           FROM Deposits d
+           JOIN Rentals r ON r.rental_id = d.rental_id
+           JOIN Customers c ON c.customer_id = r.customer_id
+          WHERE ${PENALTY_PENDING_CONDITION}
+         UNION ALL
+         SELECT 2 AS sort_class, d.rental_id,
+                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+                'Balance owed' AS status,
+                d.uncovered_amount AS amount,
+                NULL AS days_overdue,
+                NULL AS sort_return_date
+           FROM Deposits d
+           JOIN Rentals r ON r.rental_id = d.rental_id
+           JOIN Customers c ON c.customer_id = r.customer_id
+          WHERE ${BALANCE_OWED_CONDITION}
+       ) q
+      ORDER BY sort_class ASC,
+               CASE WHEN sort_class = 0 THEN days_overdue END DESC,
+               CASE WHEN sort_class = 1 THEN sort_return_date END ASC,
+               CASE WHEN sort_class = 2 THEN amount END DESC,
+               rental_id ASC
+      LIMIT ?`,
+    [limit]
+  );
+  return rows;
+}
+
+/**
+ * True counts backing listAttention's bounded preview — one statement, one
+ * count per arm, plus their sum.
+ *
+ * Per-arm and not just the total because the card publishes the breakdown as
+ * three links ("4 overdue · 1 penalty pending · 2 balance owed"), each opening
+ * the matching Rentals filter. Every count is a COUNT(*) FROM Rentals over the
+ * SAME shared predicate that filter uses, so a link can never open a list of a
+ * different size than the number that was clicked.
+ *
+ * The arms are mutually exclusive (see rentalPredicates.js), so `total` is a
+ * plain sum with nothing double-counted.
+ */
+export async function countAttention(executor) {
+  const [rows] = await executor.query(
+    `SELECT
+       (SELECT COUNT(*) FROM Rentals r WHERE ${OVERDUE_CONDITION}) AS overdue,
+       (SELECT COUNT(*) FROM Rentals r WHERE ${PENALTY_PENDING_CONDITION}) AS penalty_pending,
+       (SELECT COUNT(*) FROM Rentals r WHERE ${BALANCE_OWED_CONDITION}) AS balance_owed`
+  );
+  const { overdue, penalty_pending, balance_owed } = rows[0];
+  return {
+    overdue,
+    penalty_pending,
+    balance_owed,
+    total: overdue + penalty_pending + balance_owed,
+  };
 }
 
 /**
@@ -92,10 +234,20 @@ export async function fleetByAvailability(executor) {
 }
 
 /**
- * Daily revenue for the last 30 days (today inclusive), summed from
- * Rental_Items.line_subtotal grouped by the rental's calendar date. Only
- * days with at least one line item come back — the client fills the zero
- * days on the LOCAL calendar (never toISOString(), per lib/format.js's
+ * Revenue for the last 3 calendar months (the current month inclusive),
+ * summed from Rental_Items.line_subtotal and bucketed BY MONTH — `month` is
+ * 'YYYY-MM', the same bucket-key shape customers.js's newPerMonth already
+ * uses. Monthly buckets, not daily: at day granularity a single large rental
+ * reads as a spike and every quiet day as a gap, so the chart showed
+ * volatility rather than trend.
+ *
+ * The current month is necessarily PARTIAL (on the 20th it holds 20 days
+ * against two full months), so its bar is genuinely lower than a like-for-like
+ * comparison — the client labels it "month to date" rather than pretending
+ * otherwise or extrapolating it.
+ *
+ * Only months with at least one line item come back — the client fills any
+ * zero months on the LOCAL calendar (never toISOString(), per lib/format.js's
  * todayIso comment).
  *
  * No rental-status filter, matching reports.js's utilizationPerCategory/
@@ -104,138 +256,16 @@ export async function fleetByAvailability(executor) {
  * went out"), so it structurally has no Rental_Items rows to begin with.
  * There is nothing to exclude; the join already excludes it by construction.
  */
-export async function revenueLast30Days(executor) {
+export async function revenueLast3Months(executor) {
   const [rows] = await executor.query(
-    `SELECT DATE(r.rental_date) AS day, SUM(ri.line_subtotal) AS revenue
+    `SELECT DATE_FORMAT(r.rental_date, '%Y-%m') AS month, SUM(ri.line_subtotal) AS revenue
        FROM Rentals r
        JOIN Rental_Items ri ON ri.rental_id = r.rental_id
-      WHERE r.rental_date >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
-      GROUP BY DATE(r.rental_date)
-      ORDER BY day`
+      WHERE r.rental_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 2 MONTH), '%Y-%m-01')
+      GROUP BY DATE_FORMAT(r.rental_date, '%Y-%m')
+      ORDER BY month`
   );
   return rows;
-}
-
-// 'Returned, Cancelled' is not an arbitrary pair — it is deposits.service's
-// RESOLVABLE_RENTAL_STATUSES, i.e. exactly the rentals whose deposit the
-// server would allow to resolve right now.
-const RESOLVABLE_RENTAL_STATUSES = "('Returned', 'Cancelled')";
-
-// One const per Open-rentals arm, shared verbatim by listOpenRentals and
-// countOpenRentals — an edit to one WHERE that missed its count twin would
-// silently make the "View all" total disagree with the preview.
-const DUE_TODAY_CONDITION = "r.status = 'Active' AND r.expected_return_date = CURDATE()";
-const HELD_ON_CLOSED_CONDITION = `d.status = 'Held' AND r.status IN ${RESOLVABLE_RENTAL_STATUSES}`;
-const OUTSTANDING_CONDITION = "d.uncovered_status = 'Outstanding'";
-const ACTIVE_FUTURE_CONDITION = "r.status = 'Active' AND r.expected_return_date > CURDATE()";
-
-/**
- * "Open rentals": every rental not fully closed out, as a single UNION ALL
- * of four arms, ordered by a synthetic `sort_class` so the whole table reads
- * worst-first without the client sorting anything:
- *
- *   0 — Due today: Active, expected_return_date = CURDATE(). amount = the
- *       held deposit, return date = the expected one (nothing to report yet).
- *   1 — Awaiting settlement / Penalty pending: a Held deposit on a
- *       Returned/Cancelled rental (deposits.service's RESOLVABLE_RENTAL_
- *       STATUSES — "the deposit the server would allow to resolve right
- *       now"). Reads 'Penalty pending' instead of 'Awaiting settlement' when
- *       the rental still has an undecided (`status = 'Pending'`) Late_
- *       Penalties row (ADR-0018's "the penalty is decided before the deposit
- *       settles" — that's the action actually required). This is a relabel,
- *       not a new row source: still gated by `d.status = 'Held'`, still
- *       counted by `countOpenRentals` exactly as before. EXISTS (not a JOIN)
- *       because `uq_penalty_rental` aside, a defensive correlated-subquery
- *       form can never fan a rental's row out even if that constraint ever
- *       changed. amount = the held deposit; return date = the actual one
- *       (NULL on a Cancelled rental, which never went out — the client
- *       renders that as "— cancelled").
- *   2 — Balance owed: a deposit with a recorded shortfall still Outstanding.
- *       amount = the uncovered balance, biggest first; return date = the
- *       rental's real actual_return_date (carried through, never blanked).
- *   3 — Active: everything else still Active (expected_return_date in the
- *       future). amount = the held deposit, return date = the expected one,
- *       soonest first — same join shape as the settlement arms' MAX(d.amount)
- *       under `uq_deposit_rental`, GROUP BY r.rental_id, c.customer_id.
- *
- * `rental_id ASC` is the final tiebreak in every class.
- */
-export async function listOpenRentals(executor, { limit } = {}) {
-  const [rows] = await executor.query(
-    `SELECT rental_id, customer_name, status, return_date, amount
-       FROM (
-         SELECT 0 AS sort_class, r.rental_id,
-                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-                'Due today' AS status,
-                r.expected_return_date AS return_date,
-                MAX(d.amount) AS amount
-           FROM Rentals r
-           JOIN Customers c ON c.customer_id = r.customer_id
-           LEFT JOIN Deposits d ON d.rental_id = r.rental_id
-          WHERE ${DUE_TODAY_CONDITION}
-          GROUP BY r.rental_id, c.customer_id
-         UNION ALL
-         SELECT 1 AS sort_class, r.rental_id,
-                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-                CASE
-                  WHEN EXISTS (SELECT 1 FROM Late_Penalties lp WHERE lp.rental_id = r.rental_id AND lp.status = 'Pending')
-                    THEN 'Penalty pending'
-                  ELSE 'Awaiting settlement'
-                END AS status,
-                DATE(r.actual_return_date) AS return_date,
-                d.amount AS amount
-           FROM Deposits d
-           JOIN Rentals r ON r.rental_id = d.rental_id
-           JOIN Customers c ON c.customer_id = r.customer_id
-          WHERE ${HELD_ON_CLOSED_CONDITION}
-         UNION ALL
-         SELECT 2 AS sort_class, d.rental_id,
-                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-                'Balance owed' AS status,
-                DATE(r.actual_return_date) AS return_date,
-                d.uncovered_amount AS amount
-           FROM Deposits d
-           JOIN Rentals r ON r.rental_id = d.rental_id
-           JOIN Customers c ON c.customer_id = r.customer_id
-          WHERE ${OUTSTANDING_CONDITION}
-         UNION ALL
-         SELECT 3 AS sort_class, r.rental_id,
-                CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
-                'Active' AS status,
-                r.expected_return_date AS return_date,
-                MAX(d.amount) AS amount
-           FROM Rentals r
-           JOIN Customers c ON c.customer_id = r.customer_id
-           LEFT JOIN Deposits d ON d.rental_id = r.rental_id
-          WHERE ${ACTIVE_FUTURE_CONDITION}
-          GROUP BY r.rental_id, c.customer_id
-       ) q
-      ORDER BY sort_class ASC,
-               CASE WHEN sort_class = 1 THEN return_date END ASC,
-               CASE WHEN sort_class = 2 THEN amount END DESC,
-               CASE WHEN sort_class = 3 THEN return_date END ASC,
-               rental_id ASC
-      LIMIT ?`,
-    [limit]
-  );
-  return rows;
-}
-
-/** True combined count backing listOpenRentals' bounded preview — one statement summing all four arms. */
-export async function countOpenRentals(executor) {
-  const [rows] = await executor.query(
-    `SELECT
-       (SELECT COUNT(*) FROM Rentals r WHERE ${DUE_TODAY_CONDITION})
-       +
-       (SELECT COUNT(*) FROM Deposits d JOIN Rentals r ON r.rental_id = d.rental_id
-         WHERE ${HELD_ON_CLOSED_CONDITION})
-       +
-       (SELECT COUNT(*) FROM Deposits d WHERE ${OUTSTANDING_CONDITION})
-       +
-       (SELECT COUNT(*) FROM Rentals r WHERE ${ACTIVE_FUTURE_CONDITION})
-       AS count`
-  );
-  return rows[0].count;
 }
 
 export default {
@@ -243,10 +273,9 @@ export default {
   countAvailableUnits,
   sumHeldDeposits,
   countOutstandingUncovered,
-  listOverdueReturns,
-  countOverdueReturns,
+  listRecentRentals,
+  listAttention,
+  countAttention,
   fleetByAvailability,
-  revenueLast30Days,
-  listOpenRentals,
-  countOpenRentals,
+  revenueLast3Months,
 };

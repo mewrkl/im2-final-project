@@ -25,7 +25,12 @@ import { COL } from '../lib/tableWidths.js';
 // setFilter below clears the other whenever it sets one. '' is the All
 // sentinel: the status-grouped preview stack, never a summary or chart —
 // dashboard-style overviews are the Dashboard's job alone.
-const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'completed'];
+// `penalty_pending` is here but NOT in FILTERS below: it is a subset of
+// `unsettled` that the Dashboard's "Needs attention" breakdown deep-links
+// into, so setFilter must route it to ?settlement=, but giving it a pill
+// would put a slice and its own subset side by side in one row — the exact
+// double-counting ADR-0033 removed.
+const SETTLEMENT_KEYS = ['unsettled', 'balance_owed', 'penalty_pending', 'completed'];
 
 // Rows shown when a grouped section is opened — a taste of the newest, not
 // the queue itself. "View all →" is what leads to the full table.
@@ -38,11 +43,11 @@ const PREVIEW_SIZE = 5;
 const SECTION_SUMMARY = {
   Active: 'Out with customers right now',
   Overdue: 'Past the date they were due back',
-  Unsettled: 'Returned — deposit still held or a balance still owed',
+  Unsettled: 'Returned — deposit still held, awaiting settlement',
   // Deliberately avoids the word "Unsettled": section bars are matched by
-  // their text, so repeating a sibling's title here makes every such lookup
-  // ambiguous. "the bar above" carries the nesting without the collision.
-  'Balance owed': 'Deposit resolved but money still owed — a subset of the bar above',
+  // their text, so repeating a sibling's title here would make every such
+  // lookup ambiguous.
+  'Balance owed': 'Deposit resolved but money still owed',
   Completed: 'Settled and closed, nothing outstanding',
 };
 
@@ -251,7 +256,7 @@ export default function Rentals() {
           }),
     [status, settlement, isOverdueOnly, search],
   );
-  const singleList = usePaginatedList(singleFetch, { status, settlement, search }, { pageSize: 20, persist: true, enabled: !showAll });
+  const singleList = usePaginatedList(singleFetch, { status, settlement, search }, { pageSize: 10, persist: true, enabled: !showAll });
 
   const singleTitle = status || SETTLEMENT_LABELS[settlement] || 'All';
 
@@ -292,6 +297,11 @@ export default function Rentals() {
               key={key}
               collapsible
               title={title}
+              // Widest title on this page is "Balance owed"; the title slot
+              // holds it so counts line up in one column, the label group
+              // holds title + count so captions line up in the next.
+              titleWidthClass="w-28"
+              labelWidthClass="w-44"
               // Toned by the FILTER VALUE, not the title: the settlement keys
               // carry the tone the rows' own badges use ('completed' is a
               // neutral closed ledger line, where the capitalised maintenance

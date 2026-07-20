@@ -5,6 +5,7 @@ import { listDamage } from '../api/damage.js';
 import { getSettings } from '../api/settings.js';
 import { ApiError } from '../api/client.js';
 import { formatMoney, formatDate } from '../lib/format.js';
+import { rentalDisplayStatus } from '../lib/settlement.js';
 import Spinner from '../components/Spinner.jsx';
 import Button from '../components/Button.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -162,7 +163,9 @@ export default function Receipt() {
             <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <Field label="Rental #">{rental.rental_id}</Field>
               <Field label="Status">
-                <StatusBadge value={rental.status} />
+                {/* Derived settlement word for a closed rental (Completed /
+                    Unsettled / Balance owed), not the bare 'Returned'. */}
+                <StatusBadge value={rentalDisplayStatus(rental)} />
               </Field>
               <Field label="Rental date">{formatDate(rental.rental_date)}</Field>
               <Field label="Expected return">{formatDate(rental.expected_return_date)}</Field>

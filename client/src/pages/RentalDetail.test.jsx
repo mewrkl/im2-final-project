@@ -58,6 +58,9 @@ const RETURNED_LATE_RENTAL = {
   expected_return_date: '2026-05-15',
   actual_return_date: '2026-05-18 14:00:00',
   status: 'Returned',
+  // Resolved deposit, no shortfall — the header badges the derived word
+  // 'Completed', not the stored 'Returned' (lib/settlement.js).
+  settlement_state: 'completed',
   total_amount: '2250.00',
   notes: 'Returned 3 days late',
   customer_first_name: 'Paolo',
@@ -341,6 +344,8 @@ describe('RentalDetail — return dialog (F9)', () => {
 const RETURNED_WITH_OPEN_RESOLUTIONS = {
   ...RETURNED_LATE_RENTAL,
   status: 'Returned',
+  // Held deposit on a closed rental — the 'unsettled' slice.
+  settlement_state: 'unsettled',
   deposit: { ...RETURNED_LATE_RENTAL.deposit, status: 'Held', refund_amount: null, resolved_at: null },
   penalty: { ...RETURNED_LATE_RENTAL.penalty, status: 'Pending', resolution_method: null },
 };
@@ -355,6 +360,8 @@ describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
     renderDetail('4');
 
     expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    // Header badges the derived settlement word, not the stored 'Returned'.
+    expect(screen.getByText('Unsettled')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Resolve deposit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Resolve penalty' })).toBeInTheDocument();
   });
@@ -373,6 +380,8 @@ describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
     renderDetail('4');
 
     expect(await screen.findByText('Rental #4')).toBeInTheDocument();
+    // Fully settled — the header shows 'Completed', never 'Returned'.
+    expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(RETURNED_LATE_RENTAL.deposit.status).toBe('Partial Refund');
     expect(RETURNED_LATE_RENTAL.penalty.status).toBe('Resolved');
     expect(screen.queryByRole('button', { name: 'Resolve deposit' })).not.toBeInTheDocument();
@@ -388,6 +397,8 @@ describe('RentalDetail — F10 deposit/penalty resolve buttons', () => {
 const RETURNED_WITH_OUTSTANDING_BALANCE = {
   ...RETURNED_LATE_RENTAL,
   status: 'Returned',
+  // Resolved deposit with an Outstanding shortfall — the 'balance_owed' slice.
+  settlement_state: 'balance_owed',
   deposit: {
     ...RETURNED_LATE_RENTAL.deposit,
     status: 'Forfeited',
@@ -408,7 +419,9 @@ describe('RentalDetail — outstanding balance (uncovered_amount)', () => {
     renderDetail('4');
 
     expect(await screen.findByText('Rental #4')).toBeInTheDocument();
-    expect(screen.getByText('Balance owed')).toBeInTheDocument();
+    // 'Balance owed' now appears twice: the header settlement badge (derived
+    // from settlement_state) and the deposit card's Balance owed row.
+    expect(screen.getAllByText('Balance owed')).toHaveLength(2);
     expect(screen.getByText('₱3,200.00')).toBeInTheDocument();
     expect(screen.getByText('Outstanding')).toBeInTheDocument();
   });

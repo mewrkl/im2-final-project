@@ -48,6 +48,8 @@ const RENTAL_ROWS = [
     expected_return_date: '2026-06-05',
     actual_return_date: '2026-06-05',
     status: 'Returned',
+    // Fully settled — the history row badges the derived word 'Completed'.
+    settlement_state: 'completed',
     item_count: 2,
     total_amount: '4000.00',
   },
@@ -69,6 +71,8 @@ describe('CustomerDetail page', () => {
       screen.getByText((_, node) => node?.textContent === "Driver's License ••••4821", { selector: 'span' }),
     ).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
+    // The rental row wears its derived settlement word, not the raw 'Returned'.
+    expect(screen.getByText('Completed')).toBeInTheDocument();
 
     await user.click(screen.getByText('#7'));
     expect(await screen.findByText('Rental Detail Stub')).toBeInTheDocument();

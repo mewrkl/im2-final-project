@@ -21,6 +21,13 @@ import { TONES, toneOf } from '../lib/statusTones.js';
  * returns, pending penalties, and unpaid balances"). Omit and no caption
  * renders, as before.
  *
+ * `action` (optional): a node for the top-right header slot — the same
+ * position "View all →" occupies. Given, it takes that slot INSTEAD of the
+ * view-all button (a section shows one or the other, never both). Dashboard's
+ * Needs-attention uses it for the per-class breakdown links, which lead into
+ * the Rentals filters the way View-all leads into a single table. Standard
+ * (non-collapsible) layout only.
+ *
  * `fill` (optional): the list pages' viewport-fill mode — the section
  * stretches (lg:flex-1) inside a min-h-full page column so the table card
  * runs to the bottom of the screen and pagination pins at its foot,
@@ -40,6 +47,14 @@ import { TONES, toneOf } from '../lib/statusTones.js';
  * caption on the closed bar when a section wants a different one-liner
  * there than under an open heading.
  *
+ * `titleWidthClass` / `labelWidthClass` (optional, collapsible only): fixed
+ * Tailwind width classes for the title slot and the title+count group. A
+ * page whose sibling sections have differently-sized titles ("Active" vs
+ * "Inactive") passes these so the count badge and the caption line up in a
+ * clean column down the stack instead of jittering with each title's length.
+ * Size `titleWidthClass` to the longest title on that page. Both default to
+ * empty (natural width, no alignment column).
+ *
  * The toggle and "View all →" are SIBLINGS, never nested — a button inside
  * a button is invalid HTML and swallows the inner click in some browsers.
  */
@@ -47,6 +62,7 @@ export default function TableSection({
   title,
   count,
   caption,
+  action,
   onViewAll,
   viewAllLabel = 'View all →',
   loading,
@@ -57,6 +73,8 @@ export default function TableSection({
   defaultOpen = false,
   tone,
   summary,
+  titleWidthClass = '',
+  labelWidthClass = '',
   ...tableProps
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -130,8 +148,20 @@ export default function TableSection({
                 className={`h-4 w-4 shrink-0 text-gray-400 transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
               />
               <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-              <span className="text-sm font-semibold text-gray-900">{title}</span>
-              {countBadge}
+              {/* Title + count share one flex group. Given a fixed
+                  `labelWidthClass`, the whole group is width-locked so the
+                  caption starts at the SAME x down a stack of sibling
+                  sections; given a fixed `titleWidthClass`, the count badge
+                  also lands at the same x regardless of how long each title
+                  is (e.g. "Active" vs "Inactive"). Both default to empty, in
+                  which case the group is natural-width and the layout is
+                  identical to a plain gap-2.5 row. */}
+              <span className={`flex items-center gap-2.5 ${labelWidthClass ? `shrink-0 ${labelWidthClass}` : ''}`}>
+                <span className={`text-sm font-semibold text-gray-900 ${titleWidthClass ? `shrink-0 truncate ${titleWidthClass}` : ''}`}>
+                  {title}
+                </span>
+                {countBadge}
+              </span>
               {(summary ?? caption) && (
                 // Hidden on the narrowest screens: the name and count are the
                 // load-bearing parts, and a wrapped caption would turn a tidy
@@ -164,7 +194,7 @@ export default function TableSection({
           </div>
           {caption && <p className="text-xs text-gray-500">{caption}</p>}
         </div>
-        {viewAllButton}
+        {action ?? viewAllButton}
       </div>
 
       {errorBanner}

@@ -1,3 +1,5 @@
+import { SETTLEMENT_STATE_COLUMN } from './rentalPredicates.js';
+
 // Executor-first (ADR-0005), read-only. ADR-0010: each function here
 // re-encodes its `db/queries/*.sql` twin with positional `?` placeholders —
 // the two dates always bind as `col >= ?` / `col < DATE_ADD(?, INTERVAL 1
@@ -43,6 +45,7 @@ export async function rentalHistory(executor, { start, end, customer, category, 
        r.actual_return_date,
        DATEDIFF(r.expected_return_date, DATE(r.rental_date)) AS expected_duration_days,
        r.status,
+       ${SETTLEMENT_STATE_COLUMN},
        r.total_amount,
        d.status        AS deposit_status,
        d.amount        AS deposit_amount,
@@ -214,42 +217,73 @@ export async function penaltyDetail(executor, { start, end }) {
   return rows;
 }
 
-/** Report 5 twin, rollup half — grouped by status + resolution_method (a NULL-method group is a real row). */
-export async function penaltyRollup(executor, { start, end }) {
-  const [rows] = await executor.query(
-    `SELECT
-       lp.status,
-       lp.resolution_method,
-       COUNT(*)                    AS penalty_count,
-       SUM(lp.penalty_amount)      AS total_penalty_amount
-     FROM Late_Penalties lp
-     WHERE lp.assessed_at >= ?
-       AND lp.assessed_at <  DATE_ADD(?, INTERVAL 1 DAY)
-     GROUP BY lp.status, lp.resolution_method
-     ORDER BY lp.status, lp.resolution_method`,
-    [start, end]
-  );
-  return rows;
-}
+// The rollup half of report 5 used to live here as its own query, grouped by
+// status + resolution_method. It was deleted: every row it returned was a
+// strict aggregate of rows `penaltyDetail` above already returns in the same
+// request, so it bought a second round trip for data the caller was holding.
+// The Recovery tab now folds the detail rows into the same grouping in the
+// browser. Nothing is lost — including the NULL-resolution_method group,
+// which is a real bucket (an assessed, unresolved penalty) and must survive
+// the client-side reduce as its own row rather than being dropped as falsy.
 
 /**
- * Report 6 (Revenue by day) — same date-boundary idiom as every twin above
+ * Bucket expression per granularity. Every one of these evaluates to the
+ * START DATE of the period the rental falls in, never a display label — so
+ * `period` comes back as a plain YYYY-MM-DD at all four settings and the
+ * client keeps one sort, one date formatter, and one zero-fill walk instead
+ * of four. `WEEKDAY()` is 0 on Monday, so the week bucket lands on the ISO
+ * Monday; switching the shop to Sunday-start weeks is a change here alone.
+ *
+ * This object is the ONLY place a granularity becomes SQL. A `?` placeholder
+ * binds a value, not an expression, so the period cannot be parameterized —
+ * which makes an unchecked granularity a query-fragment injection. Callers
+ * pass a key, never a fragment, and the lookup below throws on a miss.
+ */
+const REVENUE_BUCKETS = Object.freeze({
+  day: 'DATE(r.rental_date)',
+  week: 'DATE(DATE_SUB(r.rental_date, INTERVAL WEEKDAY(r.rental_date) DAY))',
+  month: "DATE_FORMAT(r.rental_date, '%Y-%m-01')",
+  year: "DATE_FORMAT(r.rental_date, '%Y-01-01')",
+});
+
+// Exported so the service validates against the same source of truth this
+// module switches on — a separately-typed whitelist there could drift out of
+// sync with the lookup here and re-open the hole it exists to close.
+export const REVENUE_GRANULARITIES = Object.freeze(Object.keys(REVENUE_BUCKETS));
+
+/**
+ * Report 6 (Revenue) — same date-boundary idiom as every twin above
  * (`>= ?` / `< DATE_ADD(?, INTERVAL 1 DAY)`, inclusive end) and the same
  * no-status-filter semantics as the utilization twins: every rental in the
  * trimmed lifecycle (ADR-0023) went out with Rental_Items rows, so the join
- * excludes nothing by construction. Only days with at least one line item
- * come back; the client fills the zero days on its own local calendar, same
- * contract as dashboard.js's revenueLast30Days.
+ * excludes nothing by construction. Only periods with at least one line item
+ * come back; the client fills the zero periods on its own local calendar. The
+ * dashboard's revenueLast3Months follows the same report-what-happened /
+ * fill-the-axis-clientside split, but buckets by month — this report is the
+ * view you drill into from it, at whichever granularity you pick.
+ *
+ * Note the first and last buckets of a range are routinely PARTIAL: a range
+ * starting Jan 15 at month granularity returns a bucket stamped Jan 1 that
+ * holds only Jan 15-31. That is correct — the WHERE clause still bounds the
+ * rows — but it means the client cannot assume a bucket's stamp is inside the
+ * requested range, and must snap its zero-fill cursor back to the period
+ * start or it will have nowhere to put that first bucket.
  */
-export async function revenueByDay(executor, { start, end }) {
+export async function revenueByPeriod(executor, { start, end, granularity = 'day' }) {
+  const bucket = REVENUE_BUCKETS[granularity];
+  if (!bucket) {
+    // Unreachable through the service (which validates first) — this is the
+    // second lock on the door, not the only one.
+    throw new Error(`Unsupported revenue granularity: ${granularity}`);
+  }
   const [rows] = await executor.query(
-    `SELECT DATE(r.rental_date) AS day, SUM(ri.line_subtotal) AS revenue
+    `SELECT ${bucket} AS period, SUM(ri.line_subtotal) AS revenue
        FROM Rentals r
        JOIN Rental_Items ri ON ri.rental_id = r.rental_id
       WHERE r.rental_date >= ?
         AND r.rental_date <  DATE_ADD(?, INTERVAL 1 DAY)
-      GROUP BY DATE(r.rental_date)
-      ORDER BY day`,
+      GROUP BY ${bucket}
+      ORDER BY period`,
     [start, end]
   );
   return rows;
@@ -263,6 +297,5 @@ export default {
   maintenanceCostPerUnit,
   maintenanceCostPerCategory,
   penaltyDetail,
-  penaltyRollup,
-  revenueByDay,
+  revenueByPeriod,
 };

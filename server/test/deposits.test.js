@@ -221,7 +221,11 @@ describe('GET /api/deposits/:id', () => {
     expect(res.body.status).toBe('Partial Refund');
     expect(res.body.refund_amount).toBe('4550.00');
     expect(res.body.rental_id).toBe(4);
+    // rental_status stays the raw physical fact; settlement_state is the
+    // derived money word the client badges (rental 4: resolved deposit, no
+    // shortfall -> completed).
     expect(res.body.rental_status).toBe('Returned');
+    expect(res.body.settlement_state).toBe('completed');
 
     const notFound = await agent.get('/api/deposits/999999');
     expect(notFound.status).toBe(404);

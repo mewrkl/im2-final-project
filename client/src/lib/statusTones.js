@@ -85,9 +85,10 @@ export const STATUS_TONE = {
   Moderate: 'attention',
   // Derived dashboard-only labels (computed in server/src/db/dashboard.js)
   'Due today': 'attention',
-  'Awaiting settlement': 'attention',
   'Penalty pending': 'attention',
-  // Derived rental-row settlement label (lib/settlement.js)
+  // Derived rental-row settlement label (lib/settlement.js). The dashboard's
+  // Recent feed now badges a still-Held closed rental 'Unsettled' too (it used
+  // to say 'Awaiting settlement'), so one word covers every surface.
   Unsettled: 'attention',
   unsettled: 'attention', // rentalSettlement query key
   // Balance owed deliberately moved here from red: a receivable awaiting

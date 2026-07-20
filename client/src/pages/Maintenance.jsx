@@ -150,6 +150,11 @@ function StageSection({ status, inventoryFilter, refreshKey, columns, onSelect, 
     <TableSection
       collapsible
       title={status}
+      // Widest stage name is "Awaiting Parts"; the title slot holds it so the
+      // counts line up in one column, and the label group holds title + count
+      // so the captions line up in the next, down all seven stacked stages.
+      titleWidthClass="w-32"
+      labelWidthClass="w-48"
       tone={toneOf(status)}
       summary={SECTION_SUMMARY[status]}
       // Suppressed while loading, exactly as the closed bar's own count
@@ -276,7 +281,7 @@ export default function Maintenance() {
   } = usePaginatedList(
     fetchLogs,
     { status: filter, inventory: inventoryFilter, refreshKey },
-    { pageSize: 20, persist: true, enabled: !showAll }
+    { pageSize: 10, persist: true, enabled: !showAll }
   );
 
   const listTitle = filter || 'All results';

@@ -32,7 +32,7 @@ const EXPECTED_ENUMS = {
   penaltyStatus: ['Pending', 'Resolved', 'Waived'],
   penaltyResolutionMethod: ['Deposit Deduction', 'Separate Payment'],
   manualAvailabilityTargets: ['Retired'],
-  rentalSettlement: ['unsettled', 'balance_owed', 'completed'],
+  rentalSettlement: ['unsettled', 'balance_owed', 'penalty_pending', 'completed'],
   maintenanceStage: ['Scheduled', 'Diagnosing', 'Awaiting Parts', 'In Progress', 'Testing', 'Completed'],
   maintenanceCreateStatuses: ['Scheduled', 'In Progress'],
 };

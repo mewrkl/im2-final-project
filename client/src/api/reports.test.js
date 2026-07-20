@@ -1,12 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as client from './client.js';
-import {
-  rentalHistory,
-  equipmentUtilization,
-  depositSummary,
-  maintenanceCost,
-  penaltyCollection,
-} from './reports.js';
+import { rentalHistory, equipmentPerformance, recovery, revenueByPeriod } from './reports.js';
 
 vi.mock('./client.js', () => ({
   apiFetch: vi.fn().mockResolvedValue([]),
@@ -32,23 +26,25 @@ describe('reports api module', () => {
     expect(client.apiFetch).toHaveBeenCalledWith('/reports/rental-history?start=2026-04-01&end=2026-07-01&category=3');
   });
 
-  it('equipmentUtilization sends only start/end', async () => {
-    await equipmentUtilization({ start: '2026-04-01', end: '2026-07-01' });
-    expect(client.apiFetch).toHaveBeenCalledWith('/reports/equipment-utilization?start=2026-04-01&end=2026-07-01');
+  it('equipmentPerformance sends only start/end', async () => {
+    await equipmentPerformance({ start: '2026-04-01', end: '2026-07-01' });
+    expect(client.apiFetch).toHaveBeenCalledWith('/reports/equipment-performance?start=2026-04-01&end=2026-07-01');
   });
 
-  it('depositSummary sends only start/end', async () => {
-    await depositSummary({ start: '2026-04-01', end: '2026-07-01' });
-    expect(client.apiFetch).toHaveBeenCalledWith('/reports/deposit-summary?start=2026-04-01&end=2026-07-01');
+  it('recovery sends only start/end', async () => {
+    await recovery({ start: '2026-04-01', end: '2026-07-01' });
+    expect(client.apiFetch).toHaveBeenCalledWith('/reports/recovery?start=2026-04-01&end=2026-07-01');
   });
 
-  it('maintenanceCost sends only start/end', async () => {
-    await maintenanceCost({ start: '2026-04-01', end: '2026-07-01' });
-    expect(client.apiFetch).toHaveBeenCalledWith('/reports/maintenance-cost?start=2026-04-01&end=2026-07-01');
+  it('revenueByPeriod appends granularity when set', async () => {
+    await revenueByPeriod({ start: '2026-04-01', end: '2026-07-01', granularity: 'month' });
+    expect(client.apiFetch).toHaveBeenCalledWith('/reports/revenue?start=2026-04-01&end=2026-07-01&granularity=month');
   });
 
-  it('penaltyCollection sends only start/end', async () => {
-    await penaltyCollection({ start: '2026-04-01', end: '2026-07-01' });
-    expect(client.apiFetch).toHaveBeenCalledWith('/reports/penalty-collection?start=2026-04-01&end=2026-07-01');
+  it('revenueByPeriod omits granularity when absent, letting the server default to day', async () => {
+    // The dashboard's revenue tile deep-links here with a bare range; sending
+    // an empty granularity= would 400 rather than falling back.
+    await revenueByPeriod({ start: '2026-04-01', end: '2026-07-01' });
+    expect(client.apiFetch).toHaveBeenCalledWith('/reports/revenue?start=2026-04-01&end=2026-07-01');
   });
 });

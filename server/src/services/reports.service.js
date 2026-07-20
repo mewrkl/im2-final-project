@@ -5,8 +5,9 @@
 
 import pool from '../db/pool.js';
 import * as reportsDb from '../db/reports.js';
+import { REVENUE_GRANULARITIES } from '../db/reports.js';
 import * as rentalsDb from '../db/rentals.js';
-import { required, date, positiveInt } from '../shared/validate.js';
+import { required, date, positiveInt, enumOf } from '../shared/validate.js';
 import { AppError } from '../shared/AppError.js';
 
 /** start/end are both required and validated as real calendar dates, then compared as strings (YYYY-MM-DD is lexicographically ordered — ADR-0006, no JS Date parsing). */
@@ -40,36 +41,94 @@ export async function rentalHistory(query) {
   return reportsDb.rentalHistory(pool, { start, end, customer, category, unit });
 }
 
-export async function equipmentUtilization(query) {
-  const { start, end } = parseRange(query);
-  // Two separately awaited queries, not Promise.all (ADR-0010).
-  const perUnit = await reportsDb.utilizationPerUnit(pool, { start, end });
-  const perCategory = await reportsDb.utilizationPerCategory(pool, { start, end });
-  return { perUnit, perCategory };
+/**
+ * Joins the utilization and maintenance halves of one row set on `keyField`.
+ *
+ * Deliberately a keyed lookup rather than a positional zip. Both source
+ * queries LEFT JOIN off the same base and so return the same population
+ * today, but they carry different ORDER BYs (utilization sorts by
+ * times_rented, maintenance by total_cost) — zipping by index would pair a
+ * unit's revenue with a different unit's repair bill and produce a table
+ * that looks entirely plausible while being wrong on every row.
+ *
+ * A unit absent from the maintenance side means "no completed repairs in
+ * range", which is 0, not unknown — so the default is 0 rather than null.
+ */
+function mergeByKey(utilRows, maintRows, keyField) {
+  const maintByKey = new Map(maintRows.map((row) => [row[keyField], row]));
+  return utilRows.map((row) => {
+    const maint = maintByKey.get(row[keyField]);
+    const revenue = Number(row.revenue) || 0;
+    const totalCost = Number(maint?.total_cost) || 0;
+    return {
+      ...row,
+      log_count: Number(maint?.log_count) || 0,
+      total_cost: totalCost,
+      // Display-level subtraction of two stored sums — NOT a derived cost.
+      // ADR-0026 forbids computing maintenance cost itself; this computes a
+      // difference for the screen and is never written back anywhere.
+      net: revenue - totalCost,
+    };
+  });
 }
 
-export async function depositSummary(query) {
+/**
+ * Reports 2 + 4, merged: what each unit earned against what it cost to keep.
+ *
+ * CAVEAT the UI must state: the two measures are windowed on different
+ * clocks. Revenue is bounded by `Rentals.rental_date`, upkeep by
+ * `Maintenance_Logs.completed_at`. For one range, `net` is therefore
+ * "revenue from rentals STARTED in range, minus repairs COMPLETED in range" —
+ * a repair finished in January on a December rental lands in only one of the
+ * two. Still the number an owner wants when deciding whether to keep a unit;
+ * just not a strict per-rental profit.
+ */
+export async function equipmentPerformance(query) {
   const { start, end } = parseRange(query);
-  return reportsDb.depositSummary(pool, { start, end });
+  // Separately awaited, not Promise.all (ADR-0010).
+  const utilPerUnit = await reportsDb.utilizationPerUnit(pool, { start, end });
+  const maintPerUnit = await reportsDb.maintenanceCostPerUnit(pool, { start, end });
+  const utilPerCategory = await reportsDb.utilizationPerCategory(pool, { start, end });
+  const maintPerCategory = await reportsDb.maintenanceCostPerCategory(pool, { start, end });
+
+  return {
+    perUnit: mergeByKey(utilPerUnit, maintPerUnit, 'inventory_id'),
+    perCategory: mergeByKey(utilPerCategory, maintPerCategory, 'category_id'),
+  };
 }
 
-export async function maintenanceCost(query) {
+/**
+ * Reports 3 + 5, merged: money withheld from or owed by customers.
+ *
+ * Same two-clock caveat as above, and the UI must label each section: the
+ * deposit rows are bounded by `Rentals.rental_date`, the penalty rows by
+ * `Late_Penalties.assessed_at`.
+ *
+ * Only the penalty DETAIL is fetched. Its rollup by status +
+ * resolution_method used to be a second query; it is a strict aggregate of
+ * these same rows, so the client derives it instead.
+ */
+export async function recovery(query) {
   const { start, end } = parseRange(query);
-  const perUnit = await reportsDb.maintenanceCostPerUnit(pool, { start, end });
-  const perCategory = await reportsDb.maintenanceCostPerCategory(pool, { start, end });
-  return { perUnit, perCategory };
+  const deposits = await reportsDb.depositSummary(pool, { start, end });
+  const penalties = await reportsDb.penaltyDetail(pool, { start, end });
+  return { deposits, penalties };
 }
 
-export async function penaltyCollection(query) {
+/**
+ * Absent granularity means 'day', not 400 — the dashboard's revenue tile
+ * deep-links here with only a range, and that link must keep working. An
+ * explicitly *wrong* value is still a 400: silently falling back to 'day'
+ * would answer a question nobody asked, which is the same silent-widening
+ * failure the no-default-date-range rule above exists to prevent.
+ */
+export async function revenueByPeriod(query) {
   const { start, end } = parseRange(query);
-  const detail = await reportsDb.penaltyDetail(pool, { start, end });
-  const rollup = await reportsDb.penaltyRollup(pool, { start, end });
-  return { detail, rollup };
+  const granularity =
+    query.granularity === undefined || query.granularity === null || query.granularity === ''
+      ? 'day'
+      : enumOf(query.granularity, REVENUE_GRANULARITIES, 'granularity');
+  return reportsDb.revenueByPeriod(pool, { start, end, granularity });
 }
 
-export async function revenueByDay(query) {
-  const { start, end } = parseRange(query);
-  return reportsDb.revenueByDay(pool, { start, end });
-}
-
-export default { rentalHistory, equipmentUtilization, depositSummary, maintenanceCost, penaltyCollection, revenueByDay };
+export default { rentalHistory, equipmentPerformance, recovery, revenueByPeriod };

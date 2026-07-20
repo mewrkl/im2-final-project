@@ -63,12 +63,12 @@ export default function Staff() {
   const admins = usePaginatedList(
     ({ page, pageSize }) => listStaff({ role: 'Administrator', isActive: true, search: searchFilter, page, pageSize }),
     { role: 'Administrator', isActive: true, search: searchFilter },
-    { pageSize: 20 }
+    { pageSize: 10 }
   );
   const staffRows = usePaginatedList(
     ({ page, pageSize }) => listStaff({ role: 'Staff', isActive: true, search: searchFilter, page, pageSize }),
     { role: 'Staff', isActive: true, search: searchFilter },
-    { pageSize: 20 }
+    { pageSize: 10 }
   );
   // Spans both roles in one merged section — to an operator a deactivated
   // admin and a deactivated staffer are the same thing (a person without
@@ -78,7 +78,7 @@ export default function Staff() {
   const inactiveStaff = usePaginatedList(
     ({ page, pageSize }) => listStaff({ isActive: false, search: searchFilter, page, pageSize }),
     { isActive: false, search: searchFilter },
-    { pageSize: 20 }
+    { pageSize: 10 }
   );
 
   async function reloadAll() {

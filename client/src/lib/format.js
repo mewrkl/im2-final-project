@@ -15,6 +15,25 @@ export function formatMoney(value) {
   return moneyFormatter.format(num);
 }
 
+// Grouped decimals with NO currency symbol — '1,200.00'.
+//
+// Two callers need this. MoneyCell renders the symbol as its own element so
+// amounts line up in a column, and the generated PDF cannot render '₱' at
+// all: jsPDF's built-in fonts are Latin-1 and U+20B1 is outside it, so a
+// string containing one is silently dropped from the page rather than
+// substituted. Money columns there are bare figures with the unit stated once
+// in the masthead, which is the usual convention for a financial table.
+const amountFormatter = new Intl.NumberFormat('en-PH', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatAmount(value) {
+  const num = typeof value === 'string' ? Number(value) : value;
+  if (num === null || num === undefined || Number.isNaN(num)) return '—';
+  return amountFormatter.format(num);
+}
+
 // Formats a 'YYYY-MM-DD' (optionally with a time part) string as
 // 'Mon D, YYYY' without ever constructing a Date object for arithmetic.
 export function formatDate(value) {

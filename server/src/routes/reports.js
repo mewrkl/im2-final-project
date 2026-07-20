@@ -9,11 +9,14 @@ const router = Router();
 // Reports are Administrator-only — every route needs both.
 router.use(requireAuth, requireAdmin);
 
+// Four reports, one endpoint each. Equipment-performance folds in what were
+// separate equipment-utilization and maintenance-cost endpoints; recovery
+// folds in deposit-summary and penalty-collection. `/revenue` was
+// `/revenue-by-day` until it grew a granularity param — the old name is now
+// true at only one of its four settings.
 router.get('/rental-history', asyncHandler(reportsController.rentalHistory));
-router.get('/equipment-utilization', asyncHandler(reportsController.equipmentUtilization));
-router.get('/deposit-summary', asyncHandler(reportsController.depositSummary));
-router.get('/maintenance-cost', asyncHandler(reportsController.maintenanceCost));
-router.get('/penalty-collection', asyncHandler(reportsController.penaltyCollection));
-router.get('/revenue-by-day', asyncHandler(reportsController.revenueByDay));
+router.get('/equipment-performance', asyncHandler(reportsController.equipmentPerformance));
+router.get('/recovery', asyncHandler(reportsController.recovery));
+router.get('/revenue', asyncHandler(reportsController.revenueByPeriod));
 
 export default router;

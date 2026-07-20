@@ -80,10 +80,10 @@ export async function overdue({ page, pageSize, search } = {}) {
  * Overdue card must count exactly what the Overdue table would show), then
  * aggregates. Settlement counts reuse count(pool, { settlement }) —
  * byte-identical to the filtered tables' totals — while the money figures
- * come from one settlementTotals query. `unsettled` is the superset
- * (deposit Held OR balance Outstanding — see db/rentals.js
- * SETTLEMENT_CONDITIONS), so its count ⊇ balance_owed's and
- * Active + Overdue + unsettled + completed = all rentals. by_status
+ * come from one settlementTotals query. The three slices are DISJOINT
+ * (ADR-0033 — `unsettled` means the deposit is still Held, nothing more), so
+ * Active + Overdue + unsettled + balance_owed + completed = all rentals and
+ * every slice here is safe to sum. by_status
  * zero-fills from ENUMS.rentalStatus in enum order; every query separately
  * awaited (ADR-0010); money stays DECIMAL strings.
  */

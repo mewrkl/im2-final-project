@@ -241,15 +241,45 @@ describe('GET /api/rentals?settlement=', () => {
     }
   });
 
-  it('the unsettled slice is a superset: every balance_owed row is also in it', async () => {
+  // ADR-0033 reversed ADR-0029: these are disjoint siblings now, not a
+  // superset and its escalation. The inverse of the assertion this test
+  // used to make.
+  it('unsettled and balance_owed are disjoint: no rental appears in both', async () => {
     const balanceOwed = await agent.get('/api/rentals?settlement=balance_owed&pageSize=100');
     const unsettled = await agent.get('/api/rentals?settlement=unsettled&pageSize=100');
     expect(balanceOwed.status).toBe(200);
     expect(unsettled.status).toBe(200);
+    // Both slices must be non-empty or this proves nothing — the seed
+    // guarantees Held and Outstanding rows exist.
+    expect(balanceOwed.body.rows.length).toBeGreaterThan(0);
+    expect(unsettled.body.rows.length).toBeGreaterThan(0);
+
     const unsettledIds = new Set(unsettled.body.rows.map((r) => r.rental_id));
     for (const row of balanceOwed.body.rows) {
+      expect(unsettledIds.has(row.rental_id)).toBe(false);
+    }
+  });
+
+  it('penalty_pending is a subset of unsettled, and every row in it has an undecided penalty', async () => {
+    const penaltyPending = await agent.get('/api/rentals?settlement=penalty_pending&pageSize=100');
+    const unsettled = await agent.get('/api/rentals?settlement=unsettled&pageSize=100');
+    expect(penaltyPending.status).toBe(200);
+    expect(penaltyPending.body.rows.length).toBeGreaterThan(0);
+
+    // Deliberately NOT a sibling slice — it is the subset of unsettled that
+    // is blocked on a penalty decision rather than on the money, which is
+    // why it has no pill on the page and must never be summed with the rest.
+    const unsettledIds = new Set(unsettled.body.rows.map((r) => r.rental_id));
+    for (const row of penaltyPending.body.rows) {
       expect(unsettledIds.has(row.rental_id)).toBe(true);
     }
+
+    const ids = penaltyPending.body.rows.map((r) => r.rental_id);
+    const [pending] = await pool.query(
+      `SELECT DISTINCT rental_id FROM Late_Penalties WHERE status = 'Pending' AND rental_id IN (?)`,
+      [ids]
+    );
+    expect(new Set(pending.map((p) => p.rental_id))).toEqual(new Set(ids));
   });
 
   it('non-closed rows carry a NULL settlement_state', async () => {
@@ -294,9 +324,12 @@ describe('GET /api/rentals?settlement=', () => {
     expect(typeof res.body.settlement[0].held_total).toBe('string');
     expect(typeof res.body.settlement[1].outstanding_total).toBe('string');
     expect(typeof res.body.settlement[2].this_month).toBe('number');
-    // unsettled is the superset slice — its count can never undercut the
-    // escalated subset's.
-    expect(res.body.settlement[0].count).toBeGreaterThanOrEqual(res.body.settlement[1].count);
+    // ADR-0033: unsettled and balance_owed are disjoint siblings, so there
+    // is no ordering between their counts to assert — only that the three
+    // slices are each independently reported.
+    for (const row of res.body.settlement) {
+      expect(typeof row.count).toBe('number');
+    }
 
     if (res.body.max_days_overdue !== null) {
       expect(typeof res.body.max_days_overdue).toBe('number');
@@ -342,16 +375,18 @@ describe('GET /api/rentals?settlement=', () => {
     expect(rows[0].status).toBe('Overdue');
   });
 
-  it('unsettled (superset) + completed partition the closed rentals exactly (single consistent snapshot)', async () => {
+  it('unsettled + balance_owed + completed partition the closed rentals exactly (single consistent snapshot)', async () => {
     // All counts inside one REPEATABLE READ transaction: the first read
     // pins an InnoDB snapshot, so a concurrent suite committing a return
     // between the counts cannot skew the equality. Read-only — rolled
     // back, and markOverdue is deliberately not involved (the partition is
     // defined over closed rentals; the Active/Overdue flip can't move a
-    // row in or out of it). `unsettled` is the superset (Held OR
-    // Outstanding), so unsettled + completed covers Returned exactly and
-    // balance_owed is bounded by unsettled — the card-row arithmetic the
-    // Rentals Overview relies on.
+    // row in or out of it).
+    //
+    // ADR-0033 made these three DISJOINT, so all three now sum to Returned
+    // — previously unsettled swallowed balance_owed and only two terms were
+    // summable. This is the assertion that would fail if anyone restored
+    // the superset predicate.
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -359,8 +394,12 @@ describe('GET /api/rentals?settlement=', () => {
       const balanceOwed = await rentalsDb.count(conn, { settlement: 'balance_owed' });
       const completed = await rentalsDb.count(conn, { settlement: 'completed' });
       const returned = await rentalsDb.count(conn, { status: 'Returned' });
-      expect(unsettled + completed).toBe(returned);
-      expect(balanceOwed).toBeLessThanOrEqual(unsettled);
+      expect(unsettled + balanceOwed + completed).toBe(returned);
+
+      // penalty_pending is a SUBSET of unsettled, deliberately excluded from
+      // the partition above — it must never be added to that sum.
+      const penaltyPending = await rentalsDb.count(conn, { settlement: 'penalty_pending' });
+      expect(penaltyPending).toBeLessThanOrEqual(unsettled);
       await conn.rollback();
     } finally {
       conn.release();
