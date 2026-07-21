@@ -547,3 +547,125 @@ INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_r
   (6, 31,  2, 150.00, 'Pending',  NULL,                NULL, NULL, '2026-07-10 15:30:00', NULL, NULL, NULL),
   (7, 32,  8, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-06-26 11:30:00', 2, '2026-06-26 12:00:00', NULL),
   (8, 33, 12, 150.00, 'Resolved', 'Deposit Deduction', NULL, NULL, '2026-05-16 10:30:00', 2, '2026-05-16 11:15:00', NULL);
+
+-- =====================================================================
+--  Enum-coverage top-up -- five rentals (ids 34-38) whose only job is to put
+--  a live row behind the enum values every other seed row skipped, so a fresh
+--  seed can demonstrate them without hand-crafting SQL first. APPEND ONLY:
+--  nothing above is touched, and no existing unit is disturbed -- these use
+--  five NEW inventory units (41-45). Never customer 2 (see the note above
+--  rentals 9-30). Previously-uncovered values now shown:
+--    - Damage_Assessments.status  = 'Voided'          (rental 34, assessment 5)
+--    - Damage_Assessments.severity = 'Minor'          (rental 35, assessment 6)
+--    - Damage_Assessments.severity = 'Severe'         (rental 36, assessment 7)
+--    - Maintenance_Logs.status     = 'Testing'        (log 8, spawned by assess 6)
+--    - Maintenance_Logs.status     = 'Diagnosing'     (log 9, spawned by assess 7)
+--    - Late_Penalties.resolution_method = 'Separate Payment'
+--        + payment_method 'GCash' + reference_no      (rental 37, penalty 9)
+--    - Deposits.balance_method     = 'GCash'          (rental 38, deposit 35)
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- Inventory 41-45 -- one dedicated unit per top-up rental. 41/44/45 return
+-- and stay 'Available'; 42 and 43 carry an OPEN maintenance log (Testing /
+-- Diagnosing) so they are held 'Under Maintenance', same invariant as unit
+-- 38 above (any unit with an open log is held).
+-- ---------------------------------------------------------------------
+INSERT INTO Inventory (inventory_id, category_id, serial_number, model, brand, daily_rate, replacement_cost, availability, condition_notes, acquired_date) VALUES
+  (41, 1, 'CN-R7-041',   'EOS R7',                       'Canon',      800.00, 65000.00, 'Available',         'Good condition',                    '2025-04-01'),
+  (42, 2, 'SG1835-042',  '18-35mm f/1.8 DC HSM Art',     'Sigma',      400.00, 45000.00, 'Under Maintenance', 'Minor scuff repair in progress',    '2025-04-01'),
+  (43, 4, 'MF055CF-043', 'MT055 Carbon Fiber Tripod',    'Manfrotto',  250.00, 20000.00, 'Under Maintenance', 'Structural repair being assessed',  '2024-08-15'),
+  (44, 5, 'SDXP512-044', 'Extreme Pro 512GB SD',         'SanDisk',    150.00,  6000.00, 'Available',         'Good condition',                    '2025-05-15'),
+  (45, 3, 'GDV1-045',    'V1 Round Head Flash',          'Godox',      300.00, 15000.00, 'Available',         'Good condition',                    '2024-12-20');
+
+-- ---------------------------------------------------------------------
+-- Rentals 34-38 -- all Returned (fixed historical dates; none touch CURDATE,
+-- so none can drift into another status). Deposits are all resolved, so none
+-- of these adds to the Held/unsettled queue.
+--  34: on-time return, a damage assessment was FILED then VOIDED -> Full Refund
+--  35: minor lens scuff -> Minor assessment (Active) -> Partial Refund
+--  36: severe tripod damage -> Severe assessment (Active) -> Partial Refund
+--  37: 3 days late, penalty settled by SEPARATE PAYMENT (GCash) -> Full Refund
+--  38: 10 days late, penalty outran a staff-reduced deposit -> Forfeited,
+--      shortfall PAID via GCash
+-- ---------------------------------------------------------------------
+INSERT INTO Rentals (rental_id, customer_id, staff_id, rental_date, expected_return_date, actual_return_date, status, total_amount, notes) VALUES
+  (34, 7,  2, '2026-06-20 09:00:00', '2026-06-24', '2026-06-24 16:00:00', 'Returned', 3200.00, 'Damage assessment filed at return, later voided'),
+  (35, 8,  1, '2026-06-28 09:00:00', '2026-07-02', '2026-07-02 15:00:00', 'Returned', 1600.00, 'Lens returned with a minor scuff'),
+  (36, 11, 2, '2026-06-15 09:00:00', '2026-06-19', '2026-06-19 16:00:00', 'Returned', 1000.00, 'Tripod returned with severe structural damage'),
+  (37, 4,  1, '2026-05-20 09:00:00', '2026-05-24', '2026-05-27 14:00:00', 'Returned',  600.00, 'Returned 3 days late; penalty paid separately'),
+  (38, 5,  2, '2026-06-10 09:00:00', '2026-06-13', '2026-06-23 11:00:00', 'Returned',  900.00, 'Returned 10 days late');
+
+INSERT INTO Rental_Items (rental_item_id, rental_id, inventory_id, daily_rate, checkout_condition, returned_at, return_condition, line_subtotal) VALUES
+  (33, 34, 41, 800.00, 'Good - faint scuff on barrel noted at checkout', '2026-06-24 16:00:00', 'Damaged', 3200.00),
+  (34, 35, 42, 400.00, 'Like new',                                       '2026-07-02 15:00:00', 'Damaged', 1600.00),
+  (35, 36, 43, 250.00, 'Good condition',                                 '2026-06-19 16:00:00', 'Damaged', 1000.00),
+  (36, 37, 44, 150.00, 'New, sealed packaging',                          '2026-05-27 14:00:00', 'Good',     600.00),
+  (37, 38, 45, 300.00, 'Good condition',                                 '2026-06-23 11:00:00', 'Good',     900.00);
+
+--  Deposit amounts are the derived figure for each unit (ADR-0013:
+--  replacement_cost x category/house deposit_percentage):
+--   41 cat1 (NULL->10%): 6,500  |  42 cat2 (12%): 5,400  |  43 cat4 (8%): 1,600
+--   44 cat5 (20%): 1,200        |  45 cat3 (NULL->10%): 1,500 suggested, held 500.
+--  Deposit 35 is the GCash-shortfall case: a staff-reduced 500 deposit is
+--  outrun by rental 38's 1,500 penalty, leaving 1,000 the customer then PAID
+--  via GCash (uncovered_status 'Paid' + balance_method 'GCash' + reference) --
+--  the one balance-settlement path the seed had not shown (deposit 29 paid the
+--  same shortfall class in Cash, deposit 30 wrote it off).
+INSERT INTO Deposits (deposit_id, rental_id, amount, status, refund_amount, collection_method, reference_no, refund_method, refund_reference_no, resolved_at, uncovered_amount, uncovered_status, balance_method, balance_reference_no, notes) VALUES
+  (31, 34, 6500.00, 'Full Refund',   6500.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-06-24 16:30:00', NULL,    NULL,   NULL,    NULL,                    'Damage assessment voided (scuff was pre-existing); deposit refunded in full'),
+  (32, 35, 5400.00, 'Partial Refund',5200.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-07-02 16:00:00', NULL,    NULL,   NULL,    NULL,                    'Deducted 200.00 for minor lens scuff repair'),
+  (33, 36, 1600.00, 'Partial Refund', 400.00, 'GCash', 'GCASH-2026-000036', 'GCash', 'GCASH-REFUND-2026-000036', '2026-06-19 17:00:00', NULL,    NULL,   NULL,    NULL,                    'Deducted 1,200.00 for severe tripod structural damage'),
+  (34, 37, 1200.00, 'Full Refund',   1200.00, 'Cash',  NULL,                'Cash',  NULL,                        '2026-05-27 14:35:00', NULL,    NULL,   NULL,    NULL,                    'Late penalty of 450.00 paid separately via GCash; deposit refunded in full'),
+  (35, 38,  500.00, 'Forfeited',        0.00, 'Cash',  NULL,                NULL,    NULL,                        '2026-06-23 12:00:00', 1000.00, 'Paid', 'GCash', 'GCASH-BAL-2026-000038', 'Staff override: reduced deposit; late penalty of 1,500.00 outran it, 1,000.00 balance paid via GCash');
+
+-- ---------------------------------------------------------------------
+-- Damage_Assessments 5-7 -- assessment 5 is the VOIDED example (ADR-0031):
+-- filed Active, then superseded without erasing it. It needs the full column
+-- list because void_reason/voided_by/voided_at are only set on a void; the
+-- voider is the Administrator (staff 1), since voiding is admin-only.
+-- Assessments 6 (Minor) and 7 (Severe) are ordinary Active rows and take the
+-- short column list (status defaults to 'Active').
+-- ---------------------------------------------------------------------
+INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, severity, description, repair_cost, charge_to_customer, assessed_at, status, void_reason, voided_by, voided_at) VALUES
+  (5, 33, 2, 'Moderate', 'Scuff on lens barrel logged as new damage at return', 600.00, 600.00, '2026-06-24 16:10:00', 'Voided', 'Scuff matched the pre-existing mark noted in the checkout condition; assessment filed in error and superseded.', 1, '2026-06-24 16:20:00');
+
+INSERT INTO Damage_Assessments (assessment_id, rental_item_id, assessed_by, severity, description, repair_cost, charge_to_customer, assessed_at) VALUES
+  (6, 34, 2, 'Minor',  'Minor cosmetic scuff on the lens barrel; filter thread lightly dented',        300.00,  200.00, '2026-07-02 15:30:00'),
+  (7, 35, 2, 'Severe', 'Center column bent and two leg sections cracked; structural repair required', 1500.00, 1200.00, '2026-06-19 16:30:00');
+
+-- ---------------------------------------------------------------------
+-- Maintenance_Logs 8-9 -- the two mid-pipeline stages no seeded log rested
+-- on before. Both are spawned (assessment_id set), both still OPEN, so both
+-- hold their unit 'Under Maintenance', and both leave actual_cost NULL (only a
+-- 'Completed' log is required to carry one -- chk_maint_actual_on_complete).
+--   log 8  'Testing'    -- repair applied, unit on the bench for verification
+--   log 9  'Diagnosing' -- unit with the service centre to scope the damage
+-- ---------------------------------------------------------------------
+INSERT INTO Maintenance_Logs (maintenance_id, inventory_id, assessment_id, maintenance_type, status, description, estimated_cost, actual_cost, performed_by, started_at, completed_at, created_at) VALUES
+  (8, 42, 6, 'Corrective', 'Testing',    'Filter thread re-tapped; optics on the bench for verification',   300.00, NULL, 'Juan Cruz',                 '2026-07-03 10:00:00', NULL, '2026-07-02 15:45:00'),
+  (9, 43, 7, 'Corrective', 'Diagnosing', 'Assessing extent of structural damage before sourcing parts',  1500.00, NULL, 'Authorized Service Center', '2026-06-20 09:00:00', NULL, '2026-06-19 16:45:00');
+
+-- Stage history for logs 8-9. Each ends on the stage its log now sits at, so
+-- the "last event = current status" seed-integrity invariant holds for these
+-- rows too (the test only checks maintenance_id <= 7, but the data is kept
+-- consistent regardless).
+INSERT INTO Maintenance_Events (maintenance_id, from_stage, to_stage, note, recorded_by, recorded_at) VALUES
+  -- Log 8 (unit 42): spawned from assessment 6, repaired, now under test.
+  (8, NULL,          'Scheduled',   'Spawned from damage assessment 6',                    2, '2026-07-02 15:45:00'),
+  (8, 'Scheduled',   'In Progress', 'Part in stock, starting the minor repair',            2, '2026-07-03 10:00:00'),
+  (8, 'In Progress', 'Testing',     'Filter thread re-tapped; optics on the bench to verify', 2, '2026-07-04 11:00:00'),
+  -- Log 9 (unit 43): spawned from assessment 7, sent out to be diagnosed.
+  (9, NULL,          'Scheduled',   'Spawned from damage assessment 7',                    2, '2026-06-19 16:45:00'),
+  (9, 'Scheduled',   'Diagnosing',  'Sent to the service centre to assess structural damage', 2, '2026-06-20 09:00:00');
+
+-- ---------------------------------------------------------------------
+-- Late_Penalties 9-10 -- penalty 9 is the SEPARATE PAYMENT path: the late fee
+-- was paid by the customer in GCash (payment_method + reference_no set),
+-- NOT deducted from the deposit, which is why rental 37's deposit refunds in
+-- full. Penalty 10 is an ordinary Deposit Deduction whose amount outran the
+-- deposit -- the shortfall it leaves is what deposit 35 settles via GCash.
+-- ---------------------------------------------------------------------
+INSERT INTO Late_Penalties (penalty_id, rental_id, days_overdue, daily_penalty_rate, status, resolution_method, payment_method, reference_no, assessed_at, resolved_by, resolved_at, waive_reason) VALUES
+  (9,  37,  3, 150.00, 'Resolved', 'Separate Payment',  'GCash', 'GCASH-PEN-2026-000037', '2026-05-27 14:15:00', 2, '2026-05-27 14:30:00', NULL),
+  (10, 38, 10, 150.00, 'Resolved', 'Deposit Deduction', NULL,    NULL,                    '2026-06-23 11:30:00', 2, '2026-06-23 12:00:00', NULL);
