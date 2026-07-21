@@ -180,7 +180,8 @@ export default function Settings() {
                     />
                   </Field>
                   <p className="mt-2 text-xs text-gray-500">
-                    Only affects rentals checked out after saving; existing deposits keep their amount.
+                    The share of each unit's replacement cost held as a refundable deposit at checkout. Only
+                    affects rentals checked out after saving; existing deposits keep their amount.
                   </p>
                 </div>
               </div>

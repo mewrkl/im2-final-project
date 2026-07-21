@@ -190,7 +190,7 @@ export default function Categories() {
     },
     {
       key: 'deposit_percentage',
-      header: 'Deposit',
+      header: 'Deposit rate',
       align: 'right',
       width: COL.count,
       render: (row) =>
